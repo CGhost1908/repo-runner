@@ -9,7 +9,7 @@ import httpx
 from pathlib import Path
 from typing import Callable, Optional
 
-from backend.services.node_pm import resolve_node_cmd
+from backend.services.node_pm import posix_script_env, resolve_node_cmd
 
 PROTECTED_PORTS = {7000, 7001}
 
@@ -271,6 +271,8 @@ class ProcessRunner:
         # Tools like contentlayer resolve the project from $PWD, which would still point at Repo Runner itself
         env["PWD"] = str(cwd)
         env.pop("INIT_CWD", None)
+        for k, v in posix_script_env().items():
+            env.setdefault(k, v)
         if extra_env:
             env.update(extra_env)
 

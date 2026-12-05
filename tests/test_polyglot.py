@@ -115,3 +115,40 @@ def test_node_library_is_not_runnable(tmp_path):
     (tmp_path / "package.json").write_text(
         '{"name": "app", "main": "index.js", "scripts": {"start": "node index.js"}}', encoding="utf-8")
     assert not StackDetector()._is_node_library(tmp_path)
+
+
+def test_python_library_is_not_runnable(tmp_path):
+    from backend.services.detector import StackDetector, StackInfo
+    info = StackInfo(framework="generic_python", is_standard=False, install_command="pip install .", run_command=None, has_dockerfile=False)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "lib"\ndependencies = ["numpy"]\n', encoding="utf-8")
+    assert StackDetector._is_python_library(tmp_path, info)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "app"\ndependencies = ["flask>=2"]\n', encoding="utf-8")
+    assert not StackDetector._is_python_library(tmp_path, info)
+
+
+def test_jekyll_site_detected(tmp_path):
+    (tmp_path / "Gemfile").write_text('source "https://rubygems.org"\ngem "jekyll", "~> 4.3"\n', encoding="utf-8")
+    plan = polyglot._plan(tmp_path, 4000)
+    assert plan["framework"] == "jekyll" and "jekyll serve" in plan["run"] and "4000" in plan["run"]
+
+
+def test_node_library_monorepo_is_not_runnable(tmp_path):
+    from backend.services.detector import StackDetector
+    (tmp_path / "package.json").write_text(
+        '{"private": true, "workspaces": ["packages/*"], "scripts": {"build": "tsc -b"}}', encoding="utf-8")
+    (tmp_path / "packages" / "core").mkdir(parents=True)
+    (tmp_path / "packages" / "core" / "package.json").write_text('{"name": "core", "scripts": {"test": "x"}}', encoding="utf-8")
+    assert StackDetector._is_node_library(tmp_path)
+    (tmp_path / "packages" / "core" / "package.json").write_text('{"scripts": {"dev": "vite"}}', encoding="utf-8")
+    assert not StackDetector._is_node_library(tmp_path)
+
+
+def test_posix_script_env_on_windows_only():
+    import os
+    from backend.services.node_pm import posix_script_env
+    env = posix_script_env()
+    if os.name == "nt":
+        assert env["pnpm_config_shell_emulator"] == "true" and env["npm_config_shell_emulator"] == "true"
+        assert "System32" not in env.get("npm_config_script_shell", "")
+    else:
+        assert env == {}

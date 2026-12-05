@@ -128,3 +128,22 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int) -> dict:
     cmd = (f'docker run --rm --name {name} -p {port}:{port} -e PORT={port} -e HOST=0.0.0.0 '
            f'-v "{mount}:/app" -w /app/{wd} node:{major} sh -c "{script}"')
     return {**svc, "framework": f"{svc.get('framework', 'node')}_docker", "install_command": None, "run_command": cmd}
+
+
+def posix_script_env() -> dict:
+    """Windows: package.json scripts like `FOO=1 astro dev` need a POSIX shell, cmd.exe rejects them.
+
+    pnpm has a built-in shell emulator; npm and yarn v1 honour script-shell, pointed at Git's bash
+    (not System32\bash.exe, which is WSL).
+    """
+    if os.name != "nt":
+        return {}
+    # pnpm >= 10 reads pnpm_config_*, older pnpm and npm/yarn read npm_config_*
+    env = {"npm_config_shell_emulator": "true", "pnpm_config_shell_emulator": "true"}
+    git = shutil.which("git")
+    # git.exe lives in Git\cmd or Git\mingw64\bin depending on the PATH entry
+    roots = Path(git).resolve().parents[:3] if git else []
+    bash = next((r / "bin" / "bash.exe" for r in roots if (r / "bin" / "bash.exe").exists()), None)
+    if bash:
+        env["npm_config_script_shell"] = env["pnpm_config_script_shell"] = str(bash)
+    return env

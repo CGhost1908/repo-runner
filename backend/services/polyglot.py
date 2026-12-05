@@ -107,6 +107,10 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             else f"{gradle} run"
         return dict(framework="java_gradle", tool="gradle" if gradle == "gradle" else "java", image="gradle:8-jdk21",
                     install=f"{gradle} build -x test", run=run)
+    if has("Gemfile") and ("jekyll" in read("Gemfile") or "github-pages" in read("Gemfile")):
+        # shortcut: Jekyll < 4.3 on Ruby 3 lacks webrick; add `bundle add webrick` if such a site shows up
+        return dict(framework="jekyll", tool="bundle", image="ruby:3", install="bundle install",
+                    run=f"bundle exec jekyll serve --host 0.0.0.0 --port {port}")
     if has("Gemfile"):
         rails = has("bin/rails") or "rails" in read("Gemfile")
         run = f"bundle exec rails server -b 0.0.0.0 -p {port}" if rails else f"bundle exec rackup -o 0.0.0.0 -p {port}"

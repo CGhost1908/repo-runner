@@ -792,7 +792,24 @@ class StackDetector:
                              has_dockerfile=(repo_dir / "Dockerfile").exists(), detected_files=["package.json"],
                              services=[], env_vars=[])
         info = self._analyze_raw(repo_dir, port)
+        if self._is_python_library(repo_dir, info):
+            return StackInfo(framework="library", is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=False, detected_files=info.detected_files, services=[], env_vars=[])
         return self._apply_node_era(info, repo_dir)
+
+    PY_WEB_DEPS = ("flask", "django", "fastapi", "streamlit", "gradio", "uvicorn", "aiohttp", "tornado",
+                   "dash", "starlette", "sanic", "bottle", "panel", "chainlit")
+
+    @classmethod
+    def _is_python_library(cls, repo_dir: Path, info: StackInfo) -> bool:
+        """Installable package the detector found no entry point for, with no web framework dependency."""
+        if info.framework != "generic_python" or info.run_command or (repo_dir / "Dockerfile").exists():
+            return False
+        if not any((repo_dir / f).exists() for f in ("pyproject.toml", "setup.py", "setup.cfg")):
+            return False
+        deps = " ".join(read_text_any(repo_dir / f).lower() for f in ("pyproject.toml", "setup.py", "setup.cfg",
+                        "requirements.txt") if (repo_dir / f).exists())
+        return not any(re.search(rf"[\"'\s]{d}\b", deps) for d in cls.PY_WEB_DEPS)
 
     @staticmethod
     def _is_node_library(repo_dir: Path) -> bool:
@@ -807,6 +824,11 @@ class StackDetector:
         scripts = data.get("scripts") or {}
         runnable = any(k in scripts for k in ("start", "dev", "serve", "preview", "develop"))
         publishable = any(k in data for k in ("main", "module", "exports", "files")) and not data.get("private")
+        if not publishable and isinstance(data.get("workspaces"), list):
+            # library monorepo: workspace root and every workspace package lack a runnable script
+            pkgs = [p for pat in data["workspaces"] for p in repo_dir.glob(f"{pat}/package.json")]
+            publishable = bool(pkgs) and not any(
+                re.search(r'"(start|dev|serve|preview|develop)"\s*:', read_text_any(p)) for p in pkgs)
         return publishable and not runnable
 
     def _apply_node_era(self, info: StackInfo, repo_dir: Path) -> StackInfo:
