@@ -1,8 +1,7 @@
 import React from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 
 export function Topbar({ isOnline, portsData, onOpenPortsModal }) {
-  const navigate = useNavigate();
   const location = useLocation();
 
   const getPageTitle = (pathname) => {

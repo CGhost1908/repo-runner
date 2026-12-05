@@ -359,7 +359,9 @@ export function ActivePorts() {
                     ? "3px solid #f59e0b"
                     : item.is_managed
                     ? "3px solid #00e599"
-                    : "3px solid #38bdf8"
+                    : "3px solid #38bdf8",
+                  borderTopLeftRadius: 0,
+                  borderBottomLeftRadius: 0
                 }}
               >
                 <div style={{ minWidth: "260px", flex: 1 }}>

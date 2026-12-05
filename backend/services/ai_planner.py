@@ -1,6 +1,4 @@
-import os
 from pathlib import Path
-from typing import Optional
 from backend.services.detector import StackInfo
 
 class AIPlanner:
@@ -17,10 +15,31 @@ class AIPlanner:
 
         # Check README.md
         readme_path = repo_dir / "README.md"
-        readme_content = ""
         if readme_path.exists():
-            readme_content = readme_path.read_text(encoding="utf-8", errors="ignore")[:2000].lower()
             decision_logs.append("📄 README.md analyzed.")
+
+        # Check .NET (C# / F# / ASP.NET Core)
+        csproj_files = [
+            p for p in repo_dir.rglob("*.csproj")
+            if not any(pt.lower() in ("test", "tests", "bin", "obj", ".git") for pt in p.relative_to(repo_dir).parts)
+        ]
+        if csproj_files or list(repo_dir.glob("*.sln")):
+            target_proj = csproj_files[0].relative_to(repo_dir).as_posix() if csproj_files else "."
+            decision_logs.append(f"✨ [AI Diagnosis] .NET / ASP.NET Core project detected ({target_proj}).")
+            decision_logs.append(f"💡 [AI Decision] Building and launching via dotnet CLI on port {port}.")
+            run_cmd = (
+                f"dotnet run --project {target_proj} --no-launch-profile --urls http://0.0.0.0:{port}"
+                if target_proj != "."
+                else f"dotnet run --no-launch-profile --urls http://0.0.0.0:{port}"
+            )
+            return StackInfo(
+                framework="dotnet",
+                is_standard=True,
+                install_command="dotnet build",
+                run_command=run_cmd,
+                has_dockerfile=(repo_dir / "Dockerfile").exists(),
+                entrypoint=target_proj
+            ), decision_logs
 
         # Check Static Web
         if (repo_dir / "index.html").exists():

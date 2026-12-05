@@ -42,7 +42,9 @@ export function ProjectDetail() {
         local_path: project.path,
         port: targetPort,
         custom_run_command: project.saved_recipe?.run_command,
-        custom_install_command: project.saved_recipe?.install_command
+        custom_install_command: project.saved_recipe?.install_command,
+        services: project.saved_recipe?.services || null,
+        env_vars: project.saved_recipe?.env_vars || null
       };
 
       const res = await fetch("/api/run", {

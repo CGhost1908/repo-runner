@@ -12,7 +12,6 @@ export function Home() {
     python_version: "3.14"
   });
   const [recentProjects, setRecentProjects] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
 
   const loadData = async () => {
     try {
@@ -31,8 +30,6 @@ export function Home() {
       }
     } catch (err) {
       console.error("Home load error:", err);
-    } finally {
-      setIsLoading(false);
     }
   };
 

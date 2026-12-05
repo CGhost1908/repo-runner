@@ -1,5 +1,4 @@
 from enum import Enum
-from pathlib import Path
 from typing import Optional
 from pydantic import BaseModel, Field
 
@@ -15,7 +14,6 @@ class StatusEnum(str, Enum):
     IDLE = "idle"
     CLONING = "cloning"
     ANALYZING = "analyzing"
-    AWAITING_HITL = "awaiting_hitl"
     INSTALLING = "installing"
     RUNNING = "running"
     STOPPED = "stopped"
@@ -28,6 +26,26 @@ class EnvVarItem(BaseModel):
     is_secret: bool = False
     is_empty: bool = True
     source: str = ".env"
+
+class OllamaModelRequirement(BaseModel):
+    name: str
+    role: str = "llm"  # "llm" | "embedding"
+    source: str = ""
+    installed: bool = False
+    pull_command: str = ""
+    is_primary: bool = True
+
+class AIRequirements(BaseModel):
+    is_ai_project: bool = False
+    uses_ollama: bool = False
+    ollama_installed: bool = False
+    ollama_running: bool = False
+    ollama_install_command: str = "winget install Ollama.Ollama"
+    ollama_serve_command: str = "ollama serve"
+    ai_libraries: list[str] = Field(default_factory=list)
+    ollama_models: list[OllamaModelRequirement] = Field(default_factory=list)
+    combined_pull_command: Optional[str] = None
+    missing_pull_command: Optional[str] = None
 
 class ServiceConfig(BaseModel):
     id: str = "backend"
@@ -82,35 +100,7 @@ class DetectResponse(BaseModel):
     saved_recipe: Optional[SavedRecipe] = None
     services: list[ServiceConfig] = Field(default_factory=list)
     env_vars: list[EnvVarItem] = Field(default_factory=list)
-
-class HitlDecisionRequest(BaseModel):
-    run_id: str
-    environment: ExecutionEnvironment
-    proceed_deep_mode: bool = True
-
-class RunStatus(BaseModel):
-    run_id: str
-    status: StatusEnum
-    port: int
-    framework: Optional[str] = None
-    is_healthy: bool = False
-    logs: list[str] = Field(default_factory=list)
-
-class LogMessage(BaseModel):
-    run_id: str
-    level: str = "INFO"
-    message: str
-    timestamp: float
-
-class UserSettings(BaseModel):
-    ollama_url: str = "http://localhost:11434"
-    openai_key: Optional[str] = ""
-    gemini_key: Optional[str] = ""
-    default_ai_engine: str = "ollama"
-    default_port: int = 8000
-    alt_ports: list[int] = Field(default_factory=lambda: [8000, 8001, 8002, 3000])
-    preferred_env: str = "venv"
-    workspace_dir: str = ""
+    ai_requirements: Optional[AIRequirements] = None
 
 class OpenBrowserRequest(BaseModel):
     url: str

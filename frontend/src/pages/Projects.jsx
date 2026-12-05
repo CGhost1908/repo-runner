@@ -5,13 +5,11 @@ export function Projects() {
   const navigate = useNavigate();
   const { toast, onRefreshStats } = useOutletContext();
   const [projects, setProjects] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState("recent");
   const [statusFilter, setStatusFilter] = useState("all");
 
   const fetchProjects = async () => {
-    setIsLoading(true);
     try {
       const params = new URLSearchParams({ sort_by: sortBy });
       if (statusFilter !== "all") {
@@ -24,8 +22,6 @@ export function Projects() {
       }
     } catch (err) {
       console.error("Fetch projects error:", err);
-    } finally {
-      setIsLoading(false);
     }
   };
 
@@ -77,7 +73,9 @@ export function Projects() {
         local_path: project.path,
         port: targetPort,
         custom_run_command: project.saved_recipe?.run_command,
-        custom_install_command: project.saved_recipe?.install_command
+        custom_install_command: project.saved_recipe?.install_command,
+        services: project.saved_recipe?.services || null,
+        env_vars: project.saved_recipe?.env_vars || null
       };
 
       const res = await fetch("/api/run", {
@@ -215,10 +213,10 @@ export function Projects() {
                 {/* Header: Project Name & Framework */}
                 <div
                   className="project-card-header"
-                  style={{ cursor: "pointer" }}
+                  style={{ cursor: "pointer", minWidth: 0 }}
                   onClick={() => navigate(`/projects/${encodeURIComponent(p.id)}`)}
                 >
-                  <div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <span className="project-title" style={{ fontSize: "1.05rem" }}>
                       {p.name}
                     </span>
