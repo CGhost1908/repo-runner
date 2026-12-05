@@ -1894,3 +1894,16 @@ input[type="number"] {
   padding: 3px 8px;
   border-radius: var(--radius-sm);
 }
+
+/* Discover: issue links readable on dark cards */
+.discover-issue-link {
+  color: var(--text-main);
+  text-decoration: none;
+  border-bottom: 1px solid var(--text-faint);
+  transition: color 150ms, border-color 150ms;
+}
+.discover-issue-link:hover,
+.discover-issue-link:focus-visible {
+  color: var(--accent-primary);
+  border-color: var(--accent-primary);
+}

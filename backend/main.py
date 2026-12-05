@@ -3,6 +3,7 @@ from pathlib import Path
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from backend.api.routes import router, ws_connections
+from backend.api.discover import router as discover_router
 
 # UTF-8
 if hasattr(sys.stdout, "reconfigure"):
@@ -14,6 +15,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 app = FastAPI(title="Repo Runner Engine")
 app.include_router(router)
+app.include_router(discover_router)
 
 frontend_dist = Path(__file__).parent.parent / "frontend" / "dist"
 if frontend_dist.exists():

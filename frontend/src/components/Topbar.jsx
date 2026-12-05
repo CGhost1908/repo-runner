@@ -7,6 +7,7 @@ export function Topbar({ isOnline, portsData, onOpenPortsModal }) {
   const getPageTitle = (pathname) => {
     if (pathname === "/") return "COMMAND CENTER";
     if (pathname === "/runner") return "EXECUTION PIPELINE";
+    if (pathname === "/discover") return "DISCOVER";
     if (pathname === "/projects") return "MY REPOS";
     if (pathname.startsWith("/projects/")) return "REPOSITORY SPEC";
     if (pathname === "/ports") return "PORTS & PROCESSES";
