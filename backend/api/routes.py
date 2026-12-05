@@ -1,13 +1,22 @@
-import uuid
 import asyncio
+import shlex
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import uuid
+import webbrowser
 from pathlib import Path
-from typing import Optional
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException
+from typing import Callable, Optional
+from fastapi import APIRouter, WebSocket, HTTPException
 from backend.models import (
     RunRequest, StatusEnum, ExecutionMode, OpenBrowserRequest,
-    DetectRequest, DetectResponse, SavedRecipe, ServiceConfig, EnvVarItem
+    DetectRequest, DetectResponse, SavedRecipe, ServiceConfig, EnvVarItem, AIRequirements
 )
 from backend.config import get_settings
+from backend.services.ai_planner import AIPlanner
+from backend.services import sidecars
 from backend.services.repo_manager import RepoManager
 from backend.services.detector import StackDetector
 from backend.services.env_manager import EnvManager
@@ -24,6 +33,7 @@ repo_manager = RepoManager(settings)
 detector = StackDetector()
 env_manager = EnvManager()
 process_runner = ProcessRunner()
+ai_planner = AIPlanner()
 
 def broadcast_log(run_id: str, message: str):
     try:
@@ -46,9 +56,6 @@ def broadcast_log(run_id: str, message: str):
             except Exception:
                 pass
 
-from backend.services.ai_planner import AIPlanner
-ai_planner = AIPlanner()
-
 @router.get("/health")
 def health():
     return {"status": "ok"}
@@ -62,8 +69,6 @@ def open_browser_endpoint(req: OpenBrowserRequest):
     url = req.url.strip()
     if not url:
         raise HTTPException(status_code=400, detail="URL cannot be empty")
-
-    import os, sys, subprocess, webbrowser
 
     opened = False
     # 1. Windows uzerinde en saglikli yontem: os.startfile
@@ -206,6 +211,8 @@ async def detect_project_stack(req: DetectRequest):
                 item["value"] = saved_env_map[item["key"]]
                 item["is_empty"] = False
 
+        raw_ai_reqs = getattr(fresh_info, "ai_requirements", None)
+
         return DetectResponse(
             framework=fw,
             is_standard=recipe.get("is_standard", True),
@@ -221,7 +228,8 @@ async def detect_project_stack(req: DetectRequest):
             last_run_status="SUCCESS",
             saved_recipe=SavedRecipe(**{**recipe, "services": saved_services}),
             services=[ServiceConfig(**s) for s in saved_services],
-            env_vars=[EnvVarItem(**e) for e in raw_env_vars]
+            env_vars=[EnvVarItem(**e) for e in raw_env_vars],
+            ai_requirements=AIRequirements(**raw_ai_reqs) if raw_ai_reqs else None
         )
 
     # 2. Kayıtlı reçete yoksa repoyu hazırla ve StackDetector ile analiz et
@@ -236,6 +244,7 @@ async def detect_project_stack(req: DetectRequest):
     meta = ProjectMetaManager.get_meta(target_dir)
     raw_services = getattr(stack_info, "services", []) or []
     raw_env_vars = getattr(stack_info, "env_vars", []) or []
+    raw_ai_reqs = getattr(stack_info, "ai_requirements", None)
 
     return DetectResponse(
         framework=stack_info.framework,
@@ -251,7 +260,8 @@ async def detect_project_stack(req: DetectRequest):
         cached=False,
         last_run_status=meta.get("last_run_status", "NEVER_RUN"),
         services=[ServiceConfig(**s) for s in raw_services],
-        env_vars=[EnvVarItem(**e) for e in raw_env_vars]
+        env_vars=[EnvVarItem(**e) for e in raw_env_vars],
+        ai_requirements=AIRequirements(**raw_ai_reqs) if raw_ai_reqs else None
     )
 
 @router.post("/run")
@@ -275,6 +285,77 @@ async def start_run(request: RunRequest):
     # Sunucu kilitlenmesin diye pipeline'ı arka planda bağımsız bir görev olarak başlatıyoruz:
     asyncio.create_task(_execute_pipeline(run_id, request))
     return {"run_id": run_id, "status": "started"}
+
+def _prepare_python_cmd_and_env(
+    raw_cmd_str: str,
+    svc_dir: Path,
+    target_dir: Path,
+    entrypoint: Optional[str],
+    injected_env: dict[str, str],
+) -> tuple[list[str], dict[str, str]]:
+    """Resolve virtual environment Python executable, wrap module runners, and configure PYTHONPATH."""
+    py_bin = env_manager.get_python_bin(svc_dir)
+    if not py_bin.exists():
+        py_bin = env_manager.get_python_bin(target_dir)
+    py_exec = str(py_bin) if py_bin.exists() else sys.executable
+
+    # Quoted args (docker ... sh -c "a && b") need shell-style splitting; plain split keeps Windows backslashes
+    cmd = shlex.split(raw_cmd_str.strip()) if '"' in raw_cmd_str else raw_cmd_str.strip().split()
+    if cmd:
+        # Auto-inject --app for flask if entrypoint is in a subfolder (e.g. src/app.py) and --app wasn't specified
+        if cmd[0] == "flask" and "--app" not in cmd and entrypoint:
+            cmd = ["flask", "--app", entrypoint] + cmd[1:]
+        if cmd[0] in ("uvicorn", "flask", "streamlit"):
+            cmd = [py_exec, "-m", cmd[0]] + cmd[1:]
+        elif cmd[0] == "python":
+            cmd[0] = py_exec
+
+    py_paths = [str(target_dir.resolve()), str(svc_dir.resolve())]
+    existing_py_path = os.environ.get("PYTHONPATH", "")
+    if existing_py_path:
+        py_paths.append(existing_py_path)
+
+    svc_extra_env = dict(injected_env)
+    svc_extra_env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(py_paths))
+    return cmd, svc_extra_env
+
+
+async def _start_sidecars_if_needed(
+    cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None]
+) -> list[str]:
+    """Bring up compose-declared databases/caches before the app; containerized apps join their network."""
+    infra = sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir)
+    if not infra or not await asyncio.to_thread(env_manager.ensure_docker_daemon, log):
+        return cmd
+    is_docker_app = bool(cmd) and cmd[0] == "docker"
+    app_ports = sidecars.published_ports(cmd) if is_docker_app else []
+    names = await asyncio.to_thread(sidecars.start_pod, target_dir, infra, app_ports, log)
+    process_runner.track_containers(run_key, names)
+    return sidecars.join_pod(cmd, target_dir, infra) if is_docker_app else cmd
+
+
+def _health_timeout(framework: str) -> float:
+    """Seconds to wait for the port: containers compile/install inside the run step, so they get far longer."""
+    if framework.endswith("_docker") or framework == "dockerfile":
+        return 900.0
+    if framework in ("dotnet", "rust", "java_maven", "java_gradle", "nextjs"):
+        return 90.0
+    return 40.0
+
+
+async def _health_with_port_discovery(
+    port: int, run_id: str, timeout: float, log: Callable[[str], None]
+) -> tuple[bool, int]:
+    """Health-check the requested port; if the app bound a different one (hardcoded :8080 etc.), find and use it."""
+    if await process_runner.check_health(port, timeout_seconds=timeout, run_id=run_id):
+        return True, port
+    found = await asyncio.to_thread(process_runner.discover_listening_ports, run_id)
+    for alt in (p for p in found if p != port):
+        if await process_runner.check_health(alt, timeout_seconds=4.0, run_id=run_id):
+            log(f"[PORT] App ignored requested port :{port} and is listening on :{alt}; using it.")
+            return True, alt
+    return False, port
+
 
 async def _execute_pipeline(run_id: str, request: RunRequest):
     """
@@ -305,6 +386,15 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         active_runs[run_id]["framework"] = stack_info.framework
         log(f"Detected framework: {stack_info.framework} (Standard Mode: {stack_info.is_standard})")
 
+        ai_reqs = getattr(stack_info, "ai_requirements", None) or {}
+        if ai_reqs.get("ollama_models"):
+            for m in ai_reqs["ollama_models"]:
+                if m.get("is_primary") or not m.get("installed"):
+                    status_tag = "INSTALLED" if m.get("installed") else f"MISSING -> Run: {m.get('pull_command')}"
+                    log(f"[AI Detection] Ollama Model ({m.get('role', 'llm').upper()}): {m.get('name')} [{status_tag}]")
+            if ai_reqs.get("missing_pull_command"):
+                log(f"[AI Detection] Required model install command: {ai_reqs['missing_pull_command']}")
+
         # Eğer proje standart kurallarımıza uymuyorsa Yapay Zeka Planlayıcı devreye girer
         if not stack_info.is_standard or request.mode == ExecutionMode.DEEP_AI:
             log("[AI Planner] Autonomous analysis engine engaged...")
@@ -323,6 +413,50 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             log(f"Custom install command applied: {request.custom_install_command}")
 
         enabled_services = [s for s in (request.services or []) if s.enabled and s.run_command]
+        if not enabled_services and not request.custom_run_command and getattr(stack_info, "services", None):
+            enabled_services = [
+                ServiceConfig(**s)
+                for s in stack_info.services
+                if s.get("enabled", True) and s.get("run_command")
+            ]
+
+        def _prepare_dotnet_cmd_and_env(
+            cmd_list: list[str],
+            install_cmd: Optional[str],
+            svc_port: int,
+            extra_env: dict[str, str],
+            all_services: Optional[list] = None
+        ) -> list[str]:
+            if not cmd_list or cmd_list[0].lower() not in ("dotnet", "dotnet.exe"):
+                return cmd_list
+            out_cmd = list(cmd_list)
+            if len(out_cmd) >= 2 and out_cmd[1].lower() == "run":
+                if "--no-launch-profile" not in out_cmd:
+                    out_cmd.insert(2, "--no-launch-profile")
+                if install_cmd and "build" in install_cmd.lower() and "--no-build" not in out_cmd:
+                    out_cmd.insert(2, "--no-build")
+                if "--urls" not in out_cmd and not any(t.startswith("--urls=") for t in out_cmd):
+                    out_cmd.extend(["--urls", f"http://0.0.0.0:{svc_port}"])
+
+            extra_env.setdefault("ASPNETCORE_ENVIRONMENT", "Development")
+            extra_env.setdefault("DOTNET_ENVIRONMENT", "Development")
+            extra_env.setdefault("DOTNET_ROLL_FORWARD", "LatestMajor")
+            extra_env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+            extra_env.setdefault("DOTNET_NOLOGO", "1")
+            extra_env.setdefault("ASPNETCORE_URLS", f"http://0.0.0.0:{svc_port}")
+            extra_env.setdefault("UseOnlyInMemoryDatabase", "true")
+
+            if all_services:
+                fe_svc = next((s for s in all_services if getattr(s, "role", "") == "frontend"), None)
+                be_svc = next((s for s in all_services if getattr(s, "role", "") == "backend"), None)
+                web_p = fe_svc.port if fe_svc else svc_port
+                api_p = be_svc.port if be_svc else svc_port
+                extra_env.setdefault("baseUrls__webBase", f"http://localhost:{web_p}/")
+                extra_env.setdefault("baseUrls__apiBase", f"http://localhost:{api_p}/api/")
+            else:
+                extra_env.setdefault("baseUrls__webBase", f"http://localhost:{svc_port}/")
+                extra_env.setdefault("baseUrls__apiBase", f"http://localhost:{svc_port}/api/")
+            return out_cmd
 
         # Multi-service execution path when multiple tiers are configured
         if len(enabled_services) > 1:
@@ -330,7 +464,6 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             active_runs[run_id]["services"] = [s.model_dump() for s in enabled_services]
             active_runs[run_id]["status"] = StatusEnum.INSTALLING
 
-            import sys
             for svc in enabled_services:
                 if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
                     return
@@ -360,38 +493,25 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
 
             active_runs[run_id]["status"] = StatusEnum.RUNNING
             spawned_procs = []
-            import os
 
             for idx, svc in enumerate(enabled_services):
                 svc_dir = (target_dir / (svc.working_dir or ".")).resolve()
                 if not svc_dir.exists():
                     svc_dir = target_dir
 
-                py_bin = env_manager.get_python_bin(svc_dir)
-                if not py_bin.exists():
-                    py_bin = env_manager.get_python_bin(target_dir)
-                py_exec = str(py_bin) if py_bin.exists() else sys.executable
-
-                cmd = svc.run_command.strip().split()
-                if cmd[0] == "flask" and "--app" not in cmd and stack_info.entrypoint:
-                    cmd = ["flask", "--app", stack_info.entrypoint] + cmd[1:]
-                if cmd[0] in ("uvicorn", "flask", "streamlit"):
-                    cmd = [py_exec, "-m", cmd[0]] + cmd[1:]
-                elif cmd[0] == "python":
-                    cmd[0] = py_exec
-
                 await asyncio.to_thread(process_runner.free_port, svc.port, log)
-                log(f"--> Step 4 [{svc.role.upper()} :{svc.port}]: Launching $ {' '.join(cmd)}")
 
                 proc_key = run_id if idx == 0 else f"{run_id}:{svc.id}"
                 prefix = f"[{svc.role.upper()} :{svc.port}] "
-                py_paths = [str(target_dir.resolve()), str(svc_dir.resolve())]
-                existing_py_path = os.environ.get("PYTHONPATH", "")
-                if existing_py_path:
-                    py_paths.append(existing_py_path)
-
-                svc_extra_env = dict(injected_env)
-                svc_extra_env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(py_paths))
+                cmd, svc_extra_env = _prepare_python_cmd_and_env(
+                    svc.run_command, svc_dir, target_dir, stack_info.entrypoint, injected_env
+                )
+                cmd = _prepare_dotnet_cmd_and_env(cmd, svc.install_command, svc.port, svc_extra_env, enabled_services)
+                log(f"--> Step 4 [{svc.role.upper()} :{svc.port}]: Launching $ {' '.join(cmd)}")
+                if cmd and cmd[0] == "docker":
+                    await asyncio.to_thread(env_manager.ensure_docker_daemon, log)
+                if idx == 0:
+                    cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log)
 
                 proc = process_runner.start(
                     proc_key,
@@ -406,8 +526,10 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             any_healthy = False
             all_healthy = True
             for svc, proc, proc_key in spawned_procs:
-                h = await process_runner.check_health(svc.port, timeout_seconds=25.0, run_id=proc_key)
+                hc_timeout = max(_health_timeout(svc.framework), _health_timeout(stack_info.framework))
+                h, live_port = await _health_with_port_discovery(svc.port, proc_key, hc_timeout, log)
                 if h:
+                    svc.port = live_port
                     any_healthy = True
                     log(f"[SUCCESS] {svc.name} ({svc.role.upper()}) is live at http://localhost:{svc.port}")
                 else:
@@ -450,8 +572,10 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             cand_dir = (target_dir / (only_svc.working_dir or ".")).resolve()
             if cand_dir.exists():
                 svc_work_dir = cand_dir
-
-        python_bin = env_manager.get_python_bin(svc_work_dir)
+        elif stack_info.framework == "dotnet" and stack_info.entrypoint:
+            ep_file = (target_dir / stack_info.entrypoint).resolve()
+            if ep_file.exists() and ep_file.is_file():
+                svc_work_dir = ep_file.parent
 
         # ==========================================
         # 3. ADIM: SANAL ORTAM & BAĞIMLILIKLAR (.venv)
@@ -465,7 +589,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             
             first_tok = stack_info.install_command.strip().split()[0].lower()
             if first_tok in ("pip", "python"):
-                python_bin = await asyncio.to_thread(env_manager.create_venv, svc_work_dir, log, run_id)
+                await asyncio.to_thread(env_manager.create_venv, svc_work_dir, log, run_id)
                 if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
                     return
 
@@ -504,28 +628,17 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             )
             return
 
-        cmd = stack_info.run_command.split()
-        import os, sys
-        py_exec = str(python_bin) if python_bin.exists() else sys.executable
-
-        # Auto-inject --app for flask if entrypoint is in a subfolder (e.g. src/app.py) and --app wasn't specified
-        if cmd[0] == "flask" and "--app" not in cmd and stack_info.entrypoint:
-            cmd = ["flask", "--app", stack_info.entrypoint] + cmd[1:]
-
-        if cmd[0] in ("uvicorn", "flask", "streamlit"):
-            cmd = [py_exec, "-m", cmd[0]] + cmd[1:]
-        elif cmd[0] == "python":
-            cmd[0] = py_exec
-
         await asyncio.to_thread(process_runner.free_port, request.port, log)
         injected_env = _sync_env_vars_to_files([target_dir, svc_work_dir], request.env_vars or {}, log_cb=log)
+        cmd, svc_extra_env = _prepare_python_cmd_and_env(
+            stack_info.run_command, svc_work_dir, target_dir, stack_info.entrypoint, injected_env
+        )
+        cmd = _prepare_dotnet_cmd_and_env(cmd, stack_info.install_command, request.port, svc_extra_env)
         log(f"$ {' '.join(cmd)}")
-        py_paths = [str(target_dir.resolve()), str(svc_work_dir.resolve())]
-        existing_py_path = os.environ.get("PYTHONPATH", "")
-        if existing_py_path:
-            py_paths.append(existing_py_path)
-        svc_extra_env = dict(injected_env)
-        svc_extra_env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(py_paths))
+        if cmd and cmd[0] == "docker" and not await asyncio.to_thread(env_manager.ensure_docker_daemon, log):
+            active_runs[run_id]["status"] = StatusEnum.FAILED
+            return
+        cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log)
         proc = process_runner.start(
             run_id,
             cmd,
@@ -536,26 +649,31 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
 
         # Uygulama gerçekten ayağa kalktı mı? Hedef porta HTTP isteği atarak test ediyoruz
         log("--> Performing port health check...")
-        healthy = await process_runner.check_health(request.port, timeout_seconds=25.0, run_id=run_id)
+        hc_timeout = _health_timeout(stack_info.framework)
+        healthy, live_port = await _health_with_port_discovery(request.port, run_id, hc_timeout, log)
+        if healthy and live_port != request.port:
+            request.port = live_port
+            active_runs[run_id]["port"] = live_port
         active_runs[run_id]["is_healthy"] = healthy
         if healthy:
             log(f"[SUCCESS] Application is live at http://localhost:{request.port}")
-            ProjectMetaManager.record_run_result(
-                repo_dir=target_dir,
-                status="SUCCESS",
-                recipe={
-                    "framework": stack_info.framework,
-                    "install_command": stack_info.install_command,
-                    "run_command": stack_info.run_command,
-                    "port": request.port,
-                    "entrypoint": stack_info.entrypoint,
-                    "is_standard": stack_info.is_standard,
-                    "services": [s.model_dump() for s in enabled_services] if enabled_services else getattr(stack_info, "services", []),
-                    "env_vars": injected_env
-                },
-                repo_url=request.repo_url
-            )
-            log("[INFO] Execution instructions automatically saved to 'My Repos' profile.")
+            if stack_info.framework != "generic_http":
+                ProjectMetaManager.record_run_result(
+                    repo_dir=target_dir,
+                    status="SUCCESS",
+                    recipe={
+                        "framework": stack_info.framework,
+                        "install_command": stack_info.install_command,
+                        "run_command": stack_info.run_command,
+                        "port": request.port,
+                        "entrypoint": stack_info.entrypoint,
+                        "is_standard": stack_info.is_standard,
+                        "services": [s.model_dump() for s in enabled_services] if enabled_services else getattr(stack_info, "services", []),
+                        "env_vars": injected_env
+                    },
+                    repo_url=request.repo_url
+                )
+                log("[INFO] Execution instructions automatically saved to 'My Repos' profile.")
         elif proc.poll() is not None and proc.returncode != 0:
             active_runs[run_id]["status"] = StatusEnum.FAILED
             log(f"[ERROR] Application process exited unexpectedly (Exit code: {proc.returncode}).")
@@ -587,7 +705,6 @@ def stop_run(run_id: str):
     env_stopped = env_manager.stop(run_id)
     proc_stopped = process_runner.stop(run_id)
     return {"stopped": env_stopped or proc_stopped}
-    return {"stopped": env_stopped or proc_stopped}
 
 @router.get("/status/{run_id}")
 def get_status(run_id: str):
@@ -618,7 +735,6 @@ def update_user_settings(new_settings: dict):
 
 @router.get("/system/stats")
 def get_system_stats():
-    import sys
     total_runs = len(active_runs)
     running_count = sum(1 for r in active_runs.values() if r.get("status") == StatusEnum.RUNNING)
     healthy_count = sum(1 for r in active_runs.values() if r.get("is_healthy"))
@@ -648,14 +764,19 @@ def list_projects(sort_by: str = "recent", status: Optional[str] = None):
             meta = ProjectMetaManager.get_meta(d)
             recipe = meta.get("saved_recipe") or {}
             framework = meta.get("framework") or recipe.get("framework")
-            if not framework:
+            if not framework or framework in ("generic_http", "unknown"):
                 try:
                     stack = detector.analyze(d, port=8000)
-                    framework = stack.framework
-                    meta["framework"] = framework
-                    ProjectMetaManager.save_meta(d, meta)
+                    if stack.framework != "unknown":
+                        framework = stack.framework
+                        meta["framework"] = framework
+                        if recipe.get("framework") in ("generic_http", "unknown"):
+                            meta["saved_recipe"] = None
+                        ProjectMetaManager.save_meta(d, meta)
+                    elif not framework:
+                        framework = "generic_python"
                 except Exception:
-                    framework = "generic_python"
+                    framework = framework or "generic_python"
 
             proj_item = {
                 "id": d.name,
@@ -695,11 +816,6 @@ def list_projects(sort_by: str = "recent", status: Optional[str] = None):
 
 @router.delete("/projects/{project_name}")
 def delete_project(project_name: str):
-    import os
-    import stat
-    import shutil
-    import subprocess
-
     target = settings.workspace_dir / project_name
     if not target.exists() or not target.is_dir():
         raise HTTPException(status_code=404, detail="Project not found")

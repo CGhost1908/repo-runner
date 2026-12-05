@@ -9,6 +9,8 @@ import httpx
 from pathlib import Path
 from typing import Callable, Optional
 
+from backend.services.node_pm import resolve_node_cmd
+
 PROTECTED_PORTS = {7000, 7001}
 
 
@@ -16,6 +18,49 @@ class ProcessRunner:
     def __init__(self):
         self._processes: dict[str, subprocess.Popen] = {}
         self._pid_details_cache: dict[int, dict] = {}
+        self._containers: dict[str, list[str]] = {}  # run key -> docker containers to remove on stop
+
+    def _descendant_pids(self, root_pid: int) -> set[int]:
+        """root_pid plus every process spawned beneath it (npm -> node, cargo -> app.exe, ...)."""
+        tree = {root_pid}
+        try:
+            if os.name == "nt":
+                out = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command",
+                     "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }"],
+                    capture_output=True, text=True, timeout=15, check=False
+                ).stdout
+            else:
+                out = subprocess.run(["ps", "-eo", "pid=,ppid="], capture_output=True, text=True, check=False).stdout
+            pairs = [tuple(map(int, ln.split())) for ln in out.splitlines() if len(ln.split()) == 2]
+        except Exception:
+            return tree
+        grew = True
+        while grew:
+            grew = False
+            for pid, ppid in pairs:
+                if ppid in tree and pid not in tree:
+                    tree.add(pid)
+                    grew = True
+        return tree
+
+    def discover_listening_ports(self, run_id: str) -> list[int]:
+        """TCP ports opened by the run's process tree: finds apps that ignore the requested port."""
+        proc = self._processes.get(run_id)
+        if not proc or proc.poll() is not None:
+            return []
+        tree = self._descendant_pids(proc.pid)
+        return sorted(
+            port for port, entries in self._scan_all_tcp_listeners().items()
+            if port not in PROTECTED_PORTS and any(e["pid"] in tree for e in entries)
+        )
+
+    def track_containers(self, run_id: str, names: list[str]) -> None:
+        self._containers.setdefault(run_id, [])
+        self._containers[run_id] = [n for n in self._containers[run_id] if n not in names] + list(names)
+
+    def _remove_container(self, name: str) -> None:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
 
     def _get_process_names(self) -> dict[int, str]:
         """Returns a mapping of PID -> process image name on Windows/POSIX."""
@@ -218,6 +263,14 @@ class ProcessRunner:
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+        env.setdefault("DOTNET_NOLOGO", "1")
+        env.setdefault("DOTNET_ROLL_FORWARD", "LatestMajor")
+        env.setdefault("ASPNETCORE_ENVIRONMENT", "Development")
+        env.setdefault("DOTNET_ENVIRONMENT", "Development")
+        # Tools like contentlayer resolve the project from $PWD, which would still point at Repo Runner itself
+        env["PWD"] = str(cwd)
+        env.pop("INIT_CWD", None)
         if extra_env:
             env.update(extra_env)
 
@@ -231,16 +284,21 @@ class ProcessRunner:
                 actual_cmd.insert(0, f"{k}={v}")
                 break
 
-        if actual_cmd and os.name == "nt":
-            exe_lower = actual_cmd[0].lower()
-            if exe_lower in ("npm", "yarn", "pnpm", "npx"):
-                actual_cmd[0] = f"{actual_cmd[0]}.cmd"
+        actual_cmd = resolve_node_cmd(actual_cmd)
+        env.setdefault("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
+
+        if actual_cmd and actual_cmd[0] == "docker" and "--name" in actual_cmd:
+            # Killing the docker CLI leaves the container running: track it, and clear a stale one first
+            name = actual_cmd[actual_cmd.index("--name") + 1]
+            self._remove_container(name)
+            self.track_containers(run_id, [name])
 
         process = subprocess.Popen(
             actual_cmd,
             cwd=str(cwd),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,  # interactive first-run prompts get EOF instead of hanging
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -289,13 +347,15 @@ class ProcessRunner:
                     pass
             finally:
                 self._processes.pop(key, None)
+                for container in self._containers.pop(key, []):
+                    self._remove_container(container)
         return True
 
     def get_process(self, run_id: str) -> Optional[subprocess.Popen]:
         return self._processes.get(run_id)
 
     async def check_health(self, port: int, timeout_seconds: float = 5.0, run_id: Optional[str] = None) -> bool:
-        url = f"http://127.0.0.1:{port}"
+        urls = [f"http://127.0.0.1:{port}", f"http://localhost:{port}"]
         loop = asyncio.get_running_loop()
         start_time = loop.time()
 
@@ -307,13 +367,15 @@ class ProcessRunner:
                 if run_id and run_id in self._processes:
                     if self._processes[run_id].poll() is not None:
                         return False
-                try:
-                    res = await client.get(url, timeout=0.5)
-                    if res.status_code in [200, 301, 302, 404]:
-                        if run_id and run_id in self._processes:
-                            if self._processes[run_id].poll() is not None:
-                                return False
-                        return True
-                except (httpx.ConnectError, httpx.TimeoutException):
-                    await asyncio.sleep(0.25)
+                for url in urls:
+                    try:
+                        res = await client.get(url, timeout=0.5)
+                        if 200 <= res.status_code < 500:
+                            if run_id and run_id in self._processes:
+                                if self._processes[run_id].poll() is not None:
+                                    return False
+                            return True
+                    except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError):
+                        pass
+                await asyncio.sleep(0.25)
         return False

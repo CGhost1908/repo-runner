@@ -1,0 +1,130 @@
+"""Node package-manager selection: honour the repo's lockfile / packageManager field instead of always npm."""
+import json
+import os
+import shutil
+from pathlib import Path
+
+WIN_SHIMS = ("npm", "npx", "yarn", "pnpm", "corepack")
+
+
+def detect_package_manager(pkg_dir: Path) -> str:
+    try:
+        declared = str(json.loads((pkg_dir / "package.json").read_text(encoding="utf-8", errors="ignore")).get("packageManager") or "")
+    except (OSError, ValueError):
+        declared = ""
+    for pm in ("pnpm", "yarn", "bun"):
+        if declared.startswith(pm + "@"):
+            return pm
+    # Lockfiles may sit at a monorepo root above the service folder
+    for d in (pkg_dir, *pkg_dir.parents[:2]):
+        if (d / "pnpm-lock.yaml").exists():
+            return "pnpm"
+        if (d / "yarn.lock").exists():
+            return "yarn"
+        if (d / "bun.lockb").exists() or (d / "bun.lock").exists():
+            return "bun"
+        if (d / "package-lock.json").exists():
+            return "npm"
+    return "npm"
+
+
+def adapt_commands(info: dict, pm: str) -> dict:
+    """Rewrite npm-style install/run commands for pm (pnpm/yarn/bun take script args without '--')."""
+    if pm == "npm":
+        return info
+
+    def conv(cmd):
+        if not cmd:
+            return cmd
+        cmd = cmd.replace("npm install", f"{pm} install").replace("npm run ", f"{pm} run ").replace("npm start", f"{pm} start")
+        return cmd.replace(f"{pm} run dev -- ", f"{pm} run dev ").replace(f"{pm} run serve -- ", f"{pm} run serve ")
+
+    return {**info, "install_command": conv(info.get("install_command")), "run_command": conv(info.get("run_command"))}
+
+
+def resolve_node_cmd(tokens: list) -> list:
+    """Make pnpm/yarn runnable without a global install (via corepack) and add Windows .cmd shims."""
+    if not tokens:
+        return tokens
+    out = list(tokens)
+    if out[0] in ("pnpm", "yarn") and not shutil.which(out[0]):
+        out = ["corepack", *out]
+    if os.name == "nt" and out[0].lower() in WIN_SHIMS:
+        out[0] = out[0] + ".cmd"
+    return out
+
+
+assert adapt_commands({"install_command": "npm install", "run_command": "npm run dev -- --port 1"}, "pnpm") == \
+    {"install_command": "pnpm install", "run_command": "pnpm run dev --port 1"}
+
+
+NODE_BY_YEAR = {2017: 8, 2018: 10, 2019: 12, 2020: 14, 2021: 16, 2022: 16, 2023: 18, 2024: 20, 2025: 22}
+CONTAINERIZE_BEHIND_MAJORS = 8  # natively newer Node than this breaks old toolchains (node-sass, ts-node loaders)
+
+
+def required_node_major(pkg_dir: Path, commit_date: str | None) -> int | None:
+    """Node major the project targets: .nvmrc / .node-version / engines.node, else the era of its last commit."""
+    import re
+    for d in (pkg_dir, *pkg_dir.parents[:2]):
+        for name in (".nvmrc", ".node-version"):
+            f = d / name
+            if f.exists():
+                m = re.search(r"(\d+)", f.read_text(encoding="utf-8", errors="ignore"))
+                if m:
+                    return int(m.group(1))
+    try:
+        engines = json.loads((pkg_dir / "package.json").read_text(encoding="utf-8", errors="ignore")).get("engines") or {}
+        m = re.search(r"(\d+)", str(engines.get("node") or ""))
+        if m and not str(engines.get("node")).lstrip().startswith(">"):
+            return int(m.group(1))
+    except (OSError, ValueError, AttributeError):
+        pass
+    if commit_date:
+        year = int(commit_date[:4])
+        return NODE_BY_YEAR.get(year, 6 if year < 2017 else None)
+    return None
+
+
+def native_node_major() -> int | None:
+    import subprocess
+    try:
+        out = subprocess.run(["node", "--version"], capture_output=True, text=True, check=False).stdout
+        return int(out.strip().lstrip("v").split(".")[0])
+    except (OSError, ValueError):
+        return None
+
+
+def expand_chained_script(run: str, pkg_json: Path) -> str:
+    """`npm run dev -- ARGS` where dev = "a && npm run b": inline the chain so ARGS reach b, not a."""
+    import re
+    m = re.match(r"^npm run ([\w:.-]+)(?: -- (.*))?$", run)
+    if not m or not m.group(2):
+        return run
+    try:
+        body = json.loads(pkg_json.read_text(encoding="utf-8")).get("scripts", {}).get(m.group(1), "")
+    except (OSError, ValueError):
+        return run
+    head, sep, last = body.rpartition("&&")
+    if not sep or not re.fullmatch(r"\s*npm run [\w:.-]+\s*", last):
+        return run
+    return f"{head.strip()} && {last.strip()} -- {m.group(2)}"
+
+
+def containerize_node_service(svc: dict, repo_dir: Path, major: int) -> dict:
+    """Run install + dev server inside node:<major>; node_modules is rebuilt once for Linux (marker file)."""
+    import re
+    port = svc["port"]
+    wd = (svc.get("working_dir") or ".").strip("./") or ""
+    run = re.sub(r"^(?:[A-Z_]+=\S+\s+)+", "", svc.get("run_command") or "npm start")
+    install = svc.get("install_command") or "npm install"
+    run = expand_chained_script(run, repo_dir / wd / "package.json")
+    if "run dev" in run and "--host" not in run and " -H " not in run:
+        # dev servers bind localhost by default: unreachable through the container port mapping
+        run += " -H 0.0.0.0" if svc.get("framework") == "nextjs" else " --host 0.0.0.0"
+    script = (f"[ -f node_modules/.rr_linux ] || (rm -rf node_modules && {install} && touch node_modules/.rr_linux)"
+              f" && {run}")
+    name = "rr_" + re.sub(r"[^a-z0-9]", "", f"{repo_dir.name}{wd}".lower())[:30] + f"_{port}"
+    mount = repo_dir.resolve().as_posix()
+    cmd = (f'docker run --rm --name {name} -p {port}:{port} -e PORT={port} -e HOST=0.0.0.0 '
+           f'-v "{mount}:/app" -w /app/{wd} node:{major} sh -c "{script}"')
+    return {**svc, "framework": f"{svc.get('framework', 'node')}_docker", "install_command": None, "run_command": cmd}

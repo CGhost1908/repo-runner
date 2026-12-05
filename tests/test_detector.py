@@ -68,3 +68,87 @@ def test_detect_fullstack_backend_and_frontend_services(tmp_path):
     assert roles["frontend"]["working_dir"] == "frontend"
     assert roles["frontend"]["port"] == 5173
     assert "vite" in roles["frontend"]["framework"]
+
+
+def test_detect_dotnet_multi_project_solution(tmp_path):
+    (tmp_path / "eShopOnWeb.sln").write_text("", encoding="utf-8")
+    web_dir = tmp_path / "src" / "Web"
+    web_dir.mkdir(parents=True)
+    (web_dir / "Web.csproj").write_text(
+        '<Project Sdk="Microsoft.NET.Sdk.Web">\n'
+        '  <ItemGroup><ProjectReference Include="..\\BlazorAdmin\\BlazorAdmin.csproj" /></ItemGroup>\n'
+        '</Project>\n',
+        encoding="utf-8"
+    )
+    (web_dir / "Program.cs").write_text(
+        "var builder = WebApplication.CreateBuilder(args);\nbuilder.Services.AddControllersWithViews();\n",
+        encoding="utf-8"
+    )
+
+    blazor_dir = tmp_path / "src" / "BlazorAdmin"
+    blazor_dir.mkdir(parents=True)
+    (blazor_dir / "BlazorAdmin.csproj").write_text(
+        '<Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly"></Project>\n',
+        encoding="utf-8"
+    )
+
+    api_dir = tmp_path / "src" / "PublicApi"
+    api_dir.mkdir(parents=True)
+    (api_dir / "PublicApi.csproj").write_text(
+        '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>\n',
+        encoding="utf-8"
+    )
+
+    test_dir = tmp_path / "tests" / "UnitTests"
+    test_dir.mkdir(parents=True)
+    (test_dir / "UnitTests.csproj").write_text(
+        '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="xunit" /></ItemGroup></Project>\n',
+        encoding="utf-8"
+    )
+
+    detector = StackDetector()
+    info = detector.analyze(tmp_path, port=8000)
+
+    assert info.is_standard is True
+    assert info.framework == "dotnet"
+    assert info.entrypoint == "src/Web/Web.csproj"
+    assert len(info.services) == 2
+    assert info.services[0]["working_dir"] == "src/Web"
+    assert info.services[0]["port"] == 8000
+    assert info.services[1]["working_dir"] == "src/PublicApi"
+    assert info.services[1]["port"] == 8001
+
+
+def test_detect_ai_and_ollama_models_with_commands(tmp_path):
+    (tmp_path / "requirements.txt").write_text("fastapi\nollama\nchromadb\nlangchain-ollama\n", encoding="utf-8")
+    (tmp_path / "main.py").write_text("from fastapi import FastAPI\napp = FastAPI()\n", encoding="utf-8")
+    (tmp_path / "config.py").write_text(
+        'LLM_PROVIDER: str = "ollama"\n'
+        'LLM_MODEL: str = "qwen3.5:latest"\n'
+        'EMBEDDING_MODEL: str = "nomic-embed-text"\n',
+        encoding="utf-8"
+    )
+    (tmp_path / "README.md").write_text(
+        "# Setup\nRun:\n```bash\nollama pull llama3.2\nollama pull nomic-embed-text\n```\n",
+        encoding="utf-8"
+    )
+
+    detector = StackDetector()
+    info = detector.analyze(tmp_path, port=8000)
+
+    assert info.ai_requirements is not None
+    assert info.ai_requirements["is_ai_project"] is True
+    assert info.ai_requirements["uses_ollama"] is True
+    assert "ollama" in info.ai_requirements["ai_libraries"]
+    assert "chromadb" in info.ai_requirements["ai_libraries"]
+
+    models = {m["name"]: m for m in info.ai_requirements["ollama_models"]}
+    assert "qwen3.5:latest" in models
+    assert models["qwen3.5:latest"]["role"] == "llm"
+    assert models["qwen3.5:latest"]["pull_command"] == "ollama pull qwen3.5:latest"
+    assert "nomic-embed-text" in models
+    assert models["nomic-embed-text"]["role"] == "embedding"
+    assert models["nomic-embed-text"]["pull_command"] == "ollama pull nomic-embed-text"
+    assert "llama3.2" in models
+    assert "ollama pull qwen3.5:latest" in info.ai_requirements["combined_pull_command"]
+    assert "ollama pull nomic-embed-text" in info.ai_requirements["combined_pull_command"]

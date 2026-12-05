@@ -7,16 +7,20 @@ def test_api_health_check():
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
 
-def test_ui_static_served():
+def test_api_system_stats_and_settings():
     client = TestClient(app)
-    response = client.get("/ui/")
-    assert response.status_code == 200
-    assert "Repo Runner" in response.text
-    assert "/ui/style.css" in response.text
+    stats_res = client.get("/api/system/stats")
+    assert stats_res.status_code == 200
+    stats_data = stats_res.json()
+    assert "total_runs" in stats_data
+    assert "saved_projects_count" in stats_data
+    assert "python_version" in stats_data
 
-    css_response = client.get("/ui/style.css")
-    assert css_response.status_code == 200
-    assert ".app-body" in css_response.text
+    settings_res = client.get("/api/settings")
+    assert settings_res.status_code == 200
+    settings_data = settings_res.json()
+    assert "default_ai_engine" in settings_data
+    assert "default_port" in settings_data
 
 def test_api_detect_stack(tmp_path):
     (tmp_path / "requirements.txt").write_text("fastapi\nuvicorn\n", encoding="utf-8")

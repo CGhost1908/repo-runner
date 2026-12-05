@@ -3,9 +3,16 @@ import re
 import sys
 import time
 import threading
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Callable, Optional
+
+from backend.services.node_pm import resolve_node_cmd
+
+# Repos touched more recently than this already match today's package versions
+TEMPORAL_MIN_AGE_DAYS = 120
+
 
 class EnvManager:
     def __init__(self):
@@ -31,6 +38,71 @@ class EnvManager:
             return venv_dir / "Scripts" / "python.exe"
         return venv_dir / "bin" / "python"
 
+    @staticmethod
+    def repo_commit_date(repo_dir: Path) -> Optional[str]:
+        """Last commit date (YYYY-MM-DD) of the repo containing repo_dir, or None."""
+        try:
+            out = subprocess.run(
+                ["git", "-C", str(repo_dir), "log", "-1", "--format=%cs"],
+                capture_output=True, text=True, timeout=10, check=False
+            ).stdout.strip()
+            return out if re.fullmatch(r"\d{4}-\d{2}-\d{2}", out) else None
+        except Exception:
+            return None
+
+    def pick_python_version(self, repo_dir: Path) -> Optional[str]:
+        """Interpreter the repo was written for: .python-version / runtime.txt, else era of last commit."""
+        for name in (".python-version", "runtime.txt"):
+            f = repo_dir / name
+            if f.exists():
+                m = re.search(r"3\.(\d+)", f.read_text(encoding="utf-8", errors="ignore"))
+                if m and int(m.group(1)) >= 8:
+                    return f"3.{m.group(1)}"
+        date = self.repo_commit_date(repo_dir)
+        if not date:
+            return None
+        year = int(date[:4])
+        # Newest CPython that had broad wheel coverage in that year
+        return {2019: "3.8", 2020: "3.8", 2021: "3.9", 2022: "3.10", 2023: "3.11", 2024: "3.12", 2025: "3.13"}.get(
+            year, "3.8" if year < 2019 else None
+        )
+
+    @staticmethod
+    def has_unpinned_requirements(req_file: Path) -> bool:
+        if not req_file.exists():
+            return False
+        for line in req_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            clean = line.split("#")[0].strip()
+            if clean and not clean.startswith("-") and "==" not in clean and "@" not in clean:
+                return True
+        return False
+
+    @staticmethod
+    def ensure_docker_daemon(log_cb: Optional[Callable[[str], None]] = None, wait_seconds: int = 180) -> bool:
+        """Containerized runs need the engine, not just the CLI: start Docker Desktop if it is down."""
+        def _up() -> bool:
+            return subprocess.run(["docker", "info"], capture_output=True, check=False).returncode == 0
+        if _up():
+            return True
+        desktop = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Docker" / "Docker" / "Docker Desktop.exe"
+        if os.name != "nt" or not desktop.exists():
+            if log_cb:
+                log_cb("[ERROR] Docker engine is not running. Start Docker and retry.")
+            return False
+        if log_cb:
+            log_cb("[DOCKER] Engine not running; starting Docker Desktop...")
+        subprocess.Popen([str(desktop)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.time() + wait_seconds
+        while time.time() < deadline:
+            time.sleep(3)
+            if _up():
+                if log_cb:
+                    log_cb("[DOCKER] Engine is up.")
+                return True
+        if log_cb:
+            log_cb(f"[ERROR] Docker engine did not start within {wait_seconds}s.")
+        return False
+
     def create_venv(self, repo_dir: Path, log_cb: Optional[Callable[[str], None]] = None, run_id: str = "") -> Path:
         venv_dir = repo_dir / ".venv"
         python_bin = self.get_python_bin(repo_dir)
@@ -44,6 +116,12 @@ class EnvManager:
             log_cb(f"Creating isolated virtual environment at {venv_dir}...")
 
         cmd = [sys.executable, "-m", "venv", str(venv_dir)]
+        py_ver = self.pick_python_version(repo_dir) if shutil.which("uv") else None
+        if py_ver:
+            # uv fetches the era-appropriate interpreter so old pins still find wheels
+            cmd = ["uv", "venv", "--seed", "--python", py_ver, str(venv_dir)]
+            if log_cb:
+                log_cb(f"[ENV] Repo era interpreter selected: Python {py_ver} (via uv)")
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if run_id:
             self._active_procs[run_id] = proc
@@ -78,11 +156,20 @@ class EnvManager:
     ) -> int:
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
+        env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
+        env["DOTNET_NOLOGO"] = "1"
+        env["DOTNET_ROLL_FORWARD"] = "LatestMajor"
+        env["MSBUILDDISABLENODEREUSE"] = "1"
+        env["PWD"] = str(repo_dir)
+        env.setdefault("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
+        env.pop("INIT_CWD", None)
+        env["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1"
         process = subprocess.Popen(
             venv_cmd,
             cwd=str(repo_dir),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -92,6 +179,7 @@ class EnvManager:
         if run_id:
             self._active_procs[run_id] = process
 
+        is_dotnet = bool(venv_cmd and venv_cmd[0].lower().startswith("dotnet"))
         state = {"last_log": time.time(), "start": time.time(), "done": False, "last_pkg": ""}
 
         def _heartbeat():
@@ -102,7 +190,10 @@ class EnvManager:
                     elapsed = int(time.time() - state["start"])
                     pkg_hint = f" [{state['last_pkg']}]" if state["last_pkg"] else ""
                     if log_cb:
-                        log_cb(f"[WAIT] Downloading / installing packages{pkg_hint}... ({elapsed}s elapsed)")
+                        if is_dotnet:
+                            log_cb(f"[WAIT] Restoring NuGet packages & compiling .NET project{pkg_hint}... ({elapsed}s elapsed)")
+                        else:
+                            log_cb(f"[WAIT] Downloading / installing packages{pkg_hint}... ({elapsed}s elapsed)")
                     state["last_log"] = time.time()
 
         hb_thread = threading.Thread(target=_heartbeat, daemon=True)
@@ -138,18 +229,54 @@ class EnvManager:
 
         # Handle Node.js package managers (npm, yarn, pnpm, bun)
         if tokens[0].lower() in ("npm", "npm.cmd", "yarn", "yarn.cmd", "pnpm", "pnpm.cmd", "bun"):
-            exe = tokens[0]
-            if os.name == "nt" and not exe.lower().endswith(".cmd") and exe.lower() in ("npm", "yarn", "pnpm"):
-                exe = f"{exe}.cmd"
-            node_cmd = [exe] + tokens[1:]
+            node_cmd = resolve_node_cmd(tokens)
             if log_cb:
                 log_cb(f"Running Node installation in {repo_dir.name}: {' '.join(node_cmd)}")
             returncode = self._run_pip_cmd(node_cmd, repo_dir, log_cb, run_id=run_id)
             return returncode == 0
 
+        # Handle .NET SDK commands (dotnet restore / dotnet build)
+        if tokens[0].lower() in ("dotnet", "dotnet.exe"):
+            self._ensure_dotnet_global_json_rollforward(repo_dir, log_cb)
+            dotnet_cmd = list(tokens)
+            if len(dotnet_cmd) >= 2 and dotnet_cmd[1].lower() in ("build", "restore"):
+                if "--nologo" not in dotnet_cmd:
+                    dotnet_cmd.append("--nologo")
+                if "--disable-parallel" not in dotnet_cmd:
+                    dotnet_cmd.append("--disable-parallel")
+            if log_cb:
+                log_cb(f"Running .NET build/restore in {repo_dir.name}: {' '.join(dotnet_cmd)}")
+            returncode = self._run_pip_cmd(dotnet_cmd, repo_dir, log_cb, run_id=run_id)
+            if returncode == 0:
+                return True
+
+            # Self-healing retry: if parallel NuGet/MSBuild file lock occurred on shared projects, retry single-process
+            if len(dotnet_cmd) >= 2 and dotnet_cmd[1].lower() == "build":
+                if log_cb:
+                    log_cb("[RETRY] Transient NuGet/MSBuild lock detected. Retrying single-process build (-m:1)...")
+                time.sleep(1.5)
+                retry_cmd = list(dotnet_cmd)
+                if "-m:1" not in retry_cmd:
+                    retry_cmd.append("-m:1")
+                rc_retry = self._run_pip_cmd(retry_cmd, repo_dir, log_cb, run_id=run_id)
+                return rc_retry == 0
+            return False
+
+        if tokens[0].lower() == "docker" and not self.ensure_docker_daemon(log_cb):
+            return False
+
+        # Handle other non-Python native CLI tools (cargo, go, mvn, gradle, composer)
+        if tokens[0].lower() not in ("pip", "pip3", "python", "python3", "py", "poetry", "pipenv", "uv"):
+            if log_cb:
+                log_cb(f"Running native dependency command in {repo_dir.name}: {' '.join(tokens)}")
+            returncode = self._run_pip_cmd(tokens, repo_dir, log_cb, run_id=run_id)
+            return returncode == 0
+
         python_bin = self.get_python_bin(repo_dir)
         if not python_bin.exists():
             self.create_venv(repo_dir, log_cb, run_id=run_id)
+
+        self._normalize_requirements_encoding(repo_dir, install_command, log_cb)
 
         # Replace 'pip' with the venv's python -m pip
         if tokens and tokens[0] == "pip":
@@ -160,12 +287,18 @@ class EnvManager:
         else:
             venv_cmd = [str(python_bin), "-m"] + tokens
 
+        if self._try_temporal_install(repo_dir, python_bin, install_command, log_cb, run_id):
+            self._install_undeclared_imports(repo_dir, python_bin, log_cb, run_id)
+            self.ensure_ollama_service(repo_dir, log_cb)
+            return True
+
         if log_cb:
             log_cb(f"Running installation: {' '.join(venv_cmd)}")
 
         returncode = self._run_pip_cmd(venv_cmd, repo_dir, log_cb, run_id=run_id)
         if returncode == 0:
             self._install_undeclared_imports(repo_dir, python_bin, log_cb, run_id)
+            self.ensure_ollama_service(repo_dir, log_cb)
             return True
 
         # Check if stopped by user
@@ -173,8 +306,9 @@ class EnvManager:
             return False
 
         # Fallback: If requirements.txt failed due to strict old version pins (e.g. Pillow==9.5.0 on Python 3.13)
-        req_file = repo_dir / "requirements.txt"
-        if "requirements.txt" in install_command and req_file.exists():
+        req_match = re.search(r"-r\s+(\S+)", install_command)
+        req_file = repo_dir / (req_match.group(1) if req_match else "requirements.txt")
+        if req_match and req_file.exists():
             if log_cb:
                 log_cb("[WARN] Strict version pin conflict or C-build error detected (e.g. Python 3.13+ wheel mismatch).")
                 log_cb("[RETRY] Retrying installation with flexible package versions (--prefer-binary)...")
@@ -214,6 +348,46 @@ class EnvManager:
 
         return False
 
+    @staticmethod
+    def _normalize_requirements_encoding(repo_dir: Path, install_command: str, log_cb) -> None:
+        """uv and our parsers expect UTF-8; rewrite a UTF-16 requirements file in the workspace clone."""
+        from backend.services.detector import read_text_any
+        m = re.search(r"-r\s+(\S+)", install_command)
+        f = repo_dir / m.group(1) if m else None
+        if f and f.exists() and f.read_bytes()[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            f.write_text(read_text_any(f), encoding="utf-8")
+            if log_cb:
+                log_cb(f"[ENV] Converted UTF-16 {f.name} to UTF-8")
+
+    def _try_temporal_install(
+        self,
+        repo_dir: Path,
+        python_bin: Path,
+        install_command: str,
+        log_cb: Optional[Callable[[str], None]],
+        run_id: str
+    ) -> bool:
+        """Unpinned requirements resolve to versions published before the repo's last commit,
+        so code written against an older API (e.g. starlette<1.0) keeps working."""
+        req_match = re.search(r"-r\s+(\S+)", install_command)
+        if not req_match or not shutil.which("uv"):
+            return False
+        req_file = repo_dir / req_match.group(1)
+        if not self.has_unpinned_requirements(req_file):
+            return False
+        date = self.repo_commit_date(repo_dir)
+        if not date or (time.time() - time.mktime(time.strptime(date, "%Y-%m-%d"))) < TEMPORAL_MIN_AGE_DAYS * 86400:
+            return False
+        cutoff = f"{date}T23:59:59Z"
+        if log_cb:
+            log_cb(f"[ENV] Unpinned requirements: resolving versions as of last commit ({date})")
+        cmd = ["uv", "pip", "install", "--python", str(python_bin), "-r", req_match.group(1), "--exclude-newer", cutoff]
+        if self._run_pip_cmd(cmd, repo_dir, log_cb, run_id=run_id) == 0:
+            return True
+        if log_cb:
+            log_cb("[RETRY] Time-pinned resolution failed; falling back to latest versions.")
+        return False
+
     def _install_undeclared_imports(
         self,
         repo_dir: Path,
@@ -234,7 +408,21 @@ class EnvManager:
             "PIL": ["Pillow"],
             "cv2": ["opencv-python-headless"],
             "supabase": ["supabase"],
-            "litellm": ["litellm"]
+            "litellm": ["litellm"],
+            "ollama": ["ollama"],
+            "openai": ["openai"],
+            "groq": ["groq"],
+            "anthropic": ["anthropic"],
+            "chromadb": ["chromadb"],
+            "tiktoken": ["tiktoken"],
+            "langchain": ["langchain"],
+            "langchain_ollama": ["langchain-ollama"],
+            "langchain_community": ["langchain-community"],
+            "langchain_openai": ["langchain-openai"],
+            "sentence_transformers": ["sentence-transformers"],
+            "faiss": ["faiss-cpu"],
+            "fitz": ["PyMuPDF"],
+            "pydantic_settings": ["pydantic-settings"]
         }
 
         detected_roots: set[str] = set()
@@ -285,3 +473,117 @@ class EnvManager:
                 log_cb(f"[AUTO-HEAL] Detected undeclared imports in source code. Installing: {', '.join(missing_pip_pkgs)}...")
             heal_cmd = [str(python_bin), "-m", "pip", "install", "--progress-bar", "off"] + missing_pip_pkgs
             self._run_pip_cmd(heal_cmd, repo_dir, log_cb, run_id=run_id)
+
+    def _ensure_dotnet_global_json_rollforward(
+        self,
+        repo_dir: Path,
+        log_cb: Optional[Callable[[str], None]] = None
+    ) -> None:
+        """
+        Ensures any global.json in the project hierarchy allows rolling forward to installed
+        newer .NET SDKs (e.g. .NET 9 / .NET 10 SDK building a net8.0 project).
+        """
+        import json
+
+        candidates = [repo_dir / "global.json", repo_dir.parent / "global.json", repo_dir.parent.parent / "global.json"]
+        for gj_path in candidates:
+            if not gj_path.exists() or not gj_path.is_file():
+                continue
+            try:
+                chk = subprocess.run(
+                    ["dotnet", "--version"],
+                    cwd=str(repo_dir),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=5.0
+                )
+                if chk.returncode == 0:
+                    break
+
+                data = json.loads(gj_path.read_text(encoding="utf-8", errors="ignore"))
+                if isinstance(data, dict) and isinstance(data.get("sdk"), dict):
+                    data["sdk"]["rollForward"] = "latestMajor"
+                    data["sdk"]["allowPrerelease"] = True
+                    gj_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                    if log_cb:
+                        log_cb(f"[AUTO-HEAL] Updated {gj_path.name} SDK policy to rollForward=latestMajor.")
+            except Exception:
+                pass
+
+    def ensure_ollama_service(
+        self,
+        repo_dir: Path,
+        log_cb: Optional[Callable[[str], None]] = None
+    ) -> None:
+        """
+        Checks if the project depends on Ollama (via requirements.txt, pyproject.toml, .env, or config.py).
+        If Ollama is used and http://127.0.0.1:11434 is not responding, attempts to start 'ollama serve'
+        in the background when the Ollama CLI is installed on the host.
+        """
+        import shutil
+        import urllib.request
+        import json
+
+        uses_ollama = False
+        check_files = [
+            repo_dir / "requirements.txt",
+            repo_dir / "pyproject.toml",
+            repo_dir / ".env",
+            repo_dir / ".env.example",
+            repo_dir / "config.py",
+            repo_dir / "app" / "config.py",
+        ]
+        for cf in check_files:
+            if cf.exists() and cf.is_file():
+                try:
+                    txt = cf.read_text(encoding="utf-8", errors="ignore").lower()
+                    if "ollama" in txt or "11434" in txt:
+                        uses_ollama = True
+                        break
+                except Exception:
+                    pass
+
+        if not uses_ollama:
+            return
+
+        def _ping_ollama() -> Optional[list[str]]:
+            try:
+                req = urllib.request.Request("http://127.0.0.1:11434/api/tags", method="GET")
+                with urllib.request.urlopen(req, timeout=1.5) as resp:
+                    if resp.status == 200:
+                        payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                        return [m.get("name", "") for m in (payload.get("models") or []) if m.get("name")]
+            except Exception:
+                return None
+            return None
+
+        models = _ping_ollama()
+        if models is not None:
+            if log_cb:
+                model_str = ", ".join(models[:5]) if models else "no models pulled yet"
+                log_cb(f"[AI-ENV] Local Ollama service active on :11434 ({model_str}).")
+            return
+
+        ollama_bin = shutil.which("ollama")
+        if not ollama_bin:
+            if log_cb:
+                log_cb("[WARN] Project references Ollama (:11434), but 'ollama' CLI was not found on PATH.")
+            return
+
+        if log_cb:
+            log_cb("[AI-ENV] Ollama dependency detected. Starting local 'ollama serve' daemon on :11434...")
+        try:
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+            subprocess.Popen(
+                [ollama_bin, "serve"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creationflags
+            )
+            time.sleep(1.5)
+            models = _ping_ollama()
+            if models is not None and log_cb:
+                log_cb("[AI-ENV] Local Ollama server started and ready on http://localhost:11434.")
+        except Exception:
+            pass

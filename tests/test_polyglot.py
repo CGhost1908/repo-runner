@@ -1,0 +1,98 @@
+from pathlib import Path
+
+from backend.services import polyglot
+from backend.services.env_manager import EnvManager
+from backend.services.node_pm import adapt_commands, detect_package_manager
+
+
+def _write(root: Path, name: str, text: str = "") -> None:
+    (root / name).parent.mkdir(parents=True, exist_ok=True)
+    (root / name).write_text(text, encoding="utf-8")
+
+
+def test_go_repo_targets_cmd_main(tmp_path):
+    _write(tmp_path, "go.mod", "module x")
+    _write(tmp_path, "cmd/server/main.go", 'http.ListenAndServe(":8080", nil)')
+    plan = polyglot._plan(tmp_path, 9000)
+    assert plan["framework"] == "go"
+    assert plan["run"] == "go run ./cmd/server"
+
+
+def test_gemfileless_sinatra_detected(tmp_path):
+    _write(tmp_path, "app.rb", "require 'sinatra'\nget('/') { 'hi' }")
+    plan = polyglot._plan(tmp_path, 9000)
+    assert plan["framework"] == "ruby_rack"
+    assert "ruby -I . app.rb" in plan["run"]
+
+
+def test_infer_port_from_expose_then_base_image(tmp_path):
+    _write(tmp_path, "Dockerfile", "FROM php:5.6-apache\nCOPY . /var/www/html")
+    assert polyglot.infer_app_port(tmp_path) == 80
+    _write(tmp_path, "Dockerfile", "FROM node\nEXPOSE 3000")
+    assert polyglot.infer_app_port(tmp_path) == 3000
+
+
+def test_infer_port_from_source_literal(tmp_path):
+    _write(tmp_path, "main.rs", 'let addr = "0.0.0.0:4000";')
+    assert polyglot.infer_app_port(tmp_path) == 4000
+
+
+def test_container_uses_explicit_port_when_command_sets_it(tmp_path):
+    _write(tmp_path, "main.go", 'r.Run(":3000")')
+    cmd = polyglot._containerize(tmp_path, 9001, "ruby:3", None, "ruby app.rb -p 9001")
+    assert "-p 9001:9001" in cmd
+
+
+def test_package_manager_from_lockfile_and_field(tmp_path):
+    _write(tmp_path, "package.json", "{}")
+    assert detect_package_manager(tmp_path) == "npm"
+    _write(tmp_path, "pnpm-lock.yaml")
+    assert detect_package_manager(tmp_path) == "pnpm"
+    _write(tmp_path, "package.json", '{"packageManager": "yarn@3.6.1"}')
+    assert detect_package_manager(tmp_path) == "yarn"
+    assert adapt_commands({"install_command": "npm install", "run_command": "PORT=1 npm start"}, "yarn") == \
+        {"install_command": "yarn install", "run_command": "PORT=1 yarn start"}
+
+
+def test_python_version_pin_file_wins(tmp_path):
+    _write(tmp_path, ".python-version", "3.10.4\n")
+    assert EnvManager().pick_python_version(tmp_path) == "3.10"
+
+
+def test_unpinned_requirements(tmp_path):
+    _write(tmp_path, "requirements.txt", "flask==2.0.0\n# c\n-r other.txt\n")
+    assert not EnvManager.has_unpinned_requirements(tmp_path / "requirements.txt")
+    _write(tmp_path, "requirements.txt", "flask==2.0.0\nfastapi\n")
+    assert EnvManager.has_unpinned_requirements(tmp_path / "requirements.txt")
+
+
+def test_compose_infra_services_parsed(tmp_path):
+    from backend.services import sidecars
+    _write(tmp_path, "docker-compose.yaml", """
+services:
+  db:
+    image: mysql:8
+    environment: [MYSQL_ROOT_PASSWORD=pw, "X=${UNSET}"]
+    ports: ["3306:3306"]
+  web:
+    build: .
+    ports: ["8080:8080"]
+  cache:
+    image: redis:7
+""")
+    infra = sidecars.infra_services(tmp_path)
+    assert [s["name"] for s in infra] == ["db", "cache"]
+    assert infra[0]["env"] == ["MYSQL_ROOT_PASSWORD=pw"] and infra[0]["ports"] == [3306]
+    cmd = ["docker", "run", "--rm", "-p", "9000:8080", "golang:1"]
+    assert sidecars.published_ports(cmd) == [(9000, 8080)]
+    joined = sidecars.join_pod(cmd, tmp_path, infra)
+    assert "-p" not in joined and "--add-host" not in joined and "container:" in " ".join(joined) and joined[-1] == "golang:1"
+
+
+def test_chained_dev_script_forwards_args_to_last_step(tmp_path):
+    from backend.services.node_pm import expand_chained_script
+    (tmp_path / "package.json").write_text(
+        '{"scripts": {"dev": "npm run check-env && npm run dev:sveltekit"}}', encoding="utf-8")
+    out = expand_chained_script("npm run dev -- --port 9 --host 0.0.0.0", tmp_path / "package.json")
+    assert out == "npm run check-env && npm run dev:sveltekit -- --port 9 --host 0.0.0.0"
+    assert expand_chained_script("npm start", tmp_path / "package.json") == "npm start"

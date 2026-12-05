@@ -1,4 +1,4 @@
-import re
+import shutil
 import subprocess
 from pathlib import Path
 from backend.config import Settings
@@ -9,7 +9,7 @@ class RepoManager:
     def __init__(self, settings: Settings):
         self.settings = settings
 
-    def prepare_repo(self, request: RunRequest, run_id: str) -> Path:
+    def prepare_repo(self, request: RunRequest, run_id: str = "") -> Path:
         if request.local_path:
             clean_str = request.local_path.strip().strip('"').strip("'")
             local_path = Path(clean_str).resolve()
@@ -20,18 +20,19 @@ class RepoManager:
             return local_path
 
         if request.repo_url:
-            return self._clone_repo(request.repo_url, run_id)
+            return self._clone_repo(request.repo_url)
 
         raise ValueError("Either 'repo_url' or 'local_path' must be provided.")
 
-    def _clone_repo(self, repo_url: str, run_id: str) -> Path:
+    def _clone_repo(self, repo_url: str) -> Path:
         repo_name, repo_owner, clean_url = ProjectMetaManager.parse_repo_info(repo_url)
 
         # 1. Check if a previously prepared workspace with .venv already exists for this repo
         if self.settings.workspace_dir.exists():
             candidates = []
             for d in self.settings.workspace_dir.iterdir():
-                if not d.is_dir() or d.name.startswith("det_"):
+                # Skip before get_meta(): it writes a meta file, which would break an in-flight clone into d
+                if not d.is_dir() or d.name.startswith("det_") or not (d / ".git").exists():
                     continue
                 meta = ProjectMetaManager.get_meta(d)
                 # Check url match or clean name match
@@ -68,6 +69,9 @@ class RepoManager:
             ProjectMetaManager.get_meta(target_dir)
             return target_dir
 
+        # A dir without .git is a leftover of an interrupted clone (or got a stray meta file): reset it
+        if target_dir.exists() and {p.name for p in target_dir.iterdir()} <= {".repo-runner-meta.json"}:
+            shutil.rmtree(target_dir, ignore_errors=True)
         target_dir.mkdir(parents=True, exist_ok=True)
 
         cmd = ["git", "clone", "--depth", "1", repo_url, str(target_dir)]

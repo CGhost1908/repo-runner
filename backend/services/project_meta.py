@@ -93,7 +93,9 @@ class ProjectMetaManager:
             "saved_recipe": None
         }
 
-        cls.save_meta(repo_dir, data)
+        # Never persist into an empty dir: it may be the target of an in-flight `git clone`
+        if repo_dir.is_dir() and any(c.name != META_FILENAME for c in repo_dir.iterdir()):
+            cls.save_meta(repo_dir, data)
         return data
 
     @classmethod
@@ -167,8 +169,13 @@ class ProjectMetaManager:
         local_candidate = Path(clean_input.strip('"').strip("'"))
         if local_candidate.exists() and local_candidate.is_dir():
             meta = cls.get_meta(local_candidate)
-            if meta.get("last_run_status") == "SUCCESS" and meta.get("saved_recipe"):
-                return local_candidate, meta["saved_recipe"], meta
+            recipe = meta.get("saved_recipe")
+            if (
+                meta.get("last_run_status") == "SUCCESS"
+                and recipe
+                and recipe.get("framework") not in ("generic_http", "unknown")
+            ):
+                return local_candidate, recipe, meta
 
         # 2. If it's a repo URL or name, find matching workspace directory
         target_name, target_owner, _ = cls.parse_repo_info(clean_input)
@@ -189,16 +196,16 @@ class ProjectMetaManager:
             if clean_input.lower() in meta_url or (meta_url and meta_url in clean_input.lower()):
                 is_match = True
             elif target_name_lower and (meta_name == target_name_lower or d.name.lower().endswith(f"_{target_name_lower}")):
-                if target_owner and target_owner.lower() != "local":
-                    if meta_owner == target_owner.lower() or target_owner.lower() in meta_url:
-                        is_match = True
-                    else:
-                        is_match = True
-                else:
-                    is_match = True
+                is_match = True
 
-            if is_match and meta.get("last_run_status") == "SUCCESS" and meta.get("saved_recipe"):
-                candidates.append((d, meta["saved_recipe"], meta))
+            recipe = meta.get("saved_recipe")
+            if (
+                is_match
+                and meta.get("last_run_status") == "SUCCESS"
+                and recipe
+                and recipe.get("framework") not in ("generic_http", "unknown")
+            ):
+                candidates.append((d, recipe, meta))
 
         if candidates:
             # Sort by last_run_at descending (most recent first)

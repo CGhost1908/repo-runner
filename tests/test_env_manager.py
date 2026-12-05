@@ -34,3 +34,30 @@ def test_pip_install_command_structure(tmp_path, monkeypatch):
     assert install_idx == pip_idx + 1
     assert prog_idx > install_idx
 
+
+def test_dotnet_install_command_does_not_use_python_venv(tmp_path, monkeypatch):
+    manager = EnvManager()
+    venv_called = False
+
+    def fail_if_venv(*args, **kwargs):
+        nonlocal venv_called
+        venv_called = True
+        raise AssertionError("create_venv should not be called for dotnet commands")
+
+    monkeypatch.setattr(manager, "create_venv", fail_if_venv)
+    monkeypatch.setattr(manager, "_ensure_dotnet_global_json_rollforward", lambda repo_dir, log_cb: None)
+
+    captured_cmds = []
+    def mock_run_cmd(cmd, repo_dir, log_cb, run_id=""):
+        captured_cmds.append(cmd)
+        return 0
+
+    monkeypatch.setattr(manager, "_run_pip_cmd", mock_run_cmd)
+
+    success = manager.install_dependencies(tmp_path, "dotnet build")
+    assert success is True
+    assert venv_called is False
+    assert len(captured_cmds) == 1
+    assert captured_cmds[0][0] == "dotnet"
+    assert "build" in captured_cmds[0]
+
