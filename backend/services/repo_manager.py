@@ -74,7 +74,8 @@ class RepoManager:
             shutil.rmtree(target_dir, ignore_errors=True)
         target_dir.mkdir(parents=True, exist_ok=True)
 
-        cmd = ["git", "clone", "--depth", "1", repo_url, str(target_dir)]
+        # Hugo themes, vendored libs etc. often live in submodules
+        cmd = ["git", "clone", "--depth", "1", "--recurse-submodules", "--shallow-submodules", repo_url, str(target_dir)]
         result = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if result.returncode != 0:
             raise RuntimeError(f"Git clone failed: {result.stderr.strip()}")

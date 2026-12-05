@@ -787,8 +787,27 @@ class StackDetector:
         }
 
     def analyze(self, repo_dir: Path, port: int = 8000) -> StackInfo:
+        if self._is_node_library(repo_dir):
+            return StackInfo(framework="library", is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=(repo_dir / "Dockerfile").exists(), detected_files=["package.json"],
+                             services=[], env_vars=[])
         info = self._analyze_raw(repo_dir, port)
         return self._apply_node_era(info, repo_dir)
+
+    @staticmethod
+    def _is_node_library(repo_dir: Path) -> bool:
+        """Publishable package with nothing to serve: no start/dev/serve script, but main/exports/files."""
+        pkg = repo_dir / "package.json"
+        if not pkg.exists() or (repo_dir / "Dockerfile").exists():
+            return False
+        try:
+            data = json.loads(read_text_any(pkg))
+        except ValueError:
+            return False
+        scripts = data.get("scripts") or {}
+        runnable = any(k in scripts for k in ("start", "dev", "serve", "preview", "develop"))
+        publishable = any(k in data for k in ("main", "module", "exports", "files")) and not data.get("private")
+        return publishable and not runnable
 
     def _apply_node_era(self, info: StackInfo, repo_dir: Path) -> StackInfo:
         """Old JS projects (node-sass, ts-node loaders, webpack 4) break on a much newer Node: containerize them."""

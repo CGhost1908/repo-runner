@@ -6,6 +6,7 @@ Strategy per repo:
                                 repo bind-mounted ("containerized toolchain"), or build the repo's own
                                 Dockerfile when it has one.
 """
+import os
 import re
 import shutil
 from collections import Counter
@@ -67,6 +68,16 @@ def _go_main_target(repo_dir: Path) -> str:
     return "."
 
 
+def _hugo_image(repo_dir: Path) -> str:
+    """Themes break on newer Hugo (removed template APIs): use the Hugo of the commit's era."""
+    from backend.services.env_manager import EnvManager
+    year = int((EnvManager.repo_commit_date(repo_dir) or "9999")[:4])
+    # shortcut: hugomods has no tags older than 0.111; pre-2023 sites may need klakegg/hugo (entrypoint differs)
+    if year <= 2023:
+        return "hugomods/hugo:exts-0.111.3" if year <= 2022 else "hugomods/hugo:exts-0.120.4"
+    return "hugomods/hugo:exts"
+
+
 def _plan(repo_dir: Path, port: int) -> Optional[dict]:
     """(framework, tool, image, install, run) for the first ecosystem marker found at repo root."""
     def has(name: str) -> bool:
@@ -89,6 +100,8 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         return dict(framework="java_maven", tool="mvn", image="maven:3-eclipse-temurin-21",
                     install=f"{mvn} -q -DskipTests package", run=run)
     if has("build.gradle") or has("build.gradle.kts"):
+        if "com.android" in read("build.gradle") + read("build.gradle.kts") or has("app/src/main/AndroidManifest.xml"):
+            return None  # Android app/library: needs an emulator, nothing to serve
         gradle = "./gradlew" if has("gradlew") else "gradle"
         run = f"{gradle} bootRun --args=--server.port={port}" if "springframework.boot" in read("build.gradle") + read("build.gradle.kts") \
             else f"{gradle} run"
@@ -106,6 +119,10 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         run = f"ruby -I . {sinatra_rb} -o 0.0.0.0 -p {port}"  # Ruby>=1.9 dropped "." from $LOAD_PATH if sinatra_rb else f"rackup -o 0.0.0.0 -p {port}"
         return dict(framework="ruby_rack", tool="ruby", image="ruby:3",
                     install="gem install sinatra puma rackup", run=run)
+    hugo_cfg = any(has(f) for f in ("hugo.toml", "hugo.yaml", "hugo.json", "config.toml", "config.yaml", "config.json"))
+    if hugo_cfg and (repo_dir / "content").is_dir() and (has("layouts") or has("themes")):
+        return dict(framework="hugo", tool="hugo", image=_hugo_image(repo_dir), install=None,
+                    run=f"hugo server --bind 0.0.0.0 --port {port} --baseURL http://localhost:{port}/ --appendPort=false")
     if has("composer.json") or has("index.php"):
         if has("artisan"):
             run = f"php artisan serve --host=0.0.0.0 --port={port}"
@@ -145,13 +162,25 @@ def _dockerfile_cmds(repo_dir: Path, port: int) -> tuple:
             f"docker run --rm --name {tag}_{port} -p {port}:{app_port} -e PORT={app_port} {tag}")
 
 
+UNIX_ONLY_CRATES = ("jemalloc-sys", "tikv-jemalloc-sys", "jemallocator", "nix ", "libsystemd", "rocksdb")
+
+
+def _needs_linux(repo_dir: Path, plan: dict) -> bool:
+    """Native Windows build is doomed when the dependency tree has Unix-only native crates: use the container."""
+    if os.name != "nt" or plan["framework"] != "rust":
+        return False
+    lock = repo_dir / "Cargo.lock"
+    text = lock.read_text(encoding="utf-8", errors="ignore") if lock.exists() else ""
+    return any(f'name = "{c.strip()}"' in text for c in UNIX_ONLY_CRATES)
+
+
 def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: list) -> Optional[StackInfo]:
     plan = _plan(repo_dir, port)
     has_dockerfile = (repo_dir / "Dockerfile").exists()
     if plan is None and not has_dockerfile:
         return None
 
-    if plan and shutil.which(plan["tool"]):
+    if plan and shutil.which(plan["tool"]) and not _needs_linux(repo_dir, plan):
         framework, install = plan["framework"], plan["install"]
         run = f"PORT={port} {plan['run']}"  # runner strips the prefix into the child env
     elif plan and shutil.which("docker"):

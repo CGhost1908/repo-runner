@@ -96,3 +96,22 @@ def test_chained_dev_script_forwards_args_to_last_step(tmp_path):
     out = expand_chained_script("npm run dev -- --port 9 --host 0.0.0.0", tmp_path / "package.json")
     assert out == "npm run check-env && npm run dev:sveltekit -- --port 9 --host 0.0.0.0"
     assert expand_chained_script("npm start", tmp_path / "package.json") == "npm start"
+
+
+def test_hugo_site_detected(tmp_path):
+    from backend.services.polyglot import _plan
+    (tmp_path / "config.yaml").write_text("title: x", encoding="utf-8")
+    (tmp_path / "content").mkdir()
+    (tmp_path / "themes").mkdir()
+    plan = _plan(tmp_path, 9000)
+    assert plan["framework"] == "hugo" and "--port 9000" in plan["run"]
+
+
+def test_node_library_is_not_runnable(tmp_path):
+    from backend.services.detector import StackDetector
+    (tmp_path / "package.json").write_text(
+        '{"name": "lib", "main": "lib/index.js", "scripts": {"test": "jest", "prepare": "babel src"}}', encoding="utf-8")
+    assert StackDetector()._is_node_library(tmp_path)
+    (tmp_path / "package.json").write_text(
+        '{"name": "app", "main": "index.js", "scripts": {"start": "node index.js"}}', encoding="utf-8")
+    assert not StackDetector()._is_node_library(tmp_path)
