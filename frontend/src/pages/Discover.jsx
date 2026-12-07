@@ -1,9 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { startContribution } from "../api/contribute";
+import { PrConfirmCard } from "../components/PrConfirmCard";
 
 const LANGUAGES = ["", "Python", "JavaScript", "TypeScript", "Go", "Rust", "Java", "C#", "Ruby", "PHP"];
 const LABELS = ["good first issue", "help wanted", "first-timers-only", "beginner"];
 const MAX_ISSUES_SHOWN = 4;
+const DEBOUNCE_MS = 600;
 
 function daysAgo(iso) {
   if (!iso) return "?";
@@ -14,6 +17,23 @@ function daysAgo(iso) {
 function RepoCard({ repo, onRun }) {
   const shown = repo.issues.slice(0, MAX_ISSUES_SHOWN);
   const hidden = repo.issues.length - shown.length;
+  const [contrib, setContrib] = useState({}); // keyed by issue number
+  const setFor = (n, patch) => setContrib((c) => ({ ...c, [n]: { ...c[n], ...patch } }));
+
+  const handleContribute = async (issue) => {
+    const [owner, name] = repo.full_name.split("/");
+    setFor(issue.number, { loading: true, error: "", result: null, preview: false });
+    try {
+      const result = await startContribution({
+        owner, repo: name, issue_number: issue.number, issue_title: issue.title,
+      });
+      setFor(issue.number, { loading: false, result });
+    } catch (err) {
+      const msg = err.status === 401 ? "GITHUB_TOKEN ayarlayın ya da gh auth login çalıştırın" : err.detail || err.message;
+      setFor(issue.number, { loading: false, error: msg });
+    }
+  };
+
   return (
     <div className="project-card">
       <div className="project-card-header" style={{ minWidth: 0 }}>
@@ -41,7 +61,29 @@ function RepoCard({ repo, onRun }) {
             <a className="discover-issue-link" href={issue.url} target="_blank" rel="noopener noreferrer">
               #{issue.number} {issue.title}
             </a>
-            <span style={{ color: "var(--text-dim)" }}> · {issue.comments} comments</span>
+            <span style={{ color: "var(--text-dim)" }}> · {issue.comments} comments</span>{" "}
+            <button className="btn btn-sm" disabled={contrib[issue.number]?.loading}
+                    onClick={() => handleContribute(issue)}>
+              {contrib[issue.number]?.loading ? "Hazırlanıyor…" : "Katkı yap"}
+            </button>
+            {contrib[issue.number]?.error && (
+              <div style={{ color: "var(--text-muted)", marginTop: "4px" }}>{contrib[issue.number].error}</div>
+            )}
+            {contrib[issue.number]?.result && (
+              <div style={{ marginTop: "4px", color: "var(--text-muted)" }}>
+                <div>Klasör: {contrib[issue.number].result.path}</div>
+                <div>Branch: {contrib[issue.number].result.branch}</div>
+                {!contrib[issue.number].preview && (
+                  <button className="btn btn-sm" onClick={() => setFor(issue.number, { preview: true })}>
+                    Değişiklikleri yaptım, önizle
+                  </button>
+                )}
+                {contrib[issue.number].preview && (
+                  <PrConfirmCard contributionId={contrib[issue.number].result.id}
+                                 onClose={() => setFor(issue.number, { preview: false })} />
+                )}
+              </div>
+            )}
           </li>
         ))}
         {hidden > 0 && <li style={{ fontSize: "0.78rem", color: "var(--text-dim)" }}>+{hidden} more</li>}
@@ -65,26 +107,62 @@ export function Discover() {
   const [repos, setRepos] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  const [cooldown, setCooldown] = useState(0);
+  const timerRef = useRef(null);
+
+  const stopTimer = () => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = null;
+  };
+
+  const startCooldown = (seconds) => {
+    stopTimer();
+    setCooldown(seconds);
+    timerRef.current = setInterval(() => {
+      setCooldown((n) => {
+        if (n <= 1) {
+          stopTimer();
+          return 0;
+        }
+        return n - 1;
+      });
+    }, 1000);
+  };
+
+  useEffect(() => stopTimer, []);
 
   useEffect(() => {
+    if (cooldown > 0) return undefined; // wait out GitHub's rate limit before sending new requests
     const controller = new AbortController();
     const params = new URLSearchParams({ label });
     if (language) params.append("language", language);
     if (submittedQuery) params.append("q", submittedQuery);
-    setIsLoading(true);
-    setError("");
-    fetch(`/api/discover/issues?${params.toString()}`, { signal: controller.signal })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-        setRepos(data);
-      })
-      .catch((err) => {
-        if (err.name !== "AbortError") setError(err.message);
-      })
-      .finally(() => setIsLoading(false));
-    return () => controller.abort();
-  }, [language, label, submittedQuery]);
+    const timer = setTimeout(() => {
+      setIsLoading(true);
+      setError("");
+      fetch(`/api/discover/issues?${params.toString()}`, { signal: controller.signal })
+        .then(async (res) => {
+          const data = await res.json();
+          if (!res.ok) {
+            const d = data.detail;
+            if (d && typeof d === "object") {
+              if (res.status === 429 && d.retry_after) startCooldown(Math.ceil(d.retry_after));
+              throw new Error(d.message || `HTTP ${res.status}`);
+            }
+            throw new Error(d || `HTTP ${res.status}`);
+          }
+          setRepos(data);
+        })
+        .catch((err) => {
+          if (err.name !== "AbortError") setError(err.message);
+        })
+        .finally(() => setIsLoading(false));
+    }, DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [language, label, submittedQuery, cooldown > 0]);
 
   const handleRun = (repo) => navigate(`/runner?path=${encodeURIComponent(repo.url)}`);
 
@@ -122,11 +200,16 @@ export function Discover() {
 
       <div className="projects-grid">
         {isLoading && <div className="empty-state" style={{ gridColumn: "1/-1" }}><p className="empty-text">Searching GitHub…</p></div>}
-        {!isLoading && error && <div className="empty-state" style={{ gridColumn: "1/-1" }}><p className="empty-text">{error}</p></div>}
-        {!isLoading && !error && repos.length === 0 && (
+        {!isLoading && cooldown > 0 && (
+          <div className="empty-state" style={{ gridColumn: "1/-1" }}>
+            <p className="empty-text">GitHub hız sınırı — {cooldown} sn sonra tekrar dene</p>
+          </div>
+        )}
+        {!isLoading && cooldown === 0 && error && <div className="empty-state" style={{ gridColumn: "1/-1" }}><p className="empty-text">{error}</p></div>}
+        {!isLoading && cooldown === 0 && !error && repos.length === 0 && (
           <div className="empty-state" style={{ gridColumn: "1/-1" }}><p className="empty-text">No matching issues.</p></div>
         )}
-        {!isLoading && !error && repos.map((r) => <RepoCard key={r.full_name} repo={r} onRun={handleRun} />)}
+        {!isLoading && cooldown === 0 && !error && repos.map((r) => <RepoCard key={r.full_name} repo={r} onRun={handleRun} />)}
       </div>
     </div>
   );
