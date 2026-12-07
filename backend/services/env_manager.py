@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable, Optional
 
+from backend.services import path_guard
 from backend.services.node_pm import resolve_node_cmd
 
 # Repos touched more recently than this already match today's package versions
@@ -354,6 +355,11 @@ class EnvManager:
         from backend.services.detector import read_text_any
         m = re.search(r"-r\s+(\S+)", install_command)
         f = repo_dir / m.group(1) if m else None
+        # Fix #56: '-r' yolu tarif/API/AI girdisi; repo disindaki dosya yeniden yazilmaz
+        if f and not path_guard.is_inside(repo_dir, f):
+            if log_cb:
+                log_cb(f"[ERROR] {path_guard.refusal_message(m.group(1))}; dosya dönüştürülmedi.")
+            return
         if f and f.exists() and f.read_bytes()[:2] in (b"\xff\xfe", b"\xfe\xff"):
             f.write_text(read_text_any(f), encoding="utf-8")
             if log_cb:

@@ -8,12 +8,13 @@ import hashlib
 import json
 import os
 import platform
-import re
 import subprocess
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 from typing import Callable, Optional
 
 import httpx
+
+from backend.services import path_guard
 
 RECIPE_FIELDS = ("framework", "install_command", "run_command", "port", "entrypoint", "is_standard")
 SERVICE_FIELDS = ("id", "role", "name", "framework", "working_dir", "install_command", "run_command", "port", "enabled")
@@ -61,23 +62,15 @@ def services_fingerprint(services: list[dict]) -> str:
     return commands_fingerprint(recipe_commands({"services": services}) + dirs)
 
 
-_SAFE_DIR_PART = re.compile(r"^[\w.@+-]+$")
-
-
 def safe_service_dir(base: Path, working_dir) -> Optional[Path]:
     """Fix #55: servis calisma dizini repo kokunun altinda mi? Degilse None (cagiran servisi atlar).
-    Mutlak yol, surucu harfi, '..' ve kabuk metakarakterli ad reddedilir; symlink kacisi resolve ile yakalanir."""
-    raw = str(working_dir or ".").strip() or "."
-    parts = [p for p in re.split(r"[\\/]", raw) if p not in ("", ".")]
-    bad = (PureWindowsPath(raw).anchor or PurePosixPath(raw).is_absolute() or ".." in parts
-           or any(not _SAFE_DIR_PART.match(p) for p in parts))
-    if not bad:
-        root = base.resolve()
-        cand = root.joinpath(*parts).resolve()
-        if cand.is_relative_to(root):
-            return cand
-    print(f"[recipes] Güvenlik: tarif yolu reddedildi ({raw})", flush=True)
-    return None
+    Mutlak yol, surucu harfi, '..' ve kabuk metakarakterli ad reddedilir; symlink kacisi resolve ile yakalanir.
+    Fix #56: kontrol paylasilan path_guard modulunde; davranis degismedi."""
+    cand = path_guard.resolve_inside(base, working_dir)
+    if cand is None:
+        raw = str(working_dir or ".").strip() or "."
+        print(f"[recipes] Güvenlik: tarif yolu reddedildi ({raw})", flush=True)
+    return cand
 
 
 def community_services(row: dict, default_port: int) -> list[dict]:

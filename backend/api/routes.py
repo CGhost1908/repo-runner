@@ -13,7 +13,7 @@ from backend.models import (
     RunRequest, StatusEnum, ExecutionMode, OpenBrowserRequest,
     DetectRequest, DetectResponse, SavedRecipe, ServiceConfig, EnvVarItem, AIRequirements, CommunityRecipe
 )
-from backend.services import recipes
+from backend.services import path_guard, recipes
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -141,11 +141,20 @@ def open_browser_endpoint(req: OpenBrowserRequest):
 def open_browser_get(url: str):
     return open_browser_endpoint(OpenBrowserRequest(url=url))
 
-def _sync_env_vars_to_files(dirs: list[Path], user_env: dict[str, str], log_cb=None) -> dict[str, str]:
+def _sync_env_vars_to_files(dirs: list[Path], user_env: dict[str, str], log_cb=None,
+                            repo_root: Optional[Path] = None) -> dict[str, str]:
     """
     Writes non-empty user-supplied environment variables into .env files in the target directories
     (seeding from .env.example if .env does not exist yet) and returns the cleaned key-value dictionary.
+    Fix #56: repo_root verilirse repo disindaki klasor, .env ya da sablon (symlink dahil) yazilmaz/okunmaz.
     """
+    def _outside(p: Path) -> bool:
+        if repo_root is None or path_guard.is_inside(repo_root, p):
+            return False
+        if log_cb:
+            log_cb(f"[ERROR] {path_guard.refusal_message(p)}; .env yazılmadı.")
+        return True
+
     if log_cb:
         log_cb("--> Synchronizing .env & API key configuration...")
 
@@ -156,13 +165,15 @@ def _sync_env_vars_to_files(dirs: list[Path], user_env: dict[str, str], log_cb=N
     }
 
     for d in dict.fromkeys(dirs):
-        if not d or not d.exists():
+        if not d or not d.exists() or _outside(d):
             continue
         env_path = d / ".env"
+        if _outside(env_path):
+            continue
         if not env_path.exists():
             for tpl_name in (".env.example", ".env.sample", ".env.template"):
                 tpl_path = d / tpl_name
-                if tpl_path.exists():
+                if tpl_path.exists() and not _outside(tpl_path):
                     try:
                         env_path.write_text(
                             tpl_path.read_text(encoding="utf-8", errors="ignore"),
@@ -441,6 +452,15 @@ def _warn_backstage_ports(ports: list[int], log) -> None:
             f"(dolu: {', '.join(map(str, busy))}).")
 
 
+def _refuse_outside_repo(run_id: str, raw, target_dir: Path, request: RunRequest, log) -> None:
+    """Fix #56: calisma klasoru repo disinda; servis baslatilmaz, Turkce hata durum kaydina yazilir."""
+    msg = path_guard.refusal_message(raw)
+    log(f"[ERROR] {msg}. Servis başlatılmadı.")
+    active_runs[run_id]["error"] = msg
+    active_runs[run_id]["status"] = StatusEnum.FAILED
+    ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
+
+
 async def _execute_pipeline(run_id: str, request: RunRequest):
     """
     ANA ÇALIŞTIRMA BORU HATTI (4 Basit Adım):
@@ -503,11 +523,14 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 for s in stack_info.services
                 if s.get("enabled", True) and s.get("run_command")
             ]
-        # Fix #55: repo kokunun disina cikan working_dir'li servis calistirilmaz (atlanir, API cokmez)
-        for s in list(enabled_services):
-            if recipes.safe_service_dir(target_dir, s.working_dir) is None:
-                log(f"[ERROR] Güvenlik: tarif yolu reddedildi ({s.working_dir}); {s.name} servisi atlandı.")
-                enabled_services.remove(s)
+        # Fix #55/#56: repo kokunun disina cikan working_dir'li servis calistirilmaz. Fix #56: kaynak ne olursa
+        # olsun (/run govdesi, tarif, algilayici, AI planlayici) hat kapali hata verir, baska komuta dusmez.
+        refused = [s for s in enabled_services if recipes.safe_service_dir(target_dir, s.working_dir) is None]
+        if refused:
+            for s in refused:
+                log(f"[ERROR] Güvenlik: tarif yolu reddedildi ({s.working_dir}); {s.name} servisi başlatılmadı.")
+            _refuse_outside_repo(run_id, refused[0].working_dir, target_dir, request, log)
+            return
 
         def _prepare_dotnet_cmd_and_env(
             cmd_list: list[str],
@@ -579,7 +602,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
 
             all_svc_dirs = [target_dir] + [recipes.safe_service_dir(target_dir, s.working_dir) or target_dir
                                           for s in enabled_services]
-            injected_env = _sync_env_vars_to_files(all_svc_dirs, request.env_vars or {}, log_cb=log)
+            injected_env = _sync_env_vars_to_files(all_svc_dirs, request.env_vars or {}, log_cb=log,
+                                                   repo_root=target_dir)
 
             active_runs[run_id]["status"] = StatusEnum.RUNNING
             spawned_procs = []
@@ -663,7 +687,11 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             if cand_dir and cand_dir.exists():
                 svc_work_dir = cand_dir
         elif stack_info.framework == "dotnet" and stack_info.entrypoint:
-            ep_file = (target_dir / stack_info.entrypoint).resolve()
+            # Fix #56: entrypoint algilayici/AI planlayici ciktisi; calisma klasoru olmadan once repo icinde olmali
+            ep_file = path_guard.resolve_inside(target_dir, stack_info.entrypoint, strict_names=False)
+            if ep_file is None:
+                _refuse_outside_repo(run_id, stack_info.entrypoint, target_dir, request, log)
+                return
             if ep_file.exists() and ep_file.is_file():
                 svc_work_dir = ep_file.parent
 
@@ -725,7 +753,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         if stack_info.framework == "backstage":
             await asyncio.to_thread(_warn_backstage_ports, [request.port, *_extra_ports(enabled_services)], log)
         await asyncio.to_thread(process_runner.free_port, request.port, log)
-        injected_env = _sync_env_vars_to_files([target_dir, svc_work_dir], request.env_vars or {}, log_cb=log)
+        injected_env = _sync_env_vars_to_files([target_dir, svc_work_dir], request.env_vars or {}, log_cb=log,
+                                               repo_root=target_dir)
         cmd, svc_extra_env = _prepare_python_cmd_and_env(
             stack_info.run_command, svc_work_dir, target_dir, stack_info.entrypoint, injected_env
         )
