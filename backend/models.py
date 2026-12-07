@@ -57,6 +57,9 @@ class ServiceConfig(BaseModel):
     run_command: Optional[str] = None
     port: int = 8000
     enabled: bool = True
+    # Sabit portlu platformlar (Backstage): servis portu disindaki portlar, orn. {"backend": 7007}
+    extra_ports: dict[str, int] = Field(default_factory=dict)
+    note: str = ""
 
 class RunRequest(BaseModel):
     repo_url: Optional[str] = None
@@ -68,6 +71,21 @@ class RunRequest(BaseModel):
     custom_install_command: Optional[str] = None
     services: Optional[list[ServiceConfig]] = None
     env_vars: Optional[dict[str, str]] = None
+    # Topluluk tarifinin komutlarini kullanici gordu ve onayladi: /detect'in verdigi parmak izi.
+    approved_recipe: Optional[str] = None
+    community_recipe_id: Optional[str] = None
+
+class CommunityRecipe(BaseModel):
+    id: Optional[str] = None
+    repo: str
+    commit: Optional[str] = None
+    same_commit: bool = False
+    commands: list[str] = Field(default_factory=list)
+    env_keys: list[str] = Field(default_factory=list)
+    fingerprint: str
+    # Topluluk dogrulamasi: bu tarifle yapilan calistirmalardan kaci basarili
+    success_runs: int = 0
+    total_runs: int = 0
 
 class DetectRequest(BaseModel):
     repo_url: Optional[str] = None
@@ -101,6 +119,9 @@ class DetectResponse(BaseModel):
     services: list[ServiceConfig] = Field(default_factory=list)
     env_vars: list[EnvVarItem] = Field(default_factory=list)
     ai_requirements: Optional[AIRequirements] = None
+    # "local_cache" | "community" | "detector": tarif arama sirasinda nereden geldigi
+    recipe_source: str = "detector"
+    community_recipe: Optional[CommunityRecipe] = None
 
 class OpenBrowserRequest(BaseModel):
     url: str

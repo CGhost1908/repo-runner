@@ -1,10 +1,9 @@
 import asyncio
 import shlex
 import os
-import shutil
-import stat
 import subprocess
 import sys
+import time
 import uuid
 import webbrowser
 from pathlib import Path
@@ -12,8 +11,11 @@ from typing import Callable, Optional
 from fastapi import APIRouter, WebSocket, HTTPException
 from backend.models import (
     RunRequest, StatusEnum, ExecutionMode, OpenBrowserRequest,
-    DetectRequest, DetectResponse, SavedRecipe, ServiceConfig, EnvVarItem, AIRequirements
+    DetectRequest, DetectResponse, SavedRecipe, ServiceConfig, EnvVarItem, AIRequirements, CommunityRecipe
 )
+from backend.services import recipes
+from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
+from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
 from backend.services.ai_planner import AIPlanner
 from backend.services import sidecars
@@ -34,6 +36,41 @@ detector = StackDetector()
 env_manager = EnvManager()
 process_runner = ProcessRunner()
 ai_planner = AIPlanner()
+recipe_store = RecipeStore()
+# /detect'in kullaniciya gosterdigi topluluk tariflerinin parmak izleri: degistirilmeden calistirilirsa onay sart.
+pending_community: set[str] = set()
+
+
+def _community_recipe(req: DetectRequest, target_dir: Path) -> Optional[tuple[list[dict], CommunityRecipe]]:
+    """Arama sirasinin 2. adimi: merkezi tarif (yapilandirilmissa ve repo URL'si verildiyse)."""
+    if not (recipe_store.enabled and req.repo_url):
+        return None
+    name, owner, _ = ProjectMetaManager.parse_repo_info(req.repo_url)
+    if not owner or owner == "Local":
+        return None
+    commit = recipes.repo_commit(target_dir)
+    try:
+        row = recipe_store.find(f"{owner}/{name}", commit)
+    except RecipeStoreError as exc:
+        print(f"[recipes] {exc}")
+        return None
+    if not row:
+        return None
+    services = recipes.community_services(row, req.port)
+    fp = recipes.services_fingerprint(services)
+    pending_community.add(fp)
+    success_runs = total_runs = 0
+    if row.get("id"):
+        try:
+            success_runs, total_runs = recipe_store.run_stats(row["id"])
+        except RecipeStoreError as exc:
+            print(f"[recipes] {exc}")
+    info = CommunityRecipe(id=row.get("id"), repo=row.get("repo", f"{owner}/{name}"), commit=row.get("commit"),
+                           same_commit=bool(commit and row.get("commit") == commit),
+                           commands=recipes.recipe_commands({"services": services}),
+                           env_keys=row.get("env_keys") or [], fingerprint=fp,
+                           success_runs=success_runs, total_runs=total_runs)
+    return services, info
 
 def broadcast_log(run_id: str, message: str):
     try:
@@ -67,14 +104,16 @@ def open_browser_endpoint(req: OpenBrowserRequest):
     Tauri WebView veya masaustu calisma ortamlarinda target='_blank' engellendiginde calisir.
     """
     url = req.url.strip()
-    if not url:
-        raise HTTPException(status_code=400, detail="URL cannot be empty")
+    # Fix #43: yalnizca yerel http(s) adresleri; dogrulamadan once hicbir acici cagrilmaz.
+    if not is_allowed_browser_url(url):
+        raise HTTPException(status_code=400, detail="Geçersiz ya da izin verilmeyen adres")
+    target = normalize_browser_url(url)
 
     opened = False
     # 1. Windows uzerinde en saglikli yontem: os.startfile
     if hasattr(os, "startfile"):
         try:
-            os.startfile(url)
+            os.startfile(target)
             opened = True
         except Exception:
             pass
@@ -82,14 +121,14 @@ def open_browser_endpoint(req: OpenBrowserRequest):
     # 2. Python webbrowser modul destegi
     if not opened:
         try:
-            opened = webbrowser.open(url)
+            opened = webbrowser.open(target)
         except Exception:
             pass
 
-    # 3. Windows cmd start fallback
+    # 3. Windows fallback: kabuk yok (shell=False, arguman listesi), cmd metakarakterleri yorumlanmaz
     if not opened and sys.platform == "win32":
         try:
-            subprocess.Popen(f'start "" "{url}"', shell=True)
+            subprocess.Popen(["rundll32", "url.dll,FileProtocolHandler", target], shell=False)
             opened = True
         except Exception:
             pass
@@ -229,7 +268,8 @@ async def detect_project_stack(req: DetectRequest):
             saved_recipe=SavedRecipe(**{**recipe, "services": saved_services}),
             services=[ServiceConfig(**s) for s in saved_services],
             env_vars=[EnvVarItem(**e) for e in raw_env_vars],
-            ai_requirements=AIRequirements(**raw_ai_reqs) if raw_ai_reqs else None
+            ai_requirements=AIRequirements(**raw_ai_reqs) if raw_ai_reqs else None,
+            recipe_source="local_cache"
         )
 
     # 2. Kayıtlı reçete yoksa repoyu hazırla ve StackDetector ile analiz et
@@ -246,11 +286,20 @@ async def detect_project_stack(req: DetectRequest):
     raw_env_vars = getattr(stack_info, "env_vars", []) or []
     raw_ai_reqs = getattr(stack_info, "ai_requirements", None)
 
+    # 3. Merkezi tarif varsa kural tabanli tespitin onune gecer (komutlar onay kartinda gosterilir)
+    community = _community_recipe(req, target_dir)
+    if community:
+        raw_services = community[0]
+        primary = raw_services[0]
+        install_command, run_command = primary.get("install_command"), primary.get("run_command")
+    else:
+        install_command, run_command = stack_info.install_command, stack_info.run_command
+
     return DetectResponse(
         framework=stack_info.framework,
         is_standard=stack_info.is_standard,
-        install_command=stack_info.install_command,
-        run_command=stack_info.run_command,
+        install_command=install_command,
+        run_command=run_command,
         has_dockerfile=stack_info.has_dockerfile,
         entrypoint=stack_info.entrypoint,
         detected_files=getattr(stack_info, "detected_files", []),
@@ -261,7 +310,9 @@ async def detect_project_stack(req: DetectRequest):
         last_run_status=meta.get("last_run_status", "NEVER_RUN"),
         services=[ServiceConfig(**s) for s in raw_services],
         env_vars=[EnvVarItem(**e) for e in raw_env_vars],
-        ai_requirements=AIRequirements(**raw_ai_reqs) if raw_ai_reqs else None
+        ai_requirements=AIRequirements(**raw_ai_reqs) if raw_ai_reqs else None,
+        recipe_source="community" if community else "detector",
+        community_recipe=community[1] if community else None
     )
 
 @router.post("/run")
@@ -270,6 +321,10 @@ async def start_run(request: RunRequest):
     Kullanıcı 'Projeyi Çalıştır' butonuna bastığında çağrılan ana API uç noktası.
     Hemen bir işlem kimliği (run_id) üretir ve asıl ağır işi arka plana (background task) bırakır.
     """
+    if request.services:
+        fp = recipes.services_fingerprint([s.model_dump() for s in request.services])
+        if fp in pending_community and request.approved_recipe != fp:
+            raise HTTPException(status_code=403, detail="Topluluk tarifinin komutları onaylanmadan çalıştırılamaz.")
     broadcast_log.loop = asyncio.get_running_loop()
     run_id = str(uuid.uuid4())[:8]
 
@@ -283,8 +338,23 @@ async def start_run(request: RunRequest):
     }
 
     # Sunucu kilitlenmesin diye pipeline'ı arka planda bağımsız bir görev olarak başlatıyoruz:
-    asyncio.create_task(_execute_pipeline(run_id, request))
+    asyncio.create_task(_pipeline_with_report(run_id, request))
     return {"run_id": run_id, "status": "started"}
+
+
+async def _pipeline_with_report(run_id: str, request: RunRequest):
+    """Pipeline'i calistirir; onaylanmis topluluk tarifiyse sonucu "bende calisti" kaydi olarak depoya yazar."""
+    started = time.monotonic()
+    await _execute_pipeline(run_id, request)
+    if not (request.community_recipe_id and request.approved_recipe and recipe_store.user_token):
+        return
+    run = active_runs.get(run_id, {})
+    ok = run.get("is_healthy") and run.get("status") != StatusEnum.FAILED
+    try:
+        await asyncio.to_thread(recipe_store.record_run, request.community_recipe_id,
+                                "SUCCESS" if ok else "FAILED", round(time.monotonic() - started, 1))
+    except RecipeStoreError as exc:
+        print(f"[recipes] {exc}")
 
 def _prepare_python_cmd_and_env(
     raw_cmd_str: str,
@@ -355,6 +425,18 @@ async def _health_with_port_discovery(
             log(f"[PORT] App ignored requested port :{port} and is listening on :{alt}; using it.")
             return True, alt
     return False, port
+
+
+def _extra_ports(services) -> list[int]:
+    return [p for s in services for p in (getattr(s, "extra_ports", None) or {}).values()]
+
+
+def _warn_backstage_ports(ports: list[int], log) -> None:
+    """Backstage portlari sabit: doluysa --port ile kacilamaz, kullaniciya acik uyari ver."""
+    busy = [p for p in ports if process_runner.inspect_port(p).get("in_use")]
+    if busy:
+        log(f"[WARNING] Backstage sabit {'/'.join(map(str, ports))} portlarini kullanir, bu portlari bosaltin "
+            f"(dolu: {', '.join(map(str, busy))}).")
 
 
 async def _execute_pipeline(run_id: str, request: RunRequest):
@@ -628,6 +710,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             )
             return
 
+        if stack_info.framework == "backstage":
+            await asyncio.to_thread(_warn_backstage_ports, [request.port, *_extra_ports(enabled_services)], log)
         await asyncio.to_thread(process_runner.free_port, request.port, log)
         injected_env = _sync_env_vars_to_files([target_dir, svc_work_dir], request.env_vars or {}, log_cb=log)
         cmd, svc_extra_env = _prepare_python_cmd_and_env(
@@ -677,6 +761,10 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         elif proc.poll() is not None and proc.returncode != 0:
             active_runs[run_id]["status"] = StatusEnum.FAILED
             log(f"[ERROR] Application process exited unexpectedly (Exit code: {proc.returncode}).")
+            from backend.services.readme_args import diagnose_early_exit
+            _hint = diagnose_early_exit("\n".join(str(l) for l in active_runs[run_id]["logs"][-40:]))
+            if _hint:
+                log(f"[HINT] {_hint}")
             ProjectMetaManager.record_run_result(
                 repo_dir=target_dir,
                 status="FAILED",
@@ -711,307 +799,3 @@ def get_status(run_id: str):
     if run_id not in active_runs:
         raise HTTPException(status_code=404, detail="Run not found")
     return active_runs[run_id]
-
-# Settings store
-user_settings_state = {
-    "ollama_url": "http://localhost:11434",
-    "openai_key": "",
-    "gemini_key": "",
-    "default_ai_engine": "ollama",
-    "default_port": 8000,
-    "alt_ports": [8000, 8001, 8002, 3000],
-    "preferred_env": "venv",
-    "workspace_dir": str(settings.workspace_dir)
-}
-
-@router.get("/settings")
-def get_user_settings():
-    return user_settings_state
-
-@router.post("/settings")
-def update_user_settings(new_settings: dict):
-    user_settings_state.update(new_settings)
-    return {"status": "saved", "settings": user_settings_state}
-
-@router.get("/system/stats")
-def get_system_stats():
-    total_runs = len(active_runs)
-    running_count = sum(1 for r in active_runs.values() if r.get("status") == StatusEnum.RUNNING)
-    healthy_count = sum(1 for r in active_runs.values() if r.get("is_healthy"))
-
-    workspace_projects = []
-    if settings.workspace_dir.exists():
-        workspace_projects = [f.name for f in settings.workspace_dir.iterdir() if f.is_dir()]
-
-    return {
-        "total_runs": total_runs,
-        "running_now": running_count,
-        "healthy_now": healthy_count,
-        "saved_projects_count": len(workspace_projects),
-        "python_version": sys.version.split()[0],
-        "workspace_dir": str(settings.workspace_dir),
-        "ai_engine": user_settings_state["default_ai_engine"]
-    }
-
-@router.get("/projects")
-def list_projects(sort_by: str = "recent", status: Optional[str] = None):
-    projects = []
-    if settings.workspace_dir.exists():
-        for d in settings.workspace_dir.iterdir():
-            if not d.is_dir() or d.name.startswith("det_"):
-                continue
-
-            meta = ProjectMetaManager.get_meta(d)
-            recipe = meta.get("saved_recipe") or {}
-            framework = meta.get("framework") or recipe.get("framework")
-            if not framework or framework in ("generic_http", "unknown"):
-                try:
-                    stack = detector.analyze(d, port=8000)
-                    if stack.framework != "unknown":
-                        framework = stack.framework
-                        meta["framework"] = framework
-                        if recipe.get("framework") in ("generic_http", "unknown"):
-                            meta["saved_recipe"] = None
-                        ProjectMetaManager.save_meta(d, meta)
-                    elif not framework:
-                        framework = "generic_python"
-                except Exception:
-                    framework = framework or "generic_python"
-
-            proj_item = {
-                "id": d.name,
-                "name": meta.get("repo_name") or d.name,
-                "owner": meta.get("repo_owner") or "Local",
-                "repo_url": meta.get("repo_url") or "",
-                "path": d.as_posix(),
-                "framework": framework,
-                "is_standard": meta.get("is_standard", True),
-                "has_dockerfile": (d / "Dockerfile").exists(),
-                "created_at": meta.get("created_at", d.stat().st_mtime),
-                "last_run_at": meta.get("last_run_at", 0),
-                "last_run_status": meta.get("last_run_status", "NEVER_RUN"),
-                "saved_recipe": meta.get("saved_recipe")
-            }
-
-            if status and status != "all":
-                if proj_item["last_run_status"].upper() != status.upper():
-                    continue
-
-            projects.append(proj_item)
-
-    # Sorting
-    if sort_by == "name_asc":
-        projects.sort(key=lambda x: (x["name"] or "").lower())
-    elif sort_by == "name_desc":
-        projects.sort(key=lambda x: (x["name"] or "").lower(), reverse=True)
-    elif sort_by == "status":
-        order = {"SUCCESS": 1, "RUNNING": 2, "NEVER_RUN": 3, "STOPPED": 4, "FAILED": 5}
-        projects.sort(key=lambda x: order.get(x["last_run_status"], 99))
-    elif sort_by == "created":
-        projects.sort(key=lambda x: x["created_at"] or 0, reverse=True)
-    else:  # recent
-        projects.sort(key=lambda x: (x["last_run_at"] or 0, x["created_at"] or 0), reverse=True)
-
-    return projects
-
-@router.delete("/projects/{project_name}")
-def delete_project(project_name: str):
-    target = settings.workspace_dir / project_name
-    if not target.exists() or not target.is_dir():
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    # 1. Stop any active processes associated with this workspace
-    for run_id, proc in list(process_runner._processes.items()):
-        try:
-            if run_id in active_runs:
-                process_runner.stop(run_id)
-        except Exception:
-            pass
-
-    # 2. Windows-safe deletion: Clear read-only flags (especially for .git files)
-    def _handle_readonly(func, path, exc_info):
-        try:
-            os.chmod(path, stat.S_IWRITE)
-            func(path)
-        except Exception:
-            pass
-
-    try:
-        shutil.rmtree(target, onerror=_handle_readonly)
-    except Exception:
-        pass
-
-    # 3. Fallback for Windows native force removal
-    if target.exists():
-        try:
-            subprocess.run(f'cmd /c rmdir /s /q "{target}"', shell=True, check=False)
-        except Exception:
-            pass
-
-    if target.exists():
-        raise HTTPException(
-            status_code=500,
-            detail=f"Could not completely delete '{project_name}'. A process or background application may be locking a file."
-        )
-
-    return {"status": "deleted", "project": project_name}
-
-
-@router.get("/ports")
-async def get_active_ports():
-    ports = await asyncio.to_thread(process_runner.list_active_ports, 3000, 9999)
-    ws_root_norm = str(settings.workspace_dir.resolve()).replace("\\", "/").lower()
-
-    # Map active_runs by port
-    port_to_run = {}
-    for r_id, r_data in active_runs.items():
-        if r_data.get("status") in (StatusEnum.RUNNING, StatusEnum.INSTALLING):
-            t_dir = r_data.get("target_dir")
-            t_path = Path(t_dir) if t_dir else None
-            meta = ProjectMetaManager.get_meta(t_path) if (t_path and t_path.exists()) else {}
-            run_ports = r_data.get("ports") or ([r_data["port"]] if r_data.get("port") else [])
-            for p_num in run_ports:
-                port_to_run[int(p_num)] = {
-                    "run_id": r_id,
-                    "repo_name": meta.get("repo_name") or (t_path.name if t_path else "Managed Repo"),
-                    "repo_owner": meta.get("repo_owner") or "Local",
-                    "repo_url": meta.get("repo_url") or "",
-                    "workspace_id": t_path.name if t_path else "",
-                    "workspace_path": t_path.as_posix() if t_path else "",
-                    "framework": r_data.get("framework") or meta.get("framework") or "python",
-                    "status": r_data.get("status")
-                }
-
-    running_repos = []
-    DEV_PROCESS_PREFIXES = (
-        "python", "node", "uvicorn", "gunicorn", "flask", "streamlit",
-        "gradio", "deno", "bun", "go", "java", "dotnet", "ruby", "php",
-        "cargo", "nginx", "caddy", "httpd", "docker", "vite", "next"
-    )
-    OS_BG_PROCESSES = {
-        "svchost.exe", "system", "spotify.exe", "anydesk.exe",
-        "ntkdaemon.exe", "camera.remoteservice.exe", "orca.exe",
-        "searchindexer.exe", "spoolsv.exe", "lsass.exe"
-    }
-
-    for item in ports:
-        p = item["port"]
-        proc_lower = (item.get("process_name") or "").lower()
-        item["is_managed"] = False
-        item["repo_name"] = None
-        item["repo_owner"] = None
-        item["repo_url"] = None
-        item["workspace_id"] = None
-        item["workspace_path"] = None
-        item["framework"] = None
-
-        if p == 7000:
-            item["label"] = "Repo Runner Frontend (Protected)"
-            item["category"] = "system"
-        elif p == 7001:
-            item["label"] = "Repo Runner Backend API (Protected)"
-            item["category"] = "system"
-        elif p in port_to_run:
-            r_info = port_to_run[p]
-            item["is_managed"] = True
-            item["category"] = "repo"
-            item["run_id"] = r_info["run_id"]
-            item["repo_name"] = r_info["repo_name"]
-            item["repo_owner"] = r_info["repo_owner"]
-            item["repo_url"] = r_info["repo_url"]
-            item["workspace_id"] = r_info["workspace_id"]
-            item["workspace_path"] = r_info["workspace_path"]
-            item["framework"] = r_info["framework"]
-            item["label"] = f"Running Repo: {r_info['repo_name']}"
-            running_repos.append(item)
-        else:
-            # Check if executable_path or command_line belongs to a Repo Runner workspace
-            exec_norm = (item.get("executable_path") or "").replace("\\", "/")
-            cmd_norm = (item.get("command_line") or "").replace("\\", "/")
-            combined_lower = f"{exec_norm} {cmd_norm}".lower()
-
-            matched_ws = None
-            if ws_root_norm in combined_lower and settings.workspace_dir.exists():
-                for ws_dir in settings.workspace_dir.iterdir():
-                    if ws_dir.is_dir():
-                        ws_path_lower = ws_dir.resolve().as_posix().lower()
-                        if ws_path_lower in combined_lower:
-                            matched_ws = ws_dir
-                            break
-
-            if matched_ws is not None:
-                meta = ProjectMetaManager.get_meta(matched_ws)
-                recipe = meta.get("saved_recipe") or {}
-                item["is_managed"] = True
-                item["category"] = "repo"
-                item["repo_name"] = meta.get("repo_name") or matched_ws.name
-                item["repo_owner"] = meta.get("repo_owner") or "Local"
-                item["repo_url"] = meta.get("repo_url") or ""
-                item["workspace_id"] = matched_ws.name
-                item["workspace_path"] = matched_ws.as_posix()
-                item["framework"] = meta.get("framework") or recipe.get("framework") or "python"
-                item["label"] = f"Running Repo: {item['repo_name']}"
-                running_repos.append(item)
-            elif proc_lower in OS_BG_PROCESSES:
-                item["category"] = "os_background"
-                item["label"] = "OS / Desktop Background Service"
-                item["is_protected"] = True
-            elif proc_lower.startswith(DEV_PROCESS_PREFIXES) or (8000 <= p <= 8999) or (3000 <= p <= 4999):
-                item["category"] = "external"
-                item["label"] = "External Dev Server"
-            else:
-                item["category"] = "os_background"
-                item["label"] = "Local Background Process"
-
-    dev_ports = [item for item in ports if item["category"] in ("repo", "external", "system")]
-
-    # Find suggested free port starting from 8000
-    used_set = {item["port"] for item in ports}
-    suggested = 8000
-    while suggested in used_set or suggested in (7000, 7001):
-        suggested += 1
-
-    return {
-        "ports": dev_ports,
-        "all_ports": ports,
-        "running_repos": running_repos,
-        "running_repos_count": len(running_repos),
-        "active_ports_count": len(dev_ports),
-        "suggested_free_port": suggested
-    }
-
-
-@router.get("/ports/check/{port}")
-async def check_port_status(port: int):
-    info = await asyncio.to_thread(process_runner.inspect_port, port)
-    if port == 7000:
-        info["label"] = "Repo Runner Frontend (Protected)"
-    elif port == 7001:
-        info["label"] = "Repo Runner Backend API (Protected)"
-    else:
-        info["label"] = "Local Process"
-    return info
-
-
-@router.post("/ports/free/{port}")
-async def free_target_port(port: int):
-    if port in (7000, 7001):
-        raise HTTPException(
-            status_code=400,
-            detail=f"Port {port} is reserved by Repo Runner system and cannot be terminated."
-        )
-
-    # Stop any tracked active_runs on this port
-    for r_id, r_data in list(active_runs.items()):
-        run_ports = r_data.get("ports") or ([int(r_data["port"])] if r_data.get("port") else [])
-        if port in run_ports and r_data.get("status") in (StatusEnum.RUNNING, StatusEnum.INSTALLING, StatusEnum.CLONING):
-            process_runner.stop(r_id)
-            r_data["status"] = StatusEnum.STOPPED
-            r_data["is_healthy"] = False
-
-    killed_pids = await asyncio.to_thread(process_runner.free_port, port)
-    return {
-        "status": "freed",
-        "port": port,
-        "killed_pids": killed_pids
-    }
