@@ -35,6 +35,19 @@ def _shim_char_label(c: str) -> str:
     return {"\n": "\\n", "\r": "\\r"}.get(c, c)
 
 
+# Fix #57: onay karti gormeyen kaynaklarin (AI planlayici) komutlarinda kabuk zinciri/yonlendirme/genisletme.
+SHELL_METACHARS = ("&", "|", ";", "<", ">", "^", "%", "$", "`", "\n", "\r")
+
+
+def shell_metachars(command: Optional[str]) -> list[str]:
+    """Komut metnindeki kabuk metakarakterleri (sirayla, tekrarsiz); bos/None icin []."""
+    return [c for c in SHELL_METACHARS if c in (command or "")]
+
+
+def shell_refusal_message(chars: list[str]) -> str:
+    return f"Güvenlik: komut kabuk karakteri içeriyor ({' '.join(_shim_char_label(c) for c in chars)})"
+
+
 class ProcessRunner:
     def __init__(self):
         self._processes: dict[str, subprocess.Popen] = {}

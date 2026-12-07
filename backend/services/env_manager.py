@@ -10,6 +10,7 @@ from typing import Callable, Optional
 
 from backend.services import path_guard
 from backend.services.node_pm import resolve_node_cmd
+from backend.services.process_runner import UnsafeShimArgsError, _shim_char_label, unsafe_shim_args
 
 # Repos touched more recently than this already match today's package versions
 TEMPORAL_MIN_AGE_DAYS = 120
@@ -165,6 +166,13 @@ class EnvManager:
         env.setdefault("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
         env.pop("INIT_CWD", None)
         env["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1"
+        # Fix #57: kurulum yolu da .cmd shim'ine gider (npm.cmd install ...); Fix #46 filtresi burada da gecerli.
+        bad = unsafe_shim_args(venv_cmd)
+        if bad:
+            raise UnsafeShimArgsError(
+                f"Güvenlik: .cmd kabuğuna giden argümanda izin verilmeyen karakter "
+                f"({' '.join(_shim_char_label(c) for c in bad)}). Komut çalıştırılmadı."
+            )
         process = subprocess.Popen(
             venv_cmd,
             cwd=str(repo_dir),

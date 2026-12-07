@@ -341,7 +341,8 @@ def test_run_out_of_scope_library_is_accepted_then_fails(client, tmp_path, fake_
 
 def test_run_refused_working_dir_skips_service_without_crash(client, tmp_path, fake_runner, fake_env,
                                                              pipeline_done):
-    """Fix #55: repo disina cikan working_dir'li servis atlanir; API cokmez, hat algilayici komutuna duser."""
+    """Fix #55/#56: repo disina cikan working_dir'li servis baslatilmaz; API cokmez, tum calisma hatayla durur
+    (Fix #56'dan beri algilayici komutuna dusulmez)."""
     repo = _fastapi_repo(tmp_path / "repo")
     (tmp_path / "outside").mkdir()
     svc = {"id": "evil", "role": "backend", "name": "evil", "framework": "node", "working_dir": "../outside",

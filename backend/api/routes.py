@@ -22,7 +22,9 @@ from backend.services import sidecars
 from backend.services.repo_manager import RepoManager
 from backend.services.detector import StackDetector
 from backend.services.env_manager import EnvManager
-from backend.services.process_runner import ProcessRunner
+from backend.services.process_runner import (
+    ProcessRunner, UnsafeShimArgsError, shell_metachars, shell_refusal_message,
+)
 from backend.services.project_meta import ProjectMetaManager
 
 router = APIRouter(prefix="/api")
@@ -461,6 +463,15 @@ def _refuse_outside_repo(run_id: str, raw, target_dir: Path, request: RunRequest
     ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
 
 
+def _refuse_unsafe_command(run_id: str, msg: str, target_dir: Optional[Path], request: RunRequest, log) -> None:
+    """Fix #57: guvenilmeyen komut kabuga ulasmadan reddedildi; Turkce hata durum kaydina yazilir."""
+    log(f"[ERROR] {msg}" + ("" if msg.endswith(".") else ". Komut çalıştırılmadı."))
+    active_runs[run_id]["error"] = msg
+    active_runs[run_id]["status"] = StatusEnum.FAILED
+    if target_dir and target_dir.exists():
+        ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
+
+
 async def _execute_pipeline(run_id: str, request: RunRequest):
     """
     ANA ÇALIŞTIRMA BORU HATTI (4 Basit Adım):
@@ -507,6 +518,17 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 log(dlog)
             stack_info = ai_stack_info
             active_runs[run_id]["framework"] = stack_info.framework
+            # Fix #57: AI planlayici komutlari onay kartindan gecmez; kabuk metakarakteri iceren komut calismaz
+            ai_cmds = [] if request.custom_run_command else [stack_info.run_command]
+            if request.custom_install_command is None:
+                ai_cmds.append(stack_info.install_command)
+            if not request.services and not request.custom_run_command:
+                ai_cmds += [c for s in (getattr(stack_info, "services", None) or [])
+                            for c in (s.get("install_command"), s.get("run_command"))]
+            bad = next((b for b in map(shell_metachars, ai_cmds) if b), None)
+            if bad:
+                _refuse_unsafe_command(run_id, shell_refusal_message(bad), target_dir, request, log)
+                return
 
         # Kullanıcı tespit pop-up'ında komutları özelleştirdiyse uygula
         if request.custom_run_command:
@@ -816,6 +838,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         else:
             log(f"[INFO] Process spawned (PID active). Awaiting port response: http://localhost:{request.port}")
 
+    except UnsafeShimArgsError as e:
+        # Fix #57: Fix #46 reddi (kurulum ya da baslatma) Turkce hata olarak durum kaydina ulasir
+        _refuse_unsafe_command(run_id, str(e), active_runs[run_id].get("target_dir"), request, log)
     except Exception as e:
         log(f"[ERROR] Critical Error: {str(e)}")
         active_runs[run_id]["status"] = StatusEnum.FAILED

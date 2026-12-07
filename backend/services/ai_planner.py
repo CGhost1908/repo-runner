@@ -99,8 +99,9 @@ class AIPlanner:
             return StackInfo(
                 framework="docker_native",
                 is_standard=False,
-                install_command=None,
-                run_command=f"docker build -t repo_runner_app . && docker run -p {port}:{port} repo_runner_app",
+                # Fix #57: argv'de '&&' kabuk zinciri degil; build kurulum adimi, run baslatma adimi
+                install_command="docker build -t repo_runner_app .",
+                run_command=f"docker run -p {port}:{port} repo_runner_app",
                 has_dockerfile=True,
                 entrypoint="Dockerfile"
             ), decision_logs
