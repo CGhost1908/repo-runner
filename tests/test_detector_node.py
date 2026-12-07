@@ -73,14 +73,15 @@ def test_script_priority_among_dev_start_serve(tmp_path):
 def test_port_injection_and_script_port_behavior(tmp_path):
     detector = StackDetector()
 
-    # _inspect_package_json_npm injects default_port via --port or PORT= rather than parsing ports from scripts.
+    # Fix #62: _inspect_package_json_npm honours fixed ports in selected dev/start scripts
+    # and avoids injecting conflicting --port or PORT= flags.
     dev_pkg = _write_pkg(
         tmp_path,
         {"name": "app", "scripts": {"dev": "tsx watch index.ts --port 9000"}},
     )
     info_dev = detector._inspect_package_json(dev_pkg, 4000)
-    assert info_dev["port"] == 4000
-    assert info_dev["run_command"] == "npm run dev -- --port 4000"
+    assert info_dev["port"] == 9000
+    assert info_dev["run_command"] == "npm run dev"
 
     start_dir = tmp_path / "api"
     start_dir.mkdir()
@@ -89,8 +90,8 @@ def test_port_injection_and_script_port_behavior(tmp_path):
         {"name": "api", "dependencies": {"express": "^4.18.0"}, "scripts": {"start": "PORT=9000 node server.js"}},
     )
     info_start = detector._inspect_package_json(start_pkg, 4000)
-    assert info_start["port"] == 4000
-    assert info_start["run_command"] == "PORT=4000 npm start"
+    assert info_start["port"] == 9000
+    assert info_start["run_command"] == "npm start"
 
 
 @pytest.mark.parametrize("field", ["main", "exports"])

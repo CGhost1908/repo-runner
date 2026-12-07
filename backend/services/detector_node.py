@@ -9,8 +9,25 @@ from backend.services.stack_info import (  # noqa: F401
 )
 
 
+_SCRIPT_PORT_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9_])PORT=|(?<!\S)--port(?:=|\s+)|(?<!\S)-p(?:=|\s+))(\d+)(?=$|[\s;|&\"'])"
+)
+
+
+def _extract_script_port(script: str) -> Optional[int]:
+    """package.json betiginden sabit portu (PORT=N, --port[= ]N, -p[= ]N; 1024..65535) cikarir."""
+    if not script or not isinstance(script, str):
+        return None
+    for m in _SCRIPT_PORT_RE.finditer(script):
+        port = int(m.group(1))
+        if 1024 <= port <= 65535:
+            return port
+    return None
+
+
 class NodeInspectMixin:
     BACKSTAGE_DEFAULT_PORTS = (3000, 7007)
+    _extract_script_port = staticmethod(_extract_script_port)
 
     @staticmethod
     def _yaml_port(text: str, path: tuple, leaf: str = "port") -> Optional[int]:
@@ -95,6 +112,7 @@ class NodeInspectMixin:
         dep_keys = {k.lower() for k in deps.keys()}
         dev_script = str(scripts.get("dev") or "")
         start_script = str(scripts.get("start") or "")
+        serve_script = str(scripts.get("serve") or "")
 
         is_vite = "vite" in dep_keys or "vite" in dev_script
         is_next = "next" in dep_keys or "next" in dev_script
@@ -106,82 +124,95 @@ class NodeInspectMixin:
 
         if is_angular:
             # ng serve ignores $PORT and binds localhost unless told otherwise
+            fixed = _extract_script_port(start_script)
             return {
                 "role": "frontend",
                 "name": "Frontend Client (Angular)",
                 "framework": "angular",
                 "install_command": "npm install",
-                "run_command": f"npm start -- --host 0.0.0.0 --port {default_port}",
-                "port": default_port
+                "run_command": "npm start -- --host 0.0.0.0" if fixed else f"npm start -- --host 0.0.0.0 --port {default_port}",
+                "port": fixed or default_port,
             }
 
         if is_vite:
+            fixed = _extract_script_port(dev_script)
             return {
                 "role": "frontend",
                 "name": "Frontend Client (Vite)",
                 "framework": "vite",
                 "install_command": "npm install",
-                "run_command": f"npm run dev -- --host 0.0.0.0 --port {default_port}",
-                "port": default_port
+                "run_command": "npm run dev -- --host 0.0.0.0" if fixed else f"npm run dev -- --host 0.0.0.0 --port {default_port}",
+                "port": fixed or default_port,
             }
         if is_next:
+            fixed = _extract_script_port(dev_script)
             return {
                 "role": "frontend",
                 "name": "Frontend Web (Next.js)",
                 "framework": "nextjs",
                 "install_command": "npm install",
-                "run_command": f"npm run dev -- -p {default_port}",
-                "port": default_port
+                "run_command": "npm run dev" if fixed else f"npm run dev -- -p {default_port}",
+                "port": fixed or default_port,
             }
         if is_cra:
+            fixed = _extract_script_port(start_script)
             return {
                 "role": "frontend",
                 "name": "Frontend Client (React)",
                 "framework": "react",
                 "install_command": "npm install",
-                "run_command": f"PORT={default_port} npm start",
-                "port": default_port
+                "run_command": "npm start" if fixed else f"PORT={default_port} npm start",
+                "port": fixed or default_port,
             }
         if is_astro:
+            fixed = _extract_script_port(dev_script)
             return {
                 "role": "frontend",
                 "name": "Frontend Client (Astro)",
                 "framework": "astro",
                 "install_command": "npm install",
-                "run_command": f"npm run dev -- --host 0.0.0.0 --port {default_port}",
-                "port": default_port
+                "run_command": "npm run dev -- --host 0.0.0.0" if fixed else f"npm run dev -- --host 0.0.0.0 --port {default_port}",
+                "port": fixed or default_port,
             }
         if is_vue:
+            use_dev = "dev" in scripts
+            fixed = _extract_script_port(dev_script if use_dev else serve_script)
+            base_cmd = "npm run dev" if use_dev else "npm run serve"
             return {
                 "role": "frontend",
                 "name": "Frontend Client (Vue)",
                 "framework": "vue",
                 "install_command": "npm install",
-                "run_command": f"npm run dev -- --port {default_port}" if "dev" in scripts else f"npm run serve -- --port {default_port}",
-                "port": default_port
+                "run_command": base_cmd if fixed else f"{base_cmd} -- --port {default_port}",
+                "port": fixed or default_port,
             }
         if is_express and "react" not in dep_keys:
-            run_cmd = f"PORT={default_port} npm start" if "start" in scripts or "dev" not in scripts else f"PORT={default_port} npm run dev"
+            use_start = "start" in scripts or "dev" not in scripts
+            fixed = _extract_script_port(start_script if use_start else dev_script)
+            base_cmd = "npm start" if use_start else "npm run dev"
             return {
                 "role": "backend",
                 "name": "Backend API (Node.js)",
                 "framework": "node",
                 "install_command": "npm install",
-                "run_command": run_cmd,
-                "port": default_port
+                "run_command": base_cmd if fixed else f"PORT={default_port} {base_cmd}",
+                "port": fixed or default_port,
             }
 
         # Fallback Node package.json
-        run_cmd = f"PORT={default_port} npm start"
         if "dev" in scripts and "start" not in scripts:
-            run_cmd = f"npm run dev -- --port {default_port}"
+            fixed = _extract_script_port(dev_script)
+            run_cmd = "npm run dev" if fixed else f"npm run dev -- --port {default_port}"
+        else:
+            fixed = _extract_script_port(start_script)
+            run_cmd = "npm start" if fixed else f"PORT={default_port} npm start"
         return {
             "role": "frontend" if ("react" in dep_keys or "vite" in dev_script) else "backend",
             "name": "Node.js Service",
             "framework": "node",
             "install_command": "npm install",
             "run_command": run_cmd,
-            "port": default_port
+            "port": fixed or default_port,
         }
 
     def _detect_frontend_subservice(self, repo_dir: Path, fe_port: int) -> Optional[dict]:
