@@ -682,6 +682,10 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 return
             if not success:
                 log("[ERROR] Dependency installation failed!")
+                from backend.services.oom_classify import classify_oom
+                _oom_hint = classify_oom(active_runs[run_id]["logs"][-40:])
+                if _oom_hint:
+                    log(f"[HINT] {_oom_hint}")
                 active_runs[run_id]["status"] = StatusEnum.FAILED
                 ProjectMetaManager.record_run_result(
                     repo_dir=target_dir,
@@ -761,8 +765,10 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         elif proc.poll() is not None and proc.returncode != 0:
             active_runs[run_id]["status"] = StatusEnum.FAILED
             log(f"[ERROR] Application process exited unexpectedly (Exit code: {proc.returncode}).")
-            from backend.services.readme_args import diagnose_early_exit
-            _hint = diagnose_early_exit("\n".join(str(l) for l in active_runs[run_id]["logs"][-40:]))
+            # Precedence (Fix #53 before Fix #34): check OOM first; if it matches,
+            # log the 'Ortamsal (bellek)' hint and skip diagnose_early_exit's usage hint.
+            from backend.services.oom_classify import pick_exit_hint
+            _hint = pick_exit_hint(active_runs[run_id]["logs"][-40:], proc.returncode)
             if _hint:
                 log(f"[HINT] {_hint}")
             ProjectMetaManager.record_run_result(
