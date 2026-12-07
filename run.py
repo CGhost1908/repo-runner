@@ -9,7 +9,8 @@ if hasattr(sys.stdout, "reconfigure"):
 def main():
     parser = argparse.ArgumentParser(description="Repo Runner Platform Launcher")
     parser.add_argument("--port", type=int, default=7001, help="Server port (default: 7001)")
-    parser.add_argument("--host", type=str, default="0.0.0.0", help="Host IP to listen on (default: 0.0.0.0)")
+    # API kimliksiz komut calistirir: varsayilan yalniz bu makine. Agdan erisim icin bilerek --host 0.0.0.0 verilir.
+    parser.add_argument("--host", type=str, default="127.0.0.1", help="Host IP to listen on (default: 127.0.0.1)")
     parser.add_argument("--tunnel", action="store_true", help="Automatically start Ngrok tunnel")
     args = parser.parse_args()
 

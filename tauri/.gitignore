@@ -2,3 +2,6 @@
 # will have compiled files and executables
 /target/
 /gen/schemas
+
+# PyInstaller backend sidecar (tools/build_desktop.ps1 uretir)
+/binaries/
