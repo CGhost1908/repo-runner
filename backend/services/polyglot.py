@@ -223,8 +223,82 @@ def dockerfile_needs_prebuilt(repo_dir: Path) -> bool:
 
 
 RUST_WEB_DEPS = ("axum", "actix-web", "rocket", "warp", "hyper", "tide", "poem", "salvo", "tower-http")
+_RUST_CLI_CRATES = {"clap", "structopt", "argh", "bpaf", "pico-args", "lexopt"}
+_RUST_SERVER_CRATES = {
+    "axum", "actix-web", "rocket", "warp", "tide", "hyper", "tonic", "poem", "salvo",
+    "rouille", "tiny-http", "trillium", "ntex", "gotham", "tower-http", "fibers-http-server",
+    "nickel", "iron",
+}
+_RUST_SERVER_CODE = re.compile(
+    r"TcpListener::bind|HttpServer::new|Server::bind|axum::serve|warp::serve|rocket::build"
+)
 SERVER_HINTS = ("server", "api", "gateway", "web", "daemon", "service", "backend", "proxy", "app")
 NON_SERVER_HINTS = ("client", "cli", "tool", "bench", "example", "test", "migrat", "gen", "admin")
+
+
+def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
+    """Fix #60: Cargo.toml bilinen bir Rust CLI crate'i iceriyor ve sunucu sinyali yoksa gerekce dondurur."""
+    cargo_toml = repo_dir / "Cargo.toml"
+    if not cargo_toml.is_file():
+        return None
+    root = _toml(cargo_toml)
+    if not root:
+        return None
+
+    manifests = [root]
+    for pattern in (root.get("workspace") or {}).get("members") or []:
+        if not isinstance(pattern, str) or not pattern.strip():
+            continue
+        try:
+            member_dirs = sorted(repo_dir.glob(pattern))
+        except ValueError:
+            continue
+        for d in member_dirs:
+            if (d / "Cargo.toml").is_file() and d.resolve() != repo_dir.resolve():
+                m = _toml(d / "Cargo.toml")
+                if m:
+                    manifests.append(m)
+
+    cli_crate: Optional[str] = None
+    for m in manifests:
+        deps = list((m.get("dependencies") or {}).keys()) + list(((m.get("workspace") or {}).get("dependencies") or {}).keys())
+        for dep in deps:
+            norm = dep.lower().replace("_", "-")
+            if norm in _RUST_SERVER_CRATES:
+                return None
+            if cli_crate is None and norm in _RUST_CLI_CRATES:
+                cli_crate = dep
+
+    if not cli_crate:
+        return None
+
+    df = repo_dir / "Dockerfile"
+    if df.is_file():
+        try:
+            df_text = df.read_text(encoding="utf-8", errors="ignore")[:50_000]
+        except OSError:
+            df_text = ""
+        if re.search(r"^\s*EXPOSE\b", df_text, re.M | re.I):
+            return None
+
+    scanned = 0
+    for f in sorted(repo_dir.rglob("*.rs")):
+        if scanned >= 40:
+            break
+        if not f.is_file():
+            continue
+        if {p.lower() for p in f.relative_to(repo_dir).parts[:-1]} & SKIP_DIRS:
+            continue
+        scanned += 1
+        try:
+            with f.open("r", encoding="utf-8", errors="ignore") as fh:
+                text = fh.read(100_000)
+        except OSError:
+            continue
+        if _RUST_SERVER_CODE.search(text):
+            return None
+
+    return f"Rust CLI aracı ({cli_crate}); HTTP/RPC sunucu sinyali yok"
 
 
 def _toml(path: Path) -> dict:
@@ -446,8 +520,8 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
     if plan is None and (not has_dockerfile or prebuilt):
         return None
 
-    if plan and plan["framework"] == "go":
-        cli_reason = _go_cli_reason(repo_dir)
+    if plan and plan["framework"] in ("go", "rust"):
+        cli_reason = _go_cli_reason(repo_dir) if plan["framework"] == "go" else _rust_cli_reason(repo_dir)
         if cli_reason:
             return StackInfo(
                 framework="cli", is_standard=True, install_command=None, run_command=None,
