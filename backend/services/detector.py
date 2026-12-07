@@ -51,6 +51,11 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
         backstage = self._detect_backstage(repo_dir)
         if backstage:
             return backstage
+        node_cli_reason = self._node_cli_reason(repo_dir)
+        if node_cli_reason:
+            return StackInfo(framework="cli", is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=False, detected_files=[node_cli_reason],
+                             services=[], env_vars=[])
         if self._is_node_library(repo_dir):
             return StackInfo(framework="library", is_standard=True, install_command=None, run_command=None,
                              has_dockerfile=(repo_dir / "Dockerfile").exists(), detected_files=["package.json"],
@@ -187,6 +192,62 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             publishable = bool(pkgs) and not any(
                 re.search(r'"(start|dev|serve|preview|develop)"\s*:', read_text_any(p)) for p in pkgs)
         return publishable and not runnable
+
+    NODE_CLI_WEB_FRAMEWORKS = frozenset((
+        "react", "vue", "svelte", "next", "nuxt", "vite", "astro",
+        "@angular/core", "@angular/cli", "express", "fastify", "koa",
+        "@nestjs/core", "hono", "@hono/node-server", "gatsby",
+        "webpack-dev-server", "electron", "@backstage/cli",
+        "react-scripts", "@vue/cli-service",
+    ))
+    NODE_CLI_DEV_SCRIPTS = ("dev", "serve", "preview", "develop")
+    NODE_SUB_SERVICE_DIRS = ("frontend", "backend", "server", "client", "web", "api")
+    NODE_SUB_SERVICE_MARKERS = (
+        "package.json", "requirements.txt", "pyproject.toml",
+        "main.py", "app.py", "go.mod", "Cargo.toml",
+    )
+
+    @classmethod
+    def _node_cli_reason(cls, repo_dir: Path) -> Optional[str]:
+        """Node CLI package with non-empty bin and no web framework, dev script, Dockerfile, or sub-service."""
+        pkg = repo_dir / "package.json"
+        if not pkg.is_file() or (repo_dir / "Dockerfile").exists():
+            return None
+        try:
+            data = json.loads(read_text_any(pkg))
+        except (ValueError, OSError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        bin_val = data.get("bin")
+        if isinstance(bin_val, str):
+            if not bin_val.strip():
+                return None
+            bin_desc = f"bin={bin_val.strip()}"
+        elif isinstance(bin_val, dict):
+            bins = [k.strip() for k, v in bin_val.items()
+                    if isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()]
+            if not bins:
+                return None
+            bin_desc = f"bin={','.join(bins[:3])}"
+        else:
+            return None
+        if data.get("workspaces"):
+            return None
+        if any((repo_dir / sub / marker).is_file()
+               for sub in cls.NODE_SUB_SERVICE_DIRS
+               for marker in cls.NODE_SUB_SERVICE_MARKERS):
+            return None
+        scripts = data.get("scripts")
+        if isinstance(scripts, dict) and any(k in scripts for k in cls.NODE_CLI_DEV_SCRIPTS):
+            return None
+        for section in ("dependencies", "devDependencies"):
+            deps = data.get(section)
+            if isinstance(deps, dict) and any(
+                isinstance(k, str) and k.lower() in cls.NODE_CLI_WEB_FRAMEWORKS for k in deps
+            ):
+                return None
+        return f"node_cli: package.json ({bin_desc})"
 
     def _apply_node_era(self, info: StackInfo, repo_dir: Path) -> StackInfo:
         """Old JS projects (node-sass, ts-node loaders, webpack 4) break on a much newer Node: containerize them."""
