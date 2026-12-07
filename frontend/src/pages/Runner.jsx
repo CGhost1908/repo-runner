@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams, useOutletContext } from "react-router-dom";
 import { errorDetail } from "../api/errors.js";
+import { runHints } from "../api/hints.js";
 import { Terminal } from "../components/Terminal.jsx";
 import { Preview } from "../components/Preview.jsx";
 
@@ -643,11 +644,27 @@ export function Runner({ setIsLive }) {
   });
   const isLaunchBlocked =
     enabledServices.length === 0 || hasInvalidPorts || hasDuplicatePorts || occupiedServicePorts.length > 0;
+  const hints = runHints(blueprint, { status, logs });
 
   return (
     <div className="page-view active">
       {/* Progressive Stepper Bar */}
       <RunnerStepperBar {...{ blueprint, currentRunId, getStatusBadge, setStep, status, stepNumber }} />
+
+      {(step === "blueprint" || step === "runtime") && hints.length > 0 && (
+        <div
+          className="runner-config-card"
+          role="status"
+          style={{ maxWidth: "940px", margin: "0 auto 16px", padding: "12px 16px", gap: "8px" }}
+        >
+          <strong style={{ fontSize: "0.85rem", color: "#fff" }}>Uyarılar</strong>
+          <ul style={{ margin: 0, paddingLeft: "18px", display: "grid", gap: "4px", fontSize: "0.82rem", color: "var(--text-muted)" }}>
+            {hints.map((h, idx) => (
+              <li key={idx}>{h.text}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* ===================================================================== */}
       {/* STEP 1: SELECT SOURCE                                                 */}
