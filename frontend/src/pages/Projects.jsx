@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
+import { errorDetail } from "../api/errors.js";
 
 export function Projects() {
   const navigate = useNavigate();
@@ -40,7 +41,7 @@ export function Projects() {
         if (onRefreshStats) onRefreshStats();
       } else {
         const errData = await res.json().catch(() => ({}));
-        alert(errData.detail || "Could not delete project.");
+        alert(errorDetail(errData, res.status, res.statusText) || "Could not delete project.");
       }
     } catch (err) {
       alert("Delete error: " + err.message);
@@ -89,7 +90,7 @@ export function Projects() {
         navigate(`/runner?path=${encodeURIComponent(project.path)}&run_id=${data.run_id}&port=${targetPort}`);
       } else {
         const errData = await res.json().catch(() => ({}));
-        alert(errData.detail || "Failed to start execution.");
+        alert(errorDetail(errData, res.status, res.statusText) || "Failed to start execution.");
       }
     } catch (err) {
       alert("Error: " + err.message);

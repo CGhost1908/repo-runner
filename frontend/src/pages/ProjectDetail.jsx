@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useParams, useNavigate, useOutletContext } from "react-router-dom";
+import { errorDetail } from "../api/errors.js";
 
 export function ProjectDetail() {
   const { id } = useParams();
@@ -58,7 +59,7 @@ export function ProjectDetail() {
         navigate(`/runner?path=${encodeURIComponent(project.path)}&run_id=${data.run_id}&port=${targetPort}`);
       } else {
         const errData = await res.json().catch(() => ({}));
-        alert(errData.detail || "Failed to start execution.");
+        alert(errorDetail(errData, res.status, res.statusText) || "Failed to start execution.");
       }
     } catch (err) {
       alert("Error: " + err.message);
@@ -76,10 +77,23 @@ export function ProjectDetail() {
         navigate("/projects");
       } else {
         const errData = await res.json().catch(() => ({}));
-        toast.show(errData.detail || "Could not delete project.", "error");
+        toast.show(errorDetail(errData, res.status, res.statusText) || "Could not delete project.", "error");
       }
     } catch (err) {
       toast.show("Delete error: " + err.message, "error");
+    }
+  };
+
+  const handleShareRecipe = async () => {
+    if (!project) return;
+    if (!window.confirm("Share this recipe's commands publicly? Environment values are never shared, only key names.")) return;
+    try {
+      const res = await fetch(`/api/recipes/publish/${encodeURIComponent(project.id)}`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) toast.show("Recipe shared with the community.");
+      else toast.show(errorDetail(data, res.status, res.statusText) || "Could not share recipe.", "error");
+    } catch (err) {
+      toast.show("Share error: " + err.message, "error");
     }
   };
 
@@ -156,6 +170,11 @@ export function ProjectDetail() {
           <button className="btn btn-primary" onClick={handleLaunch}>
             Open in Runner
           </button>
+          {hasRecipe && project.last_run_status === "SUCCESS" && project.repo_url && (
+            <button className="btn btn-secondary-sm" onClick={handleShareRecipe}>
+              Share Recipe
+            </button>
+          )}
           <button className="btn btn-secondary-sm" style={{ color: "#ef4444" }} onClick={handleDelete}>
             Delete
           </button>
