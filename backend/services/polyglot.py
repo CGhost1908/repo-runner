@@ -76,9 +76,56 @@ def _go_main_target(repo_dir: Path) -> str:
 
 
 _GO_SERVER_CODE = re.compile(
-    r"net/http|ListenAndServe|net\.Listen\b|gin-gonic|labstack/echo|gofiber|go-chi|gorilla/|grpc\.NewServer|\.Serve\(")
+    r"net/http|ListenAndServe|http\.Handle|http\.Serve|net\.Listen\b|gin-gonic|labstack/echo|gofiber|go-chi|gorilla/|grpc\.NewServer|\.Serve\(")
+_GO_CLI_DEPS = re.compile(r"github\.com/(?:spf13/cobra|urfave/cli|alecthomas/kong)\b")
+_GO_MOD_SERVER_DEPS = re.compile(
+    r"gin-gonic/gin|labstack/echo|gofiber/fiber|go-chi/chi|gorilla/mux|google\.golang\.org/grpc")
 _GO_NAME_SERVER = re.compile(r"^(server|api|web|serve)$|d$")
 _GO_NON_SERVER = ("ctl", "cli", "client", "tool", "gen", "migrat", "bench", "example")
+
+
+def _go_cli_reason(repo_dir: Path) -> Optional[str]:
+    """Fix #59: go.mod bilinen bir Go CLI catisi iceriyor ve ne kodda ne Dockerfile'da sunucu sinyali yoksa gerekce dondurur."""
+    gomod = repo_dir / "go.mod"
+    if not gomod.is_file():
+        return None
+    try:
+        mod_text = gomod.read_text(encoding="utf-8", errors="ignore")[:100_000]
+    except OSError:
+        return None
+    cli_match = _GO_CLI_DEPS.search(mod_text)
+    if not cli_match:
+        return None
+    if _GO_MOD_SERVER_DEPS.search(mod_text):
+        return None
+
+    df = repo_dir / "Dockerfile"
+    if df.is_file():
+        try:
+            df_text = df.read_text(encoding="utf-8", errors="ignore")[:50_000]
+        except OSError:
+            df_text = ""
+        if re.search(r"^\s*EXPOSE\b", df_text, re.M | re.I):
+            return None
+
+    scanned = 0
+    for f in sorted(repo_dir.rglob("*.go")):
+        if scanned >= 40:
+            break
+        if f.name.endswith("_test.go") or not f.is_file():
+            continue
+        if {p.lower() for p in f.relative_to(repo_dir).parts[:-1]} & SKIP_DIRS:
+            continue
+        scanned += 1
+        try:
+            with f.open("r", encoding="utf-8", errors="ignore") as fh:
+                text = fh.read(100_000)
+        except OSError:
+            continue
+        if _GO_SERVER_CODE.search(text):
+            return None
+
+    return f"Go CLI aracı ({cli_match.group(0)}); HTTP/gRPC sunucu sinyali yok"
 
 
 def _go_pkg_score(pkg_dir: Path) -> int:
@@ -398,6 +445,15 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         found_markers = list(found_markers) + ["Dockerfile önceden derlenmiş çıktı (bin/ vb.) bekliyor → Dockerfile yolu atlandı"]
     if plan is None and (not has_dockerfile or prebuilt):
         return None
+
+    if plan and plan["framework"] == "go":
+        cli_reason = _go_cli_reason(repo_dir)
+        if cli_reason:
+            return StackInfo(
+                framework="cli", is_standard=True, install_command=None, run_command=None,
+                has_dockerfile=has_dockerfile, detected_files=list(found_markers) + [cli_reason],
+                services=[], env_vars=env_vars,
+            )
 
     if plan and shutil.which(plan["tool"]) and not _needs_linux(repo_dir, plan):
         framework, install = plan["framework"], plan["install"]
