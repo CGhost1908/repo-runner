@@ -58,14 +58,177 @@ def infer_app_port(repo_dir: Path) -> Optional[int]:
     return counts.most_common(1)[0][0] if counts else None
 
 
+def _go_run_prefix(repo_dir: Path, vendor_flag: str) -> str:
+    from backend.services.go_ldflags import go_run_prefix
+    return go_run_prefix(repo_dir, _go_main_target(repo_dir), vendor_flag)
+
+
 def _go_main_target(repo_dir: Path) -> str:
     if (repo_dir / "main.go").exists():
         return "."
     for pattern in ("cmd/*/main.go", "cmd/main.go", "*/main.go"):
         hits = sorted(repo_dir.glob(pattern))
         if hits:
+            if len(hits) > 1:
+                hits = sorted(hits, key=lambda h: (-_go_pkg_score(h.parent), h.parent.name))
             return "./" + hits[0].parent.relative_to(repo_dir).as_posix()
     return "."
+
+
+_GO_SERVER_CODE = re.compile(
+    r"net/http|ListenAndServe|net\.Listen\b|gin-gonic|labstack/echo|gofiber|go-chi|gorilla/|grpc\.NewServer|\.Serve\(")
+_GO_NAME_SERVER = re.compile(r"^(server|api|web|serve)$|d$")
+_GO_NON_SERVER = ("ctl", "cli", "client", "tool", "gen", "migrat", "bench", "example")
+
+
+def _go_pkg_score(pkg_dir: Path) -> int:
+    """Go main paketinin sunucu olasiligi: kod isaretleri (+4), sunucu adi (+2), CLI/arac adi (-3)."""
+    score = 0
+    read = 0
+    for f in sorted(pkg_dir.glob("*.go")):
+        if f.name.endswith("_test.go") or read >= 20:
+            continue
+        read += 1
+        try:
+            with f.open("r", encoding="utf-8", errors="ignore") as fh:
+                text = fh.read(100_000)
+        except OSError:
+            continue
+        if _GO_SERVER_CODE.search(text):
+            score += 4
+            break
+    low = pkg_dir.name.lower()
+    if _GO_NAME_SERVER.search(low):
+        score += 2
+    if any(h in low for h in _GO_NON_SERVER) or any(h in low for h in NON_SERVER_HINTS):
+        score -= 3
+    return score
+
+
+PRE_MODULE_GO_MARKERS = ("Gopkg.toml", "Gopkg.lock", "glide.yaml", "Godeps/Godeps.json")
+_IMPORT_COMMENT = re.compile(r'^package\s+\w+\s*//\s*import\s+"([^"]+)"', re.M)
+
+
+def infer_go_module_path(repo_dir: Path) -> str:
+    """go.mod'suz (dep/glide donemi) repo icin modul yolu: import yorumu > Gopkg/glide adi > git origin > klasor adi."""
+    scanned = 0
+    for f in sorted(repo_dir.rglob("*.go")):
+        if scanned >= 100:
+            break
+        if {p.lower() for p in f.relative_to(repo_dir).parts[:-1]} & {"vendor", "node_modules", ".git"}:
+            continue
+        scanned += 1
+        m = _IMPORT_COMMENT.search(f.read_text(encoding="utf-8", errors="ignore")[:5000])
+        if m:
+            return m.group(1)
+    for name, pattern in (("Gopkg.toml", r'^\s*name\s*=\s*"([^"]+)"'), ("glide.yaml", r"^package:\s*(\S+)")):
+        f = repo_dir / name
+        if f.exists():
+            text = f.read_text(encoding="utf-8", errors="ignore")
+            if name == "Gopkg.toml":
+                # [[constraint]] adlari bagimlilik; yalniz [prune]/proje ust duzeyi degil -> ust duzey name yok sayilir
+                text = re.split(r"^\s*\[", text, maxsplit=1, flags=re.M)[0]
+            m = re.search(pattern, text, re.M)
+            if m:
+                return m.group(1)
+    cfg = repo_dir / ".git" / "config"
+    if cfg.exists():
+        m = re.search(r"\[remote \"origin\"\][^\[]*?url\s*=\s*(\S+)", cfg.read_text(encoding="utf-8", errors="ignore"), re.S)
+        if m:
+            u = re.sub(r"\.git$", "", m.group(1).strip())
+            g = re.match(r"(?:https?://(?:[^@/]+@)?|ssh://git@|git@)github\.com[:/]([^/]+)/([^/]+)$", u)
+            if g:
+                return f"github.com/{g.group(1)}/{g.group(2)}"
+    return repo_dir.name
+
+
+_BUILD_RUN = re.compile(
+    r"^\s*RUN\b.*\b(go\s+(build|install)|cargo\s+build|(npm|yarn|pnpm)\s+(run\s+)?build|mvn|mvnw|gradle|gradlew|make|msbuild|dotnet\s+(build|publish))\b",
+    re.I | re.M)
+_PREBUILT_DIRS = ("bin", "dist", "build", "target")
+
+
+def dockerfile_needs_prebuilt(repo_dir: Path) -> bool:
+    """Dockerfile derlenmis ciktiyi (bin/, dist/ ...) COPY'liyor ama kendisi derlemiyor: tek basina insa edilemez."""
+    df = repo_dir / "Dockerfile"
+    if not df.exists():
+        return False
+    text = df.read_text(encoding="utf-8", errors="ignore").replace("\\\n", " ")
+    if re.search(r"^\s*FROM\b.*\bAS\b", text, re.M | re.I) or _BUILD_RUN.search(text):
+        return False
+    ignored = set()
+    gi = repo_dir / ".gitignore"
+    if gi.exists():
+        for line in gi.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = line.strip().strip("/")
+            if line and not line.startswith(("#", "!")) and not any(c in line for c in "*?["):
+                ignored.add(line.rstrip("/"))
+    for m in re.finditer(r"^\s*(?:COPY|ADD)\s+(.+)$", text, re.M | re.I):
+        args = [a for a in m.group(1).split() if not a.startswith("--")]
+        for src in args[:-1]:
+            src = src.lstrip("./").rstrip("/")
+            if src.startswith("[") or not src:
+                continue
+            first = src.split("/")[0]
+            if first in _PREBUILT_DIRS or src in ignored or first in ignored:
+                return True
+    return False
+
+
+RUST_WEB_DEPS = ("axum", "actix-web", "rocket", "warp", "hyper", "tide", "poem", "salvo", "tower-http")
+SERVER_HINTS = ("server", "api", "gateway", "web", "daemon", "service", "backend", "proxy", "app")
+NON_SERVER_HINTS = ("client", "cli", "tool", "bench", "example", "test", "migrat", "gen", "admin")
+
+
+def _toml(path: Path) -> dict:
+    import tomllib
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def _crate_bins(crate_dir: Path, manifest: dict) -> list[str]:
+    pkg = manifest.get("package") or {}
+    bins = [b["name"] for b in manifest.get("bin") or [] if b.get("name")]
+    if (crate_dir / "src" / "main.rs").exists() and pkg.get("name") and pkg["name"] not in bins:
+        bins.append(pkg["name"])
+    bins += [f.stem for f in sorted((crate_dir / "src" / "bin").glob("*.rs")) if f.stem not in bins]
+    return bins
+
+
+def _cargo_run(repo_dir: Path) -> str:
+    """Workspace'te ya da birden cok binary'de `cargo run` belirsiz: sunucu olan binary'yi sec.
+
+    olo-toolgate: `cargo run` istemci binary'sini secmisti. default-run varsa ona uyulur; yoksa web catisina
+    bagimli ya da adi sunucu gibi olan binary one cikar, client/cli gibi adlar geri duser.
+    """
+    root = _toml(repo_dir / "Cargo.toml")
+    pkg = root.get("package") or {}
+    if pkg.get("default-run"):
+        return "cargo run"
+    crates = []
+    if pkg:
+        crates.append((repo_dir, root))
+    for pattern in (root.get("workspace") or {}).get("members") or []:
+        for d in sorted(repo_dir.glob(pattern)):
+            if (d / "Cargo.toml").exists() and d.resolve() != repo_dir.resolve():
+                crates.append((d, _toml(d / "Cargo.toml")))
+    candidates = []
+    for crate_dir, manifest in crates:
+        name = (manifest.get("package") or {}).get("name")
+        deps = " ".join((manifest.get("dependencies") or {}).keys())
+        web = any(re.search(rf"(^|\s){re.escape(w)}(\s|$)", deps) for w in RUST_WEB_DEPS)
+        for b in _crate_bins(crate_dir, manifest):
+            low = b.lower()
+            score = 3 * web + sum(h in low for h in SERVER_HINTS) - 2 * sum(h in low for h in NON_SERVER_HINTS)
+            candidates.append((score, name, b))
+    if len(candidates) <= 1 and pkg:
+        return "cargo run"
+    if not candidates:
+        return "cargo run"
+    score, crate, binary = max(candidates, key=lambda c: c[0])
+    return f"cargo run -p {crate} --bin {binary}" if crate else f"cargo run --bin {binary}"
 
 
 def _hugo_image(repo_dir: Path) -> str:
@@ -88,10 +251,27 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         return p.read_text(encoding="utf-8", errors="ignore").lower() if p.exists() else ""
 
     if has("Cargo.toml"):
-        return dict(framework="rust", tool="cargo", image="rust:1", install="cargo build", run="cargo run")
+        from backend.services.readme_args import readme_cli_plan, binary_names
+        extra, readme_note = readme_cli_plan(repo_dir, binary_names(repo_dir), port)
+        run = _cargo_run(repo_dir) + (f" -- {extra}" if extra else "")
+        return dict(framework="rust", tool="cargo", image="rust:1", install="cargo build", run=run,
+                    readme_note=readme_note)
     if has("go.mod"):
+        from backend.services.readme_args import readme_cli_plan, binary_names
+        extra, readme_note = readme_cli_plan(repo_dir, binary_names(repo_dir), port)
         return dict(framework="go", tool="go", image="golang:1", install="go mod download",
-                    run=f"go run {_go_main_target(repo_dir)}")
+                    run=f"{_go_run_prefix(repo_dir, '')} {_go_main_target(repo_dir)}" + (f" {extra}" if extra else ""),
+                    readme_note=readme_note)
+    if any(has(m) for m in PRE_MODULE_GO_MARKERS):
+        from backend.services.readme_args import readme_cli_plan, binary_names
+        extra, readme_note = readme_cli_plan(repo_dir, binary_names(repo_dir), port)
+        # dep'in vendor/'i modules.txt icermez; go.mod uretilince Go vendor modunu secip tutarsizlik hatasi verir -> -mod=mod
+        vendor_flag = " -mod=mod" if (repo_dir / "vendor").is_dir() and not (repo_dir / "vendor" / "modules.txt").exists() else ""
+        mod = infer_go_module_path(repo_dir)
+        return dict(framework="go", tool="go", image="golang:1",
+                    install=f"go mod init {mod} && go mod tidy",
+                    run=f"{_go_run_prefix(repo_dir, vendor_flag)} {_go_main_target(repo_dir)}" + (f" {extra}" if extra else ""),
+                    note="Go modül öncesi (dep) → go.mod üretilecek", readme_note=readme_note)
     if has("pom.xml"):
         mvn = "./mvnw" if has("mvnw") else "mvn"
         spring = "spring-boot" in read("pom.xml")
@@ -149,13 +329,18 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
     return None
 
 
-def _containerize(repo_dir: Path, port: int, image: str, install: Optional[str], run: str) -> str:
+def _containerize(repo_dir: Path, port: int, image: str, install: Optional[str], run: str,
+                  extra_env: tuple = ()) -> str:
     # Commands that pass the port explicitly listen on it; otherwise guess the app's hardcoded port
     app_port = port if str(port) in run else (infer_app_port(repo_dir) or port)
     script = f"{install} && {run}" if install else run
+    # The script is wrapped in sh -c "..."; nested double quotes (go -ldflags "...") would break it.
+    # go_ldflags values only contain whitelisted characters, so single quotes are safe here.
+    script = script.replace('"', "'")
     mount = repo_dir.resolve().as_posix()
     name = f"rr_{re.sub(r'[^a-z0-9]', '', repo_dir.name.lower())[:30]}_{port}"
-    return (f'docker run --rm --name {name} -p {port}:{app_port} -e PORT={app_port} '
+    env = "".join(f"-e {e} " for e in extra_env)  # callers pass module constants only
+    return (f'docker run --rm --name {name} -p {port}:{app_port} -e PORT={app_port} {env}'
             f'-v "{mount}:/app" -w /app {image} sh -c "{script}"')
 
 
@@ -178,10 +363,40 @@ def _needs_linux(repo_dir: Path, plan: dict) -> bool:
     return any(f'name = "{c.strip()}"' in text for c in UNIX_ONLY_CRATES)
 
 
+# Fix #41: old vendored C (e.g. liberasurecode via autotools) fails on newer GCC warnings under -Werror.
+C_BUILD_CRATES = ("cc", "cmake", "autotools", "bindgen")
+C_NOERROR_ENV = ("CFLAGS=-Wno-error", "CXXFLAGS=-Wno-error")
+C_NOERROR_NOTE = "C bağımlılığı: -Werror kapatıldı (CFLAGS=-Wno-error)"
+_LOCK_NAME = re.compile(r'^name = "([^"]+)"', re.MULTILINE)
+_CFLAGS_WORD = re.compile(r"\bC(?:XX)?FLAGS\b")
+
+
+def _needs_c_noerror(repo_dir: Path) -> bool:
+    """Cargo.lock has a crate that likely compiles C, and neither the env nor the repo already sets CFLAGS."""
+    if os.environ.get("CFLAGS") is not None:
+        return False
+    for rel in (".cargo/config.toml", ".cargo/config", "Dockerfile", ".env"):
+        p = repo_dir / rel
+        try:
+            if p.is_file() and _CFLAGS_WORD.search(p.read_text(encoding="utf-8", errors="ignore")):
+                return False
+        except OSError:
+            pass
+    lock = repo_dir / "Cargo.lock"
+    try:
+        text = lock.read_text(encoding="utf-8", errors="ignore") if lock.is_file() else ""
+    except OSError:
+        return False
+    return any(n.endswith("-sys") or n in C_BUILD_CRATES for n in _LOCK_NAME.findall(text))
+
+
 def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: list) -> Optional[StackInfo]:
     plan = _plan(repo_dir, port)
     has_dockerfile = (repo_dir / "Dockerfile").exists()
-    if plan is None and not has_dockerfile:
+    prebuilt = has_dockerfile and dockerfile_needs_prebuilt(repo_dir)
+    if prebuilt:
+        found_markers = list(found_markers) + ["Dockerfile önceden derlenmiş çıktı (bin/ vb.) bekliyor → Dockerfile yolu atlandı"]
+    if plan is None and (not has_dockerfile or prebuilt):
         return None
 
     if plan and shutil.which(plan["tool"]) and not _needs_linux(repo_dir, plan):
@@ -190,13 +405,21 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
     elif plan and shutil.which("docker"):
         framework = plan["framework"] + "_docker"
         install = None  # install runs inside the container, before the app
-        run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"])
-    elif has_dockerfile and shutil.which("docker"):
+        extra_env = ()
+        if plan["framework"] == "rust" and _needs_c_noerror(repo_dir):
+            extra_env = C_NOERROR_ENV
+            found_markers = list(found_markers) + [C_NOERROR_NOTE]
+        run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"], extra_env)
+    elif has_dockerfile and not prebuilt and shutil.which("docker"):
         framework = "dockerfile"
         install, run = _dockerfile_cmds(repo_dir, port)
     else:
         return None
 
+    if plan and plan.get("note"):
+        found_markers = list(found_markers) + [plan["note"]]
+    if plan and plan.get("readme_note"):  # Fix #42
+        found_markers = list(found_markers) + [plan["readme_note"]]
     service = {
         "id": "backend", "role": "backend", "name": f"Service ({framework})", "framework": framework,
         "working_dir": ".", "install_command": install, "run_command": run, "port": port, "enabled": True,

@@ -152,3 +152,47 @@ def test_posix_script_env_on_windows_only():
         assert "System32" not in env.get("npm_config_script_shell", "")
     else:
         assert env == {}
+
+
+def test_cargo_workspace_picks_server_binary_over_client(tmp_path):
+    _write(tmp_path, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n')
+    _write(tmp_path, "crates/toolgate-client/Cargo.toml", '[package]\nname = "toolgate-client"\n[dependencies]\nreqwest = "0.12"\n')
+    _write(tmp_path, "crates/toolgate-client/src/main.rs", "fn main() {}")
+    _write(tmp_path, "crates/toolgate/Cargo.toml", '[package]\nname = "toolgate"\n[dependencies]\naxum = "0.7"\n')
+    _write(tmp_path, "crates/toolgate/src/main.rs", "fn main() {}")
+    assert polyglot._cargo_run(tmp_path) == "cargo run -p toolgate --bin toolgate"
+
+
+def test_cargo_single_package_and_default_run_keep_plain_cargo_run(tmp_path):
+    _write(tmp_path, "Cargo.toml", '[package]\nname = "app"\n')
+    _write(tmp_path, "src/main.rs", "fn main() {}")
+    assert polyglot._cargo_run(tmp_path) == "cargo run"
+    _write(tmp_path, "Cargo.toml", '[package]\nname = "app"\ndefault-run = "app"\n')
+    _write(tmp_path, "src/bin/cli.rs", "fn main() {}")
+    assert polyglot._cargo_run(tmp_path) == "cargo run"
+
+
+def test_cargo_package_with_bins_picks_server_name(tmp_path):
+    _write(tmp_path, "Cargo.toml", '[package]\nname = "kit"\n')
+    _write(tmp_path, "src/bin/kit-cli.rs", "fn main() {}")
+    _write(tmp_path, "src/bin/kit-server.rs", "fn main() {}")
+    assert polyglot._cargo_run(tmp_path) == "cargo run -p kit --bin kit-server"
+
+
+def test_python_cli_with_console_script_is_out_of_scope(tmp_path):
+    from backend.services.detector import StackDetector, StackInfo
+    _write(tmp_path, "pyproject.toml", '[project]\nname = "prtabs"\ndependencies = ["rich"]\n\n[project.scripts]\nprtabs = "prtabs.cli:main"\n')
+    info = StackInfo(framework="generic_python", is_standard=True, install_command="pip install .",
+                     run_command="python main.py --port 8000", has_dockerfile=False)
+    assert StackDetector._is_python_cli(tmp_path, info)
+    _write(tmp_path, "pyproject.toml", '[project]\nname = "svc"\ndependencies = ["fastapi"]\n\n[project.scripts]\nsvc = "svc:main"\n')
+    assert not StackDetector._is_python_cli(tmp_path, info)
+
+
+def test_single_python_script_cli_without_package_metadata(tmp_path):
+    from backend.services.detector import StackDetector, StackInfo
+    info = StackInfo(framework="unknown", is_standard=False, install_command=None, run_command=None, has_dockerfile=False)
+    _write(tmp_path, "tool.py", "import argparse\nparser = argparse.ArgumentParser()\n")
+    assert StackDetector._is_python_cli(tmp_path, info)
+    _write(tmp_path, "server.py", "from http.server import HTTPServer\n")
+    assert not StackDetector._is_python_cli(tmp_path, info)
