@@ -8,7 +8,8 @@ import { CommunityRecipeCard } from "./CommunityRecipeCard.jsx";
 export const OUT_OF_SCOPE = {
   gae_platform: "Platform requiring the Google App Engine SDK and dev_appserver; may also need extra services like Redis/Elasticsearch. Automatic start is not supported.",
   library: "This repository is a library: it is meant to be imported by other code, not run as an app.",
-  cli: "This repository is a command-line tool: it runs in a terminal and does not serve a web page."
+  cli: "This repository is a command-line tool: it runs in a terminal and does not serve a web page.",
+  browser_extension: "Bu depo bir tarayıcı eklentisidir: tarayıcıya yüklenir ve HTTP sunucusu açmaz."
 };
 
 export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, blueprint, copiedCmdKey, enabledServices, envVars, execEnv, freeingPortNum, handleAddCustomEnvVar, handleAddServiceTier, handleCopyCommand, handleFreePort, handleRemoveCustomEnvVar, handleRemoveServiceTier, hasDuplicatePorts, isLaunchBlocked, occupiedServicePorts, portCounts, portInput, revealedSecrets, servicePortStatuses, services, setExecEnv, setShowDefaultEnvVars, setShowOptionalModels, setStep, showDefaultEnvVars, showOptionalModels, startExecution, toggleSecretVisibility, updateEnvVar, updateService }) {

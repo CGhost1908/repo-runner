@@ -61,6 +61,11 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                              has_dockerfile=(repo_dir / "Dockerfile").exists(),
                              detected_files=[f"gae: {gae_reason}"], services=[], env_vars=[])
         info = self._analyze_raw(repo_dir, port)
+        ext_reason = self._browser_extension_signal(repo_dir, info)
+        if ext_reason:
+            return StackInfo(framework="browser_extension", is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=(repo_dir / "Dockerfile").exists(),
+                             detected_files=[ext_reason], services=[], env_vars=[])
         if self._is_python_library(repo_dir, info):
             return StackInfo(framework="library", is_standard=True, install_command=None, run_command=None,
                              has_dockerfile=False, detected_files=info.detected_files, services=[], env_vars=[])
@@ -68,6 +73,64 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             return StackInfo(framework="cli", is_standard=True, install_command=None, run_command=None,
                              has_dockerfile=False, detected_files=info.detected_files, services=[], env_vars=[])
         return self._apply_node_era(info, repo_dir)
+
+    EXT_MANIFEST_DIRS = ("", "app", "src", "public", "extension")
+    EXT_MANIFEST_KEYS = (
+        "permissions", "host_permissions", "background", "content_scripts",
+        "browser_action", "page_action", "action", "chrome_url_overrides",
+        "devtools_page", "omnibox",
+    )
+    NODE_WEB_SERVERS = frozenset(("express", "fastify", "next", "@nestjs/core", "koa"))
+
+    @classmethod
+    def _has_web_server(cls, repo_dir: Path, info: StackInfo) -> bool:
+        """True when the repo contains a Node, Python, Go, Rust, or .NET web server."""
+        for rel in ("package.json", "server/package.json", "backend/package.json", "api/package.json"):
+            pkg = repo_dir / rel
+            if not pkg.is_file():
+                continue
+            try:
+                data = json.loads(read_text_any(pkg))
+            except (ValueError, OSError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            for section in ("dependencies", "devDependencies"):
+                deps = data.get(section)
+                if isinstance(deps, dict) and any(k.lower() in cls.NODE_WEB_SERVERS for k in deps):
+                    return True
+        if info.framework in ("unknown", "static_html", "node"):
+            return any((s.get("framework") or "") in ("express", "fastify", "nextjs", "nestjs", "koa")
+                       for s in (info.services or []))
+        if info.framework == "generic_python":
+            deps = cls._python_deps_text(repo_dir)
+            return any(re.search(rf"[\"'\s]{d}\b", deps) for d in cls.PY_WEB_DEPS)
+        return True
+
+    @classmethod
+    def _browser_extension_signal(cls, repo_dir: Path, info: StackInfo) -> Optional[str]:
+        """Chrome/Firefox extension manifest (MV2/MV3) with no web server framework."""
+        if cls._has_web_server(repo_dir, info):
+            return None
+        for sub in cls.EXT_MANIFEST_DIRS:
+            cand = (repo_dir / sub / "manifest.json") if sub else (repo_dir / "manifest.json")
+            if not cand.is_file():
+                continue
+            try:
+                data = json.loads(read_text_any(cand))
+            except (ValueError, OSError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            mv = data.get("manifest_version")
+            if not (isinstance(mv, int) and not isinstance(mv, bool) and mv in (2, 3)):
+                continue
+            matched = [k for k in cls.EXT_MANIFEST_KEYS if k in data]
+            if not matched:
+                continue
+            rel = cand.relative_to(repo_dir).as_posix()
+            return f"browser_extension: {rel} (manifest_version={mv}, {', '.join(matched)})"
+        return None
 
     @classmethod
     def _python_deps_text(cls, repo_dir: Path) -> str:
