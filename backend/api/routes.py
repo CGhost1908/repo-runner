@@ -57,6 +57,8 @@ def _community_recipe(req: DetectRequest, target_dir: Path) -> Optional[tuple[li
     if not row:
         return None
     services = recipes.community_services(row, req.port)
+    if any(recipes.safe_service_dir(target_dir, s.get("working_dir")) is None for s in services):
+        return None  # Fix #55: guvensiz dizinli tarif atlanir, arama sirasi algilayiciya duser
     fp = recipes.services_fingerprint(services)
     pending_community.add(fp)
     success_runs = total_runs = 0
@@ -501,6 +503,11 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 for s in stack_info.services
                 if s.get("enabled", True) and s.get("run_command")
             ]
+        # Fix #55: repo kokunun disina cikan working_dir'li servis calistirilmaz (atlanir, API cokmez)
+        for s in list(enabled_services):
+            if recipes.safe_service_dir(target_dir, s.working_dir) is None:
+                log(f"[ERROR] Güvenlik: tarif yolu reddedildi ({s.working_dir}); {s.name} servisi atlandı.")
+                enabled_services.remove(s)
 
         def _prepare_dotnet_cmd_and_env(
             cmd_list: list[str],
@@ -549,7 +556,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             for svc in enabled_services:
                 if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
                     return
-                svc_dir = (target_dir / (svc.working_dir or ".")).resolve()
+                svc_dir = recipes.safe_service_dir(target_dir, svc.working_dir) or target_dir
                 if not svc_dir.exists():
                     svc_dir = target_dir
 
@@ -570,14 +577,15 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
                 return
 
-            all_svc_dirs = [target_dir] + [(target_dir / (s.working_dir or ".")).resolve() for s in enabled_services]
+            all_svc_dirs = [target_dir] + [recipes.safe_service_dir(target_dir, s.working_dir) or target_dir
+                                          for s in enabled_services]
             injected_env = _sync_env_vars_to_files(all_svc_dirs, request.env_vars or {}, log_cb=log)
 
             active_runs[run_id]["status"] = StatusEnum.RUNNING
             spawned_procs = []
 
             for idx, svc in enumerate(enabled_services):
-                svc_dir = (target_dir / (svc.working_dir or ".")).resolve()
+                svc_dir = recipes.safe_service_dir(target_dir, svc.working_dir) or target_dir
                 if not svc_dir.exists():
                     svc_dir = target_dir
 
@@ -651,8 +659,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             request.port = only_svc.port
             active_runs[run_id]["port"] = only_svc.port
             active_runs[run_id]["services"] = [only_svc.model_dump()]
-            cand_dir = (target_dir / (only_svc.working_dir or ".")).resolve()
-            if cand_dir.exists():
+            cand_dir = recipes.safe_service_dir(target_dir, only_svc.working_dir)
+            if cand_dir and cand_dir.exists():
                 svc_work_dir = cand_dir
         elif stack_info.framework == "dotnet" and stack_info.entrypoint:
             ep_file = (target_dir / stack_info.entrypoint).resolve()

@@ -192,10 +192,49 @@ def test_community_services_copies_and_defaults():
     assert single["framework"] == "generic" and single["port"] == 5000 and single["working_dir"] == "."
 
 
-@pytest.mark.xfail(strict=True, reason="Acik is 2: onay parmak izi working_dir'i kapsamiyor; topluluk tarifi "
-                                       "ayni komutlarla '../' ya da mutlak dizine yonlenebilir")
 def test_fingerprint_covers_service_working_dir():
+    """Fix #55 (eski Acik is 2): onay parmak izi working_dir'i kapsar."""
     base = {"id": "api", "install_command": "npm ci", "run_command": "npm start", "enabled": True}
     fp = recipes.services_fingerprint([{**base, "working_dir": "."}])
     assert recipes.services_fingerprint([{**base, "working_dir": "../../outside"}]) != fp
     assert recipes.services_fingerprint([{**base, "working_dir": "C:/Windows"}]) != fp
+
+
+# --- Fix #55: safe_service_dir ve parmak izi normallestirmesi ------------------------------------------------------
+
+@pytest.mark.parametrize("wd, rel", [(".", "."), (None, "."), ("", "."), ("frontend", "frontend"),
+                                     ("./apps/web/", "apps/web"), ("apps\\api", "apps/api")])
+def test_safe_service_dir_accepts_inside_repo(tmp_path, wd, rel):
+    assert recipes.safe_service_dir(tmp_path, wd) == (tmp_path / rel).resolve()
+
+
+@pytest.mark.parametrize("wd", ["../x", "a/../../x", "..", "C:\\Windows", "C:/Windows", "C:Windows", "/etc",
+                                "\\\\server\\share", "a;rm", "$(x)", "a|b", "`id`", "x&calc"])
+def test_safe_service_dir_refuses_escape_and_metachars(tmp_path, capsys, wd):
+    assert recipes.safe_service_dir(tmp_path, wd) is None
+    assert "Güvenlik: tarif yolu reddedildi" in capsys.readouterr().out
+
+
+def test_fingerprint_changes_with_working_dir_and_normalises_equivalents():
+    base = {"id": "web", "install_command": "npm ci", "run_command": "npm run dev", "enabled": True}
+
+    def fp(wd):
+        return recipes.services_fingerprint([{**base, "working_dir": wd}])
+
+    assert fp("frontend") != fp(".") and fp("frontend") != fp("backend")
+    assert fp(".") == fp(None) == fp("") == fp("./") and fp("frontend") == fp("./frontend/") == fp("frontend\\")
+    # Kapali servisin dizini (komutlari gibi) izi etkilemez
+    off = {**base, "enabled": False}
+    assert (recipes.services_fingerprint([{**off, "working_dir": "a"}])
+            == recipes.services_fingerprint([{**off, "working_dir": "b"}]))
+
+
+def test_lookup_unsafe_community_working_dir_falls_back_to_detector(monkeypatch, detect_env):
+    """Fix #55: guvensiz dizinli topluluk tarifi gosterilmez; arama sirasi kural tabanli algilamaya gecer."""
+    row = {**COMMUNITY, "services": [{"id": "api", "role": "backend", "name": "api", "framework": "node",
+                                      "working_dir": "../../outside", "install_command": "npm ci",
+                                      "run_command": "npm start", "port": 3000, "enabled": True}]}
+    _use_store(monkeypatch, lambda r: httpx.Response(200, json=[row] if r.url.path.endswith("/recipes") else []))
+    body = _detect({"repo_url": "https://github.com/Owner/App"})
+    assert body["recipe_source"] == "detector" and body["community_recipe"] is None
+    assert body["run_command"] == "flask run" and routes.pending_community == set()

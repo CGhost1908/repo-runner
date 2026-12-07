@@ -8,8 +8,9 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Callable, Optional
 
 import httpx
@@ -46,9 +47,37 @@ def commands_fingerprint(commands: list[str]) -> str:
     return hashlib.sha256(json.dumps(commands, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
+def _norm_working_dir(wd) -> str:
+    """Parmak izi icin: bos/None -> '.', ters bolu -> '/', './x/' -> 'x'."""
+    s = str(wd or ".").strip().replace("\\", "/") or "."
+    return PurePosixPath(s).as_posix()
+
+
 def services_fingerprint(services: list[dict]) -> str:
-    """/detect ve /run ayni olcuyu kullanir: etkin servislerin kurulum + calistirma komutlari."""
-    return commands_fingerprint(recipe_commands({"services": services}))
+    """/detect ve /run ayni olcuyu kullanir: etkin servislerin kurulum + calistirma komutlari ve calisma dizinleri.
+    Fix #55: working_dir de onayin parcasi; ayni komutlu ama baska dizine yonelen tarif ayni izi almaz."""
+    dirs = [f"working_dir:{_norm_working_dir(s.get('working_dir'))}"
+            for s in services or [] if s.get("enabled", True)]
+    return commands_fingerprint(recipe_commands({"services": services}) + dirs)
+
+
+_SAFE_DIR_PART = re.compile(r"^[\w.@+-]+$")
+
+
+def safe_service_dir(base: Path, working_dir) -> Optional[Path]:
+    """Fix #55: servis calisma dizini repo kokunun altinda mi? Degilse None (cagiran servisi atlar).
+    Mutlak yol, surucu harfi, '..' ve kabuk metakarakterli ad reddedilir; symlink kacisi resolve ile yakalanir."""
+    raw = str(working_dir or ".").strip() or "."
+    parts = [p for p in re.split(r"[\\/]", raw) if p not in ("", ".")]
+    bad = (PureWindowsPath(raw).anchor or PurePosixPath(raw).is_absolute() or ".." in parts
+           or any(not _SAFE_DIR_PART.match(p) for p in parts))
+    if not bad:
+        root = base.resolve()
+        cand = root.joinpath(*parts).resolve()
+        if cand.is_relative_to(root):
+            return cand
+    print(f"[recipes] Güvenlik: tarif yolu reddedildi ({raw})", flush=True)
+    return None
 
 
 def community_services(row: dict, default_port: int) -> list[dict]:

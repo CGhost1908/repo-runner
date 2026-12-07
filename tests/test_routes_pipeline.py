@@ -339,6 +339,26 @@ def test_run_out_of_scope_library_is_accepted_then_fails(client, tmp_path, fake_
     assert [r["status"] for r in fake_meta] == ["FAILED"]
 
 
+def test_run_refused_working_dir_skips_service_without_crash(client, tmp_path, fake_runner, fake_env,
+                                                             pipeline_done):
+    """Fix #55: repo disina cikan working_dir'li servis atlanir; API cokmez, hat algilayici komutuna duser."""
+    repo = _fastapi_repo(tmp_path / "repo")
+    (tmp_path / "outside").mkdir()
+    svc = {"id": "evil", "role": "backend", "name": "evil", "framework": "node", "working_dir": "../outside",
+           "install_command": "npm ci", "run_command": "npm start", "port": 8770, "enabled": True}
+    res = client.post("/api/run", json={"local_path": str(repo), "port": 8770, "services": [svc]})
+    assert res.status_code == 200
+    run_id = res.json()["run_id"]
+    pipeline_done(run_id)
+
+    status = client.get(f"/api/status/{run_id}")
+    assert status.status_code == 200
+    assert any("Güvenlik: tarif yolu reddedildi (../outside)" in line for line in status.json()["logs"])
+    outside = (tmp_path / "outside").resolve()
+    assert all(s["cwd"] != outside and "npm" not in s["cmd"] for s in fake_runner.started)
+    assert all(p != outside and c != "npm ci" for p, c in fake_env["install"])
+
+
 # ---------------------------------------------------------------- /stop
 
 def test_stop_terminates_fake_process_and_marks_stopped(client, tmp_path, fake_runner, fake_meta, pipeline_done):
