@@ -95,19 +95,46 @@ def readme_cli_args(repo_dir: Path, binary_names: list, port: Optional[int] = No
 
 def readme_cli_plan(repo_dir: Path, binary_names: list, port: Optional[int] = None) -> tuple:
     """(args, note): server subcommands first, init/one-shot last; note is set when only one-shot ones exist."""
-    candidates = list(_readme_invocations(repo_dir, binary_names))
+    invocations = list(_readme_invocations(repo_dir, binary_names))
+    candidates = [args for _, args in invocations]
     if not candidates:
         return "", None
-    args = min(candidates, key=_subcmd_rank)  # min is stable: first of the best rank wins
+    note = None
+    chain = init_server_chain(invocations)  # Fix #52
+    if chain:
+        args, init_cmd = chain
+        note = _INIT_STEP_NOTE.format(init_cmd)
+    else:
+        args = min(candidates, key=_subcmd_rank)  # min is stable: first of the best rank wins
     if _subcmd_rank(args) == 2:
         return "", _SETUP_ONLY_NOTE.format(args[0])
     if port is not None:
         args = _remap_port(args, port)
-    return shlex.join(args), None
+    return shlex.join(args), note
+
+
+# Fix #52: README `<bin> create ...` (kurulum) + `<bin> start ...` (sunucu) gosteriyorsa run sunucu komutunu alir,
+# kurulum komutu ayri bir on adim olarak degil, detected_files notu olarak raporlanir (install_command Rust'ta zaten
+# `cargo build`; `&&` ile zincirlemek _DANGEROUS kuralini bozar). Satirlar _DANGEROUS filtresinden gecmis olmali.
+_INIT_KIND = {"create", "init", "setup", "bootstrap", "new", "migrate"}
+_SERVER_KIND = {"start", "serve", "server", "run", "daemon", "up"}
+_INIT_STEP_NOTE = "README init adımı: {} (elle çalıştırılmalı olabilir)"
+
+
+def init_server_chain(invocations: list) -> Optional[tuple]:
+    """Pure: [(binary, args), ...] in README order -> (server_args, init_command) for the first binary whose
+    README calls include both an init-kind and a server-kind subcommand (either order), else None."""
+    for head in dict.fromkeys(h for h, _ in invocations):
+        calls = [a for h, a in invocations if h == head and a]
+        init = next((a for a in calls if a[0] in _INIT_KIND), None)
+        server = next((a for a in calls if a[0] in _SERVER_KIND), None)
+        if init and server:
+            return list(server), shlex.join([head] + list(init))
+    return None
 
 
 def _readme_invocations(repo_dir: Path, binary_names: list):
-    """Argument lists of every safe README example line starting with one of binary_names, in order."""
+    """(binary, args) of every safe README example line starting with one of binary_names, in order."""
     repo_dir = Path(repo_dir)
     readme = next((repo_dir / n for n in ("README.md", "README", "readme.md", "README.txt")
                    if (repo_dir / n).is_file()), None)
@@ -130,7 +157,7 @@ def _readme_invocations(repo_dir: Path, binary_names: list):
             head = head[2:]
         if head not in binary_names:
             continue
-        yield tokens[1:]
+        yield head, tokens[1:]
 
 
 def diagnose_early_exit(output_tail: str) -> Optional[str]:
