@@ -10,8 +10,29 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services.node_pm import posix_script_env, resolve_node_cmd
+from backend.services import port_guard
 
-PROTECTED_PORTS = {7000, 7001}
+# Geriye uyumluluk icin taban kume; guncel kume cagri aninda port_guard.protected_ports() ile kurulur.
+PROTECTED_PORTS = set(port_guard.BASE_PROTECTED_PORTS)
+
+
+CMD_SHIM_METACHARS = ("&", "|", "<", ">", "^", "%", '"', "!", "\n", "\r")
+
+
+class UnsafeShimArgsError(ValueError):
+    """Windows .cmd/.bat shim'ine cmd.exe metakarakteri gidecekti (BatBadBut); surec baslatilmadi."""
+
+
+def unsafe_shim_args(argv: list, os_name: Optional[str] = None) -> list[str]:
+    """nt + argv[0] .cmd/.bat ise argv[1:]'de bulunan cmd metakarakterlerini (sirayla, tekrarsiz) dondurur."""
+    if (os_name or os.name) != "nt" or not argv or not str(argv[0]).lower().endswith((".cmd", ".bat")):
+        return []
+    joined = "".join(str(a) for a in argv[1:])
+    return [c for c in CMD_SHIM_METACHARS if c in joined]
+
+
+def _shim_char_label(c: str) -> str:
+    return {"\n": "\\n", "\r": "\\r"}.get(c, c)
 
 
 class ProcessRunner:
@@ -50,9 +71,10 @@ class ProcessRunner:
         if not proc or proc.poll() is not None:
             return []
         tree = self._descendant_pids(proc.pid)
+        protected = port_guard.protected_ports()
         return sorted(
             port for port, entries in self._scan_all_tcp_listeners().items()
-            if port not in PROTECTED_PORTS and any(e["pid"] in tree for e in entries)
+            if port not in protected and any(e["pid"] in tree for e in entries)
         )
 
     def track_containers(self, run_id: str, names: list[str]) -> None:
@@ -166,6 +188,7 @@ class ProcessRunner:
         Lists active TCP listening ports within the development port range [min_port, max_port].
         """
         port_map = self._scan_all_tcp_listeners()
+        protected = port_guard.protected_ports()
         relevant_ports = [p for p in sorted(port_map.keys()) if min_port <= p <= max_port]
         target_pids = {item["pid"] for p in relevant_ports for item in port_map[p]}
         ext_info = self._get_pid_extended_info(target_pids)
@@ -186,7 +209,7 @@ class ProcessRunner:
                 "executable_path": p_ext.get("executable_path", ""),
                 "command_line": p_ext.get("command_line", ""),
                 "addresses": addresses,
-                "is_protected": port_num in PROTECTED_PORTS,
+                "is_protected": port_num in protected,
                 "processes": listeners
             })
         return results
@@ -200,17 +223,18 @@ class ProcessRunner:
         in_use = len(listeners) > 0
 
         # Find next available port starting from max(8000, port + 1) if occupied
+        protected = port_guard.protected_ports()
         suggested = port
         if in_use:
             candidate = max(8000, port + 1)
-            while candidate in port_map or candidate in PROTECTED_PORTS:
+            while candidate in port_map or candidate in protected:
                 candidate += 1
             suggested = candidate
 
         return {
             "port": port,
             "in_use": in_use,
-            "is_protected": port in PROTECTED_PORTS,
+            "is_protected": not port_guard.is_freeable_port(port)[0],
             "processes": listeners,
             "suggested_free_port": suggested
         }
@@ -221,7 +245,10 @@ class ProcessRunner:
         Terminates any lingering process occupying the target port on Windows/POSIX.
         Returns a list of terminated PIDs.
         """
-        if port in PROTECTED_PORTS:
+        freeable, reason = port_guard.is_freeable_port(port)
+        if not freeable:
+            if log_cb:
+                log_cb(f"[WARN] {reason}")
             return []
 
         killed_pids: list[int] = []
@@ -229,17 +256,19 @@ class ProcessRunner:
             try:
                 port_map = self._scan_all_tcp_listeners()
                 listeners = port_map.get(port, [])
+                protected_pids = port_guard.protected_pids()
                 pids_to_kill = {
                     item["pid"]
                     for item in listeners
-                    if item["pid"] > 0 and item["pid"] != os.getpid()
+                    if item["pid"] > 4 and item["pid"] not in protected_pids
                 }
 
                 for pid in pids_to_kill:
                     if log_cb:
                         log_cb(f"[INFO] Port {port} is in use by PID {pid}. Releasing port...")
+                    # Yalniz dinleyen PID, agac oldurme yok. Repo Runner'in baslattigi agaclar stop() ile kapanir.
                     subprocess.run(
-                        ["taskkill", "/F", "/T", "/PID", str(pid)],
+                        ["taskkill", "/F", "/PID", str(pid)],
                         capture_output=True,
                         text=True,
                         check=False
@@ -289,6 +318,14 @@ class ProcessRunner:
         actual_cmd = resolve_node_cmd(actual_cmd)
         env.setdefault("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
 
+        # Fix #46 (BatBadBut): CreateProcess .cmd/.bat'i cmd.exe ile calistirir; kacirmak guvenilmez, reddet.
+        bad = unsafe_shim_args(actual_cmd)
+        if bad:
+            chars = " ".join(_shim_char_label(c) for c in bad)
+            raise UnsafeShimArgsError(
+                f"Güvenlik: .cmd kabuğuna giden argümanda izin verilmeyen karakter ({chars}). Komut çalıştırılmadı."
+            )
+
         if actual_cmd and actual_cmd[0] == "docker" and "--name" in actual_cmd:
             # Killing the docker CLI leaves the container running: track it, and clear a stale one first
             name = actual_cmd[actual_cmd.index("--name") + 1]
@@ -334,6 +371,7 @@ class ProcessRunner:
                 continue
             try:
                 if os.name == "nt":
+                    # Agac oldurme (/T) yalniz burada: kayitli (Repo Runner'in baslattigi) surecler icin (Fix #44)
                     subprocess.run(
                         ["taskkill", "/F", "/T", "/PID", str(process.pid)],
                         capture_output=True,

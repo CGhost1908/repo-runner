@@ -19,6 +19,9 @@ INFRA_KEYWORDS = ("mysql", "mariadb", "postgres", "postgis", "redis", "mongo", "
                   "memcached", "minio", "kafka", "zookeeper", "nats", "mailhog", "mailpit", "valkey", "keydb")
 READY_TIMEOUT_S = 90
 POD_IMAGE = "alpine:3"
+DOCKER_SHORT_S = 30    # rm / exec / logs
+DOCKER_RUN_S = 600     # `docker run -d` may pull the image first
+LOOPBACK = "127.0.0.1"  # pod ports are never published on 0.0.0.0 (Fix #48)
 
 
 def _slug(text: str) -> str:
@@ -27,6 +30,29 @@ def _slug(text: str) -> str:
 
 def pod_name(repo_dir: Path) -> str:
     return f"rr_pod_{_slug(repo_dir.name)}"
+
+
+# Fix #48: official DB images exit on first start when no password is configured. Only fixed strings are added
+# (no repo input reaches the value); start_pod binds every published pod port to 127.0.0.1 so trust/empty-password
+# auth never reaches the LAN.
+_PG_AUTH_KEYS = ("POSTGRES_PASSWORD", "POSTGRES_HOST_AUTH_METHOD")
+_MYSQL_AUTH_KEYS = ("MYSQL_ROOT_PASSWORD", "MYSQL_ALLOW_EMPTY_PASSWORD", "MYSQL_RANDOM_ROOT_PASSWORD")
+_MARIADB_AUTH_KEYS = ("MARIADB_ROOT_PASSWORD", "MARIADB_ALLOW_EMPTY_ROOT_PASSWORD", "MARIADB_RANDOM_ROOT_PASSWORD")
+
+
+def _default_auth_env(image_base: str, env: list[str]) -> list[str]:
+    """`KEY=VAL` lines to add so a password-less compose DB service starts (local pod only)."""
+    keys = {str(e).split("=", 1)[0].strip() for e in env}
+    if "mariadb" in image_base:
+        if not keys & set(_MARIADB_AUTH_KEYS + _MYSQL_AUTH_KEYS):
+            return ["MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=yes"]
+    elif "mysql" in image_base:
+        if not keys & set(_MYSQL_AUTH_KEYS):
+            return ["MYSQL_ALLOW_EMPTY_PASSWORD=yes"]
+    elif "postgres" in image_base or "postgis" in image_base:
+        if not keys & set(_PG_AUTH_KEYS):
+            return ["POSTGRES_HOST_AUTH_METHOD=trust"]
+    return []
 
 
 def infra_services(repo_dir: Path) -> list[dict]:
@@ -48,20 +74,45 @@ def infra_services(repo_dir: Path) -> list[dict]:
         env = svc.get("environment") or {}
         if isinstance(env, dict):
             env = [f"{k}={'' if v is None else v}" for k, v in env.items()]
-        ports = []
-        for p in svc.get("ports") or []:
-            m = re.search(r"(?:(\d+):)?(\d+)(?:/\w+)?$", str(p if not isinstance(p, dict) else p.get("published", "")))
-            if m:
-                ports.append(int(m.group(1) or m.group(2)))
+        port_pairs = [pair for p in svc.get("ports") or [] if (pair := _port_pair(p))]
         cmd = svc.get("command")
+        env = [str(e) for e in env if "${" not in str(e)]  # unresolved ${VAR} would break docker run
+        auth_defaults = _default_auth_env(image_base, env)  # after the ${ filter: a dropped ${PASS} counts as unset
         out.append({
             "name": str(name),
             "image": svc["image"],
-            "env": [str(e) for e in env if "${" not in str(e)],  # unresolved ${VAR} would break docker run
+            "env": env + auth_defaults,
+            "auth_defaults": auth_defaults,
             "command": cmd if isinstance(cmd, list) else (cmd.split() if isinstance(cmd, str) else []),
-            "ports": ports,
+            "ports": [h for h, _ in port_pairs],  # host side (kept for callers that only need host ports)
+            "port_pairs": port_pairs,              # (host, container): container side is where the service listens
         })
     return out
+
+
+def _port_pair(entry) -> Optional[tuple[int, int]]:
+    """Compose `ports` entry -> (host, container): "5434:5432", "5432", "127.0.0.1:5434:5432/tcp", {published, target}."""
+    if isinstance(entry, dict):
+        target, published = str(entry.get("target", "")), str(entry.get("published", ""))
+        cont = target if target.isdigit() else published
+        host = published if published.isdigit() else cont
+        return (int(host), int(cont)) if cont.isdigit() else None
+    m = re.search(r"(?:(\d+):)?(\d+)(?:/\w+)?$", str(entry))
+    if not m:
+        return None
+    cont = int(m.group(2))
+    return (int(m.group(1) or cont), cont)
+
+
+def _pairs(svc: dict) -> list[tuple[int, int]]:
+    return svc.get("port_pairs") or [(p, p) for p in svc.get("ports", [])]
+
+
+def _docker(args: list[str], timeout: float = DOCKER_SHORT_S) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["docker", *args], capture_output=True, text=True, check=False, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(["docker", *args], 124, "", f"timed out after {timeout:.0f}s")
 
 
 def _wait_port(port: int, deadline: float) -> bool:
@@ -74,6 +125,17 @@ def _wait_port(port: int, deadline: float) -> bool:
     return False
 
 
+def _wait_in_pod(pod: str, port: int, deadline: float) -> bool:
+    """Probe the container port from inside the pod network namespace. A host-side connect is not proof: the
+    Docker Desktop port proxy accepts connections on a published port even when nothing listens behind it, and
+    DB servers (postgres, redis, mysql<8 banner aside) send nothing until the client speaks, so a byte read fails."""
+    while time.time() < deadline:
+        if _docker(["exec", pod, "nc", "-z", "-w", "1", "127.0.0.1", str(port)], timeout=10).returncode == 0:
+            return True
+        time.sleep(1)
+    return False
+
+
 def start_pod(
     repo_dir: Path, services: list[dict], app_ports: list[tuple[int, int]],
     log: Optional[Callable[[str], None]] = None,
@@ -82,37 +144,49 @@ def start_pod(
     pod = pod_name(repo_dir)
     names = [f"{pod}_{_slug(s['name'])}" for s in services]
     for n in names + [pod]:
-        subprocess.run(["docker", "rm", "-f", n], capture_output=True, check=False)
+        _docker(["rm", "-f", n])
 
+    if log:
+        for s in services:
+            for kv in s.get("auth_defaults") or []:
+                log(f"[SIDECAR] {s['name']} parola tanımsız; yalnız yerel pod için {kv} eklendi")
+        # (detected_files notes are built at detection time; start_pod runs later and only has the run log.)
+
+    # Fix #48 security: every pod port is published on 127.0.0.1 only, so trust/empty-password sidecars (and the
+    # app) are not reachable from the LAN. App ports too: check_health probes http://127.0.0.1 first, /open-browser
+    # normalizes 0.0.0.0 to 127.0.0.1, and browsers that resolve `localhost` to ::1 first fall back to 127.0.0.1.
     publish = []
     for host, cont in app_ports:
-        publish += ["-p", f"{host}:{cont}"]
-    for port in {p for s in services for p in s["ports"]}:
-        if _wait_port(port, time.time() + 1):  # host port taken (e.g. a local MySQL): pod-internal access only
+        publish += ["-p", f"{LOOPBACK}:{host}:{cont}"]
+    for host, cont in dict.fromkeys(pr for s in services for pr in _pairs(s)):
+        if _wait_port(host, time.time() + 1):  # host port taken (e.g. a local MySQL): pod-internal access only
             if log:
-                log(f"[SIDECAR] host port :{port} busy; not publishing it")
+                log(f"[SIDECAR] host port :{host} busy; not publishing it")
             continue
-        publish += ["-p", f"{port}:{port}"]
+        publish += ["-p", f"{LOOPBACK}:{host}:{cont}"]
+    if log and publish:
+        log(f"[SIDECAR] pod portları yalnız {LOOPBACK} üzerinde yayımlanıyor (LAN'a kapalı; uygulama portları dahil: "
+            f"sağlık kontrolü {LOOPBACK} kullanıyor, tarayıcı localhost'ta ::1'den {LOOPBACK}'e düşer)")
     # Members of a container network share the pod's /etc/hosts: docker rejects --add-host on them
     hosts = [a for s in services for a in ("--add-host", f"{s['name']}:127.0.0.1")]
-    subprocess.run(["docker", "run", "-d", "--name", pod, *publish, *hosts, POD_IMAGE, "sleep", "infinity"],
-                   capture_output=True, check=False)
+    _docker(["run", "-d", "--name", pod, *publish, *hosts, POD_IMAGE, "sleep", "infinity"], timeout=DOCKER_RUN_S)
 
     for svc, name in zip(services, names):
         env_args = [a for e in svc["env"] for a in ("-e", e)]
-        res = subprocess.run(
-            ["docker", "run", "-d", "--name", name, "--network", f"container:{pod}", *env_args, svc["image"], *svc["command"]],
-            capture_output=True, text=True, check=False,
-        )
+        res = _docker(["run", "-d", "--name", name, "--network", f"container:{pod}", *env_args, svc["image"], *svc["command"]],
+                      timeout=DOCKER_RUN_S)
         if log:
             log(f"[SIDECAR] {svc['name']} ({svc['image']}) " + ("started" if res.returncode == 0 else f"FAILED: {res.stderr.strip()[:200]}"))
 
     deadline = time.time() + READY_TIMEOUT_S
-    for svc in services:
-        for port in svc["ports"]:
-            ok = _wait_port(port, deadline)
+    for svc, name in zip(services, names):
+        for _host, cont in _pairs(svc):
+            ok = _wait_in_pod(pod, cont, deadline)
             if log:
-                log(f"[SIDECAR] {svc['name']} :{port} {'ready' if ok else 'not reachable (continuing)'}")
+                log(f"[SIDECAR] {svc['name']} :{cont} (in pod) {'ready' if ok else 'not reachable (continuing)'}")
+            if not ok and log:  # surface why (e.g. postgres refusing to init without POSTGRES_PASSWORD)
+                tail = _docker(["logs", "--tail", "5", name])
+                log(f"[SIDECAR] {svc['name']} last log: {(tail.stdout + tail.stderr).strip()[-400:]}")
     return names + [pod]
 
 
@@ -134,7 +208,8 @@ def published_ports(cmd: list[str]) -> list[tuple[int, int]]:
     pairs = []
     for i, tok in enumerate(cmd[:-1]):
         if tok == "-p":
-            host, _, cont = cmd[i + 1].partition(":")
-            if host.isdigit() and cont.isdigit():
-                pairs.append((int(host), int(cont)))
+            # "host:cont", "ip:host:cont", "[::1]:host:cont", optional "/tcp" (the ip part was dropped before Fix #48)
+            m = re.fullmatch(r"(?:.*:)?(\d+):(\d+)(?:/\w+)?", cmd[i + 1])
+            if m:
+                pairs.append((int(m.group(1)), int(m.group(2))))
     return pairs

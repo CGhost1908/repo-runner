@@ -76,7 +76,10 @@ class RepoManager:
 
         # Hugo themes, vendored libs etc. often live in submodules
         cmd = ["git", "clone", "--depth", "1", "--recurse-submodules", "--shallow-submodules", repo_url, str(target_dir)]
-        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=600, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("Git clone timed out after 600s") from None
         if result.returncode != 0:
             raise RuntimeError(f"Git clone failed: {result.stderr.strip()}")
 
