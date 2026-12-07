@@ -430,7 +430,11 @@ class EnvManager:
 
         try:
             for py_file in repo_dir.rglob("*.py"):
-                parts_lower = {p.lower() for p in py_file.parts}
+                try:
+                    parts = py_file.relative_to(repo_dir).parts
+                except ValueError:
+                    parts = py_file.parts
+                parts_lower = {p.lower() for p in parts}
                 if parts_lower & {".venv", "venv", "env", "node_modules", "__pycache__", ".git", "tests"}:
                     continue
                 content = py_file.read_text(encoding="utf-8", errors="ignore")

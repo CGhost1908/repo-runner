@@ -1,0 +1,444 @@
+"""StackDetector parcasi: Python ve .NET projelerinin analizi."""
+from pathlib import Path
+from typing import Optional, List
+
+from backend.services.stack_info import (  # noqa: F401
+    PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, read_text_any,
+)
+
+
+class LanguageAnalyzeMixin:
+    def _analyze_python(self, repo_dir: Path, port: int, has_dockerfile: bool, found_markers: List[str]) -> StackInfo:
+        req_content = ""
+        req_name = find_requirements(repo_dir)
+        if req_name:
+            req_content = read_text_any(repo_dir / req_name).lower()
+
+        install_cmd = f"pip install -r {req_name}" if req_name else "pip install ."
+
+        entry = self._find_entrypoint(repo_dir, ["main.py", "app.py", "wsgi.py", "run.py", "server.py"])
+        entry_content = ""
+        if entry and (repo_dir / entry).exists():
+            entry_content = (repo_dir / entry).read_text(encoding="utf-8", errors="ignore").lower()
+
+        # Detect FastAPI
+        is_fastapi = "fastapi" in req_content or "fastapi" in entry_content
+        if is_fastapi:
+            fastapi_entry = self._find_entrypoint(repo_dir, ["main.py", "app.py", "server.py"]) or "main.py"
+            module_path = fastapi_entry[:-3].replace("/", ".") if fastapi_entry.endswith(".py") else "main"
+            run_cmd = f"uvicorn {module_path}:app --host 0.0.0.0 --port {port}"
+            return StackInfo(
+                framework="fastapi",
+                is_standard=True,
+                install_command=install_cmd,
+                run_command=run_cmd,
+                has_dockerfile=has_dockerfile,
+                entrypoint=fastapi_entry,
+                detected_files=found_markers
+            )
+
+        # Detect Flask
+        is_flask = "flask" in req_content or "flask" in entry_content
+        if is_flask:
+            flask_entry = self._find_entrypoint(repo_dir, ["app.py", "main.py", "wsgi.py", "run.py"]) or "app.py"
+            run_cmd = f"flask --app {flask_entry} run --host=0.0.0.0 --port={port}"
+            return StackInfo(
+                framework="flask",
+                is_standard=True,
+                install_command=install_cmd,
+                run_command=run_cmd,
+                has_dockerfile=has_dockerfile,
+                entrypoint=flask_entry,
+                detected_files=found_markers
+            )
+
+        # Detect Django
+        django_entry = self._find_entrypoint(repo_dir, ["manage.py"])
+        if django_entry:
+            run_cmd = f"python {django_entry} runserver 0.0.0.0:{port}"
+            return StackInfo(
+                framework="django",
+                is_standard=True,
+                install_command=install_cmd,
+                run_command=run_cmd,
+                has_dockerfile=has_dockerfile,
+                entrypoint=django_entry,
+                detected_files=found_markers
+            )
+
+        # Detect PyWebView (Desktop Webview App)
+        if "pywebview" in req_content or "import webview" in entry_content:
+            target_entry = entry or "main.py"
+            return StackInfo(
+                framework="pywebview",
+                is_standard=True,
+                install_command=install_cmd,
+                run_command=f"python {target_entry}",
+                has_dockerfile=has_dockerfile,
+                entrypoint=target_entry,
+                detected_files=found_markers
+            )
+
+        # Detect Streamlit
+        if "streamlit" in req_content or "import streamlit" in entry_content:
+            target_entry = self._find_importing_file(
+                repo_dir, ("import streamlit", "from streamlit"), ["streamlit_app.py", "app.py", "main.py", "Home.py"]
+            ) or entry or "app.py"
+            return StackInfo(
+                framework="streamlit",
+                is_standard=True,
+                install_command=install_cmd,
+                run_command=f"python -m streamlit run {target_entry} --server.port {port} --server.headless true",
+                has_dockerfile=has_dockerfile,
+                entrypoint=target_entry,
+                detected_files=found_markers
+            )
+
+        # Detect Gradio
+        if "gradio" in req_content or "import gradio" in entry_content:
+            target_entry = self._find_importing_file(
+                repo_dir, ("import gradio", "from gradio"), ["app.py", "main.py", "demo.py"]
+            ) or entry or "app.py"
+            return StackInfo(
+                framework="gradio",
+                is_standard=True,
+                install_command=install_cmd,
+                run_command=f"python {target_entry}",
+                has_dockerfile=has_dockerfile,
+                entrypoint=target_entry,
+                detected_files=found_markers
+            )
+
+        # Generic Python
+        if entry:
+            run_cmd = f"python {entry} --port {port}" if "--port" in entry_content else f"python {entry}"
+        else:
+            run_cmd = None
+        return StackInfo(
+            framework="generic_python",
+            is_standard=True if entry else False,
+            install_command=install_cmd,
+            run_command=run_cmd,
+            has_dockerfile=has_dockerfile,
+            entrypoint=entry,
+            detected_files=found_markers
+        )
+
+    def _analyze_dotnet(
+        self,
+        repo_dir: Path,
+        port: int,
+        has_dockerfile: bool,
+        found_markers: List[str],
+        detected_env_vars: List[dict]
+    ) -> Optional[StackInfo]:
+        skip_dirs = {".git", "node_modules", "bin", "obj", ".venv", "venv", "dist", "build"}
+        proj_files: List[Path] = []
+        for ext in ("*.csproj", "*.fsproj", "*.vbproj"):
+            try:
+                for p in repo_dir.rglob(ext):
+                    rel_parts = p.relative_to(repo_dir).parts
+                    if len(rel_parts) > 5:
+                        continue
+                    if {part.lower() for part in rel_parts} & skip_dirs:
+                        continue
+                    proj_files.append(p)
+            except Exception:
+                pass
+
+        if not proj_files:
+            return None
+
+        # Collect solution and project markers for UI display
+        dotnet_markers = list(found_markers)
+        try:
+            for sln in list(repo_dir.glob("*.sln")) + list(repo_dir.glob("*.slnx")):
+                if sln.name not in dotnet_markers:
+                    dotnet_markers.append(sln.name)
+        except Exception:
+            pass
+        if (repo_dir / "global.json").exists() and "global.json" not in dotnet_markers:
+            dotnet_markers.append("global.json")
+
+        def _build_cmd(rel: str) -> str:
+            return f'dotnet build "{rel}"'
+
+        def _run_cmd(rel: str, svc_port: int) -> str:
+            return f'dotnet run --project "{rel}" --no-launch-profile --urls http://0.0.0.0:{svc_port}'
+
+        has_aspire_host = False
+        non_test_projs = []
+        for p in sorted(proj_files, key=lambda x: x.relative_to(repo_dir).as_posix()):
+            rel_posix = p.relative_to(repo_dir).as_posix()
+            rel_parts_lower = [pt.lower() for pt in p.relative_to(repo_dir).parts[:-1]]
+            stem_lower = p.stem.lower()
+            content = ""
+            try:
+                content = p.read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                pass
+            content_lower = content.lower()
+
+            is_test = (
+                any(pt in ("test", "tests", "specs", " benchmarks") for pt in rel_parts_lower)
+                or stem_lower.endswith(("test", "tests", "spec", "specs", "integrationtests", "functionaltests", "unittests"))
+                or "microsoft.net.test.sdk" in content_lower
+                or "<istestproject>true</istestproject>" in content_lower
+                or "xunit" in content_lower
+                or "nunit" in content_lower
+                or "mstest.testframework" in content_lower
+            )
+            if is_test:
+                continue
+
+            is_aspire_host = (
+                "aspire.hosting.apphost" in content_lower
+                or "<isaspirehost>true</isaspirehost>" in content_lower
+                or "aspire.apphost.sdk" in content_lower
+            )
+            if is_aspire_host:
+                has_aspire_host = True
+
+            proj_dir = p.parent
+            prog_cs = proj_dir / "Program.cs"
+            prog_content = ""
+            if prog_cs.exists():
+                try:
+                    prog_content = prog_cs.read_text(encoding="utf-8", errors="ignore")
+                except Exception:
+                    pass
+            prog_lower = prog_content.lower()
+
+            is_web_sdk = 'sdk="microsoft.net.sdk.web"' in content_lower or "sdk='microsoft.net.sdk.web'" in content_lower
+            is_blazor_wasm = "microsoft.net.sdk.blazorwebassembly" in content_lower
+            is_worker_sdk = "microsoft.net.sdk.worker" in content_lower
+            is_web_host = (
+                is_web_sdk
+                or "webapplication.createbuilder" in prog_lower
+                or "configurewebhostdefaults" in prog_lower
+                or "webhost.createdefaultbuilder" in prog_lower
+            )
+            is_exe = (
+                "<outputtype>exe</outputtype>" in content_lower
+                or "<outputtype>winexe</outputtype>" in content_lower
+                or (prog_cs.exists() and not is_web_host and not is_blazor_wasm)
+            )
+
+            is_cli = is_aspire_host or (
+                is_exe and not is_web_host and (
+                    "system.commandline" in content_lower
+                    or any(k in stem_lower for k in ("cli", "tool", "console", "dump"))
+                )
+            )
+
+            has_ui = (
+                (proj_dir / "Views").exists()
+                or (proj_dir / "Pages").exists()
+                or (proj_dir / "wwwroot").exists()
+                or (proj_dir / "Components").exists()
+                or "addcontrollerswithviews" in prog_lower
+                or "addrazorpages" in prog_lower
+                or "addserversideblazor" in prog_lower
+                or "addrazorcomponents" in prog_lower
+                or stem_lower in ("web", "webapp", "webui", "ui", "portal", "blazor", "client")
+            )
+
+            non_test_projs.append({
+                "path": p,
+                "rel_posix": rel_posix,
+                "rel_dir": proj_dir.relative_to(repo_dir).as_posix() if proj_dir != repo_dir else ".",
+                "name": p.stem,
+                "stem_lower": stem_lower,
+                "content_lower": content_lower,
+                "is_aspire_host": is_aspire_host,
+                "is_web_host": is_web_host,
+                "is_blazor_wasm": is_blazor_wasm,
+                "is_worker_sdk": is_worker_sdk,
+                "is_exe": is_exe,
+                "is_cli": is_cli,
+                "has_ui": has_ui,
+                "prog_lower": prog_lower,
+            })
+
+        if has_aspire_host:
+            dotnet_markers.append(
+                "Aspire AppHost bulundu (dashboard + Docker ister, doğrudan web projesi çalıştırılıyor)"
+            )
+
+        if (
+            non_test_projs
+            and not any(p["is_web_host"] or p["is_blazor_wasm"] or p["has_ui"] for p in non_test_projs)
+            and all(p["is_cli"] for p in non_test_projs)
+            and not any(p["is_aspire_host"] for p in non_test_projs)
+            and not any(p["is_worker_sdk"] for p in non_test_projs)
+            and not any(
+                k in p["prog_lower"]
+                for p in non_test_projs
+                for k in ("host.createdefaultbuilder", "host.createapplicationbuilder", "backgroundservice")
+            )
+        ):
+            return StackInfo(
+                framework="cli",
+                is_standard=True,
+                install_command=None,
+                run_command=None,
+                services=[],
+                has_dockerfile=has_dockerfile,
+                detected_files=dotnet_markers
+                + ["Tüm .NET projeleri CLI aracı (System.CommandLine / cli-tool-console-dump adlı Exe); çalıştırılacak sunucu yok"]
+                + [p["rel_posix"] for p in non_test_projs[:4]],
+                env_vars=detected_env_vars,
+            )
+
+        # CLI/tool/AppHost projects go last when other candidates exist (stable sort)
+        non_test_projs.sort(key=lambda x: 1 if x["is_cli"] else 0)
+
+        if not non_test_projs:
+            # Fallback if all projects looked like tests
+            p = proj_files[0]
+            rel_posix = p.relative_to(repo_dir).as_posix()
+            rel_dir = p.parent.relative_to(repo_dir).as_posix() if p.parent != repo_dir else "."
+            run_cmd = _run_cmd(rel_posix, port)
+            return StackInfo(
+                framework="dotnet",
+                is_standard=True,
+                install_command=_build_cmd(rel_posix),
+                run_command=run_cmd,
+                has_dockerfile=has_dockerfile,
+                entrypoint=rel_posix,
+                detected_files=dotnet_markers + [rel_posix],
+                services=[{
+                    "id": "backend",
+                    "role": "backend",
+                    "name": f".NET Service ({p.stem})",
+                    "framework": "dotnet",
+                    "working_dir": ".",
+                    "install_command": _build_cmd(rel_posix),
+                    "run_command": run_cmd,
+                    "port": port,
+                    "enabled": True
+                }],
+                env_vars=detected_env_vars
+            )
+
+        # Exclude Blazor WebAssembly projects that are already hosted by an ASP.NET Core Web project
+        web_host_contents = [item["content_lower"] for item in non_test_projs if item["is_web_host"]]
+        web_candidates = []
+        for item in non_test_projs:
+            if item["is_web_host"]:
+                web_candidates.append(item)
+            elif item["is_blazor_wasm"]:
+                wasm_fname = item["path"].name.lower()
+                is_hosted = any(wasm_fname in wc for wc in web_host_contents)
+                if not is_hosted:
+                    web_candidates.append(item)
+
+        # Sort web candidates: UI web apps (especially named 'Web') first, then APIs
+        def _web_sort_key(item: dict):
+            exact_web = 0 if item["stem_lower"] in ("web", "webapp", "webui") else 1
+            ui_score = 0 if item["has_ui"] else 1
+            depth = len(Path(item["rel_posix"]).parts)
+            return (ui_score, exact_web, depth, item["rel_posix"])
+
+        web_candidates.sort(key=_web_sort_key)
+
+        for item in (web_candidates or non_test_projs)[:4]:
+            if item["rel_posix"] not in dotnet_markers:
+                dotnet_markers.append(item["rel_posix"])
+
+        services: List[dict] = []
+        if web_candidates:
+            has_multiple_web = len(web_candidates) > 1
+            used_ports = {7000, 7001}
+
+            for idx, item in enumerate(web_candidates[:3]):
+                if idx == 0:
+                    svc_port = port
+                else:
+                    svc_port = port + idx
+                    while svc_port in used_ports:
+                        svc_port += 1
+                used_ports.add(svc_port)
+
+                if has_multiple_web and idx == 0 and item["has_ui"]:
+                    role = "frontend"
+                    svc_id = "frontend"
+                    svc_name = f"ASP.NET Core Web UI ({item['name']})"
+                else:
+                    role = "backend" if idx == 0 or not item["has_ui"] else "worker"
+                    svc_id = "backend" if (idx == 0 or (idx == 1 and services[0]["role"] == "frontend")) else f"dotnet_{idx + 1}"
+                    svc_name = (
+                        f"ASP.NET Core Web App ({item['name']})"
+                        if item["has_ui"]
+                        else f"ASP.NET Core API ({item['name']})"
+                    )
+
+                run_cmd = _run_cmd(item["rel_posix"], svc_port)
+                services.append({
+                    "id": svc_id,
+                    "role": role,
+                    "name": svc_name,
+                    "framework": "dotnet",
+                    "working_dir": ".",
+                    "install_command": _build_cmd(item["rel_posix"]),
+                    "run_command": run_cmd,
+                    "port": svc_port,
+                    "enabled": True
+                })
+
+            # Also check if there is a Node/SPA frontend in frontend/, client/, ClientApp/, etc.
+            if not any(s["role"] == "frontend" for s in services):
+                fe_default_port = 5173 if port != 5173 else 3000
+                fe_service = self._detect_frontend_subservice(repo_dir, fe_default_port)
+                if fe_service:
+                    services.append({
+                        "id": "frontend",
+                        "role": "frontend",
+                        "name": fe_service["name"],
+                        "framework": fe_service["framework"],
+                        "working_dir": fe_service["working_dir"],
+                        "install_command": fe_service["install_command"],
+                        "run_command": fe_service["run_command"],
+                        "port": fe_service["port"],
+                        "enabled": True
+                    })
+
+            primary = web_candidates[0]
+            primary_svc = services[0]
+            return StackInfo(
+                framework="dotnet",
+                is_standard=True,
+                install_command=primary_svc["install_command"],
+                run_command=primary_svc["run_command"],
+                has_dockerfile=has_dockerfile,
+                entrypoint=primary["rel_posix"],
+                detected_files=dotnet_markers,
+                services=services,
+                env_vars=detected_env_vars
+            )
+
+        # Fallback: Console / Worker .NET project
+        exe_candidates = [item for item in non_test_projs if item["is_exe"] or item["is_worker_sdk"]] or non_test_projs
+        primary = exe_candidates[0]
+        run_cmd = f'dotnet run --project "{primary["rel_posix"]}"'
+        return StackInfo(
+            framework="dotnet",
+            is_standard=True,
+            install_command=_build_cmd(primary["rel_posix"]),
+            run_command=run_cmd,
+            has_dockerfile=has_dockerfile,
+            entrypoint=primary["rel_posix"],
+            detected_files=dotnet_markers,
+            services=[{
+                "id": "backend",
+                "role": "backend",
+                "name": f".NET Application ({primary['name']})",
+                "framework": "dotnet",
+                "working_dir": ".",
+                "install_command": _build_cmd(primary["rel_posix"]),
+                "run_command": run_cmd,
+                "port": port,
+                "enabled": True
+            }],
+            env_vars=detected_env_vars
+        )

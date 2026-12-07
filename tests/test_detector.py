@@ -113,9 +113,12 @@ def test_detect_dotnet_multi_project_solution(tmp_path):
     assert info.framework == "dotnet"
     assert info.entrypoint == "src/Web/Web.csproj"
     assert len(info.services) == 2
-    assert info.services[0]["working_dir"] == "src/Web"
+    # working_dir is the repo root now; the csproj is addressed via --project
+    assert info.services[0]["working_dir"] == "."
+    assert '--project "src/Web/Web.csproj"' in info.services[0]["run_command"]
     assert info.services[0]["port"] == 8000
-    assert info.services[1]["working_dir"] == "src/PublicApi"
+    assert info.services[1]["working_dir"] == "."
+    assert '--project "src/PublicApi/PublicApi.csproj"' in info.services[1]["run_command"]
     assert info.services[1]["port"] == 8001
 
 

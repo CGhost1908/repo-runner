@@ -61,3 +61,36 @@ def test_dotnet_install_command_does_not_use_python_venv(tmp_path, monkeypatch):
     assert captured_cmds[0][0] == "dotnet"
     assert "build" in captured_cmds[0]
 
+
+def test_install_undeclared_imports_ignores_ancestor_skip_dirs_and_skips_internal(tmp_path, monkeypatch):
+    manager = EnvManager()
+    repo = tmp_path / "env" / "repo"
+    repo.mkdir(parents=True)
+    (repo / "app.py").write_text("import yaml\n", encoding="utf-8")
+
+    for skip, mod in (("node_modules", "jwt"), (".venv", "dotenv"), ("tests", "PIL")):
+        d = repo / skip
+        d.mkdir()
+        (d / "ignored.py").write_text(f"import {mod}\n", encoding="utf-8")
+
+    class _FailImport:
+        returncode = 1
+
+    monkeypatch.setattr("backend.services.env_manager.subprocess.run", lambda *a, **kw: _FailImport())
+
+    captured_cmds = []
+
+    def mock_run_pip(cmd, repo_dir, log_cb, run_id=""):
+        captured_cmds.append(cmd)
+        return 0
+
+    monkeypatch.setattr(manager, "_run_pip_cmd", mock_run_pip)
+
+    manager._install_undeclared_imports(repo, tmp_path / "python.exe")
+
+    assert len(captured_cmds) == 1
+    cmd = captured_cmds[0]
+    assert "PyYAML" in cmd
+    for ignored_pkg in ("PyJWT", "python-dotenv", "Pillow"):
+        assert ignored_pkg not in cmd
+

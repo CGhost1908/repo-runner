@@ -35,7 +35,7 @@ class AIPlanner:
             return StackInfo(
                 framework="dotnet",
                 is_standard=True,
-                install_command="dotnet build",
+                install_command=f'dotnet build "{target_proj}"' if target_proj != "." else "dotnet build",
                 run_command=run_cmd,
                 has_dockerfile=(repo_dir / "Dockerfile").exists(),
                 entrypoint=target_proj
