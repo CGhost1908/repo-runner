@@ -1,15 +1,26 @@
-// Kutuphane, CLI, tarayici eklentisi, masaustu ve GAE araclari calistirilacak bir web uygulamasi degil: dogru cikti bunu soylemek.
+// Kutuphane, CLI, tarayici eklentisi ve GAE araclari calistirilacak bir web uygulamasi degil: dogru cikti bunu soylemek.
 export const OUT_OF_SCOPE = {
   gae_platform: "Platform requiring the Google App Engine SDK and dev_appserver; may also need extra services like Redis/Elasticsearch. Automatic start is not supported.",
   library: "This repository is a library: it is meant to be imported by other code, not run as an app.",
   cli: "This repository is a command-line tool: it runs in a terminal and does not serve a web page.",
-  browser_extension: "Bu depo bir tarayıcı eklentisidir: tarayıcıya yüklenir ve HTTP sunucusu açmaz.",
-  desktop: "This repository is an Electron desktop application: it runs as a native desktop window and does not serve a web page."
+  browser_extension: "Bu depo bir tarayıcı eklentisidir: tarayıcıya yüklenir ve HTTP sunucusu açmaz."
 };
 
 function normalizeFrameworkKey(framework) {
   if (typeof framework !== "string") return "";
   return framework.trim().toLowerCase();
+}
+
+export function isDesktopFramework(framework) {
+  return normalizeFrameworkKey(framework) === "desktop";
+}
+
+export function isDesktopRun(blueprint, runMeta = null) {
+  return (
+    isDesktopFramework(blueprint?.framework) ||
+    Boolean(runMeta?.is_desktop) ||
+    isDesktopFramework(runMeta?.framework)
+  );
 }
 
 export function isOutOfScopeFramework(framework) {

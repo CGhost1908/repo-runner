@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   OUT_OF_SCOPE,
   ROLE_STYLES,
+  isDesktopFramework,
+  isDesktopRun,
   isOutOfScopeFramework,
   outOfScopeMessage,
   syncPortInCommand
@@ -68,8 +70,8 @@ test("syncPortInCommand handles null or undefined newPortRaw without throwing", 
   assert.equal(syncPortInCommand("node app.js --port 3000", undefined), "node app.js --port ");
 });
 
-const OUT_OF_SCOPE_FRAMEWORKS = ["gae_platform", "library", "cli", "browser_extension", "desktop"];
-const IN_SCOPE_FRAMEWORKS = ["fastapi", "flask", "django", "vite", "node", "dotnet", "go_docker", "rust_docker"];
+const OUT_OF_SCOPE_FRAMEWORKS = ["gae_platform", "library", "cli", "browser_extension"];
+const IN_SCOPE_FRAMEWORKS = ["fastapi", "flask", "django", "vite", "node", "dotnet", "go_docker", "rust_docker", "desktop"];
 
 test("OUT_OF_SCOPE defines all backend out-of-scope framework keys", () => {
   for (const fw of OUT_OF_SCOPE_FRAMEWORKS) {
@@ -91,10 +93,14 @@ test("outOfScopeMessage returns a non-empty message for every out-of-scope frame
   }
 });
 
-test("outOfScopeMessage explains Electron desktop apps for desktop framework", () => {
-  const msg = outOfScopeMessage("desktop");
-  assert.match(msg, /Electron/i);
-  assert.match(msg, /desktop/i);
+test("isDesktopFramework and isDesktopRun detect desktop mode from blueprint or status metadata", () => {
+  assert.equal(isDesktopFramework("desktop"), true);
+  assert.equal(isDesktopFramework("  DESKTOP "), true);
+  assert.equal(isDesktopFramework("fastapi"), false);
+  assert.equal(isDesktopRun({ framework: "desktop" }, null), true);
+  assert.equal(isDesktopRun(null, { is_desktop: true }), true);
+  assert.equal(isDesktopRun(null, { framework: "desktop" }), true);
+  assert.equal(isDesktopRun({ framework: "vite" }, { is_desktop: false }), false);
 });
 
 test("isOutOfScopeFramework and outOfScopeMessage reject in-scope app frameworks", () => {
@@ -105,8 +111,8 @@ test("isOutOfScopeFramework and outOfScopeMessage reject in-scope app frameworks
 });
 
 test("isOutOfScopeFramework and outOfScopeMessage are case-insensitive and trim whitespace", () => {
-  assert.equal(isOutOfScopeFramework("DESKTOP"), true);
-  assert.equal(isOutOfScopeFramework("  Desktop  "), true);
+  assert.equal(isOutOfScopeFramework("CLI"), true);
+  assert.equal(isOutOfScopeFramework("  cli  "), true);
   assert.equal(isOutOfScopeFramework("Browser_Extension"), true);
   assert.equal(outOfScopeMessage("CLI"), OUT_OF_SCOPE.cli);
   assert.equal(outOfScopeMessage("  GAE_PLATFORM "), OUT_OF_SCOPE.gae_platform);

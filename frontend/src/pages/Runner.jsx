@@ -5,9 +5,9 @@ import { runHints } from "../api/hints.js";
 import { Terminal } from "../components/Terminal.jsx";
 import { Preview } from "../components/Preview.jsx";
 
-import { syncPortInCommand } from "./runner/shared.js";
+import { isDesktopFramework, isDesktopRun, isOutOfScopeFramework, syncPortInCommand } from "./runner/shared.js";
 import { RunnerStepperBar } from "./runner/RunnerStepperBar.jsx";
-import { RunnerBlueprintStep, OUT_OF_SCOPE } from "./runner/RunnerBlueprintStep.jsx";
+import { RunnerBlueprintStep } from "./runner/RunnerBlueprintStep.jsx";
 import { RunnerSourceStep } from "./runner/RunnerSourceStep.jsx";
 import { RunnerDetectingStep } from "./runner/RunnerDetectingStep.jsx";
 import { RunnerRuntimeStep } from "./runner/RunnerRuntimeStep.jsx";
@@ -59,6 +59,7 @@ export function Runner({ setIsLive }) {
   const [logs, setLogs] = useState([]);
   const [isHealthy, setIsHealthy] = useState(false);
   const [activePort, setActivePort] = useState(null);
+  const [runMeta, setRunMeta] = useState(null);
   const [runningServices, setRunningServices] = useState([]);
   const [viewMode, setViewMode] = useState("split"); // split, terminal, preview
 
@@ -124,7 +125,7 @@ export function Runner({ setIsLive }) {
 
   // Whenever services change in Step 2, check all enabled service ports
   useEffect(() => {
-    if (step !== "blueprint") return;
+    if (step !== "blueprint" || isDesktopFramework(blueprint?.framework)) return;
     const t = setTimeout(() => {
       services.forEach((svc) => {
         if (svc.enabled && svc.port) {
@@ -133,7 +134,7 @@ export function Runner({ setIsLive }) {
       });
     }, 180);
     return () => clearTimeout(t);
-  }, [services, step]);
+  }, [services, step, blueprint]);
 
   const handleFreePort = async (portNum) => {
     setFreeingPortNum(portNum);
@@ -299,26 +300,30 @@ export function Runner({ setIsLive }) {
 
       const data = await res.json();
       const detectedPort = data.saved_recipe?.port || targetPort;
+      const isDesktopDetected = isDesktopFramework(data.framework);
       setPortInput(detectedPort);
       setBlueprint(data);
+      setRunMeta(null);
 
       // Populate multi-tier services list
       let initialServices = data.services && data.services.length > 0 ? data.services : [];
       // Kutuphane/CLI: bos komutlu varsayilan servis uydurma, kullanici isterse kendi katmanini ekler.
-      if (initialServices.length === 0 && !Object.keys(OUT_OF_SCOPE).includes(data.framework)) {
+      if (initialServices.length === 0 && !isOutOfScopeFramework(data.framework)) {
         const isFe = ["static_html", "vite", "react", "nextjs", "vue", "astro"].includes(data.framework);
         initialServices = [
           {
-            id: isFe ? "frontend" : "backend",
+            id: isDesktopDetected ? "desktop" : isFe ? "frontend" : "backend",
             role: isFe ? "frontend" : "backend",
-            name: isFe
+            name: isDesktopDetected
+              ? `Desktop Application (${(data.framework || "desktop").toUpperCase()})`
+              : isFe
               ? `Frontend Service (${(data.framework || "web").toUpperCase()})`
               : `Backend Service (${(data.framework || "app").toUpperCase()})`,
             framework: data.framework || "generic",
             working_dir: ".",
             install_command: data.install_command || "",
             run_command: data.run_command || "",
-            port: detectedPort,
+            port: isDesktopDetected ? "" : detectedPort,
             enabled: true
           }
         ];
@@ -329,9 +334,11 @@ export function Runner({ setIsLive }) {
       setShowDefaultEnvVars(false);
       setRevealedSecrets({});
       setStep("blueprint");
-      initialServices.forEach((s) => {
-        if (s.port) checkSinglePort(s.port);
-      });
+      if (!isDesktopDetected) {
+        initialServices.forEach((s) => {
+          if (s.port) checkSinglePort(s.port);
+        });
+      }
     } catch (err) {
       clearTimeout(t1);
       clearTimeout(t2);
@@ -406,37 +413,43 @@ export function Runner({ setIsLive }) {
       return;
     }
 
-    // Check for duplicate ports across enabled services
-    const seenPorts = new Set();
-    for (const s of activeServiceList) {
-      const pNum = parseInt(s.port, 10);
-      if (seenPorts.has(pNum)) {
-        if (toast) {
-          toast.show(`Port conflict: Multiple services are assigned to port :${pNum}. Assign unique ports.`);
-        }
-        return;
-      }
-      seenPorts.add(pNum);
-    }
+    const isDesktopMode =
+      isDesktopFramework(blueprint?.framework) ||
+      activeServiceList.some((s) => isDesktopFramework(s.framework));
 
-    // Hard gate: verify every enabled service's target port is free before launching
-    for (const s of activeServiceList) {
-      const pNum = parseInt(s.port, 10) || 8000;
-      try {
-        const checkRes = await fetch(`/api/ports/check/${pNum}`);
-        if (checkRes.ok) {
-          const checkData = await checkRes.json();
-          setServicePortStatuses((prev) => ({ ...prev, [pNum]: checkData }));
-          if (checkData.in_use) {
-            if (toast) {
-              toast.show(
-                `Cannot launch: ${s.role.toUpperCase()} port :${pNum} is occupied. Free it or switch ports first.`
-              );
-            }
-            return;
+    if (!isDesktopMode) {
+      // Check for duplicate ports across enabled services
+      const seenPorts = new Set();
+      for (const s of activeServiceList) {
+        const pNum = parseInt(s.port, 10);
+        if (seenPorts.has(pNum)) {
+          if (toast) {
+            toast.show(`Port conflict: Multiple services are assigned to port :${pNum}. Assign unique ports.`);
           }
+          return;
         }
-      } catch (_) {}
+        seenPorts.add(pNum);
+      }
+
+      // Hard gate: verify every enabled service's target port is free before launching
+      for (const s of activeServiceList) {
+        const pNum = parseInt(s.port, 10) || 8000;
+        try {
+          const checkRes = await fetch(`/api/ports/check/${pNum}`);
+          if (checkRes.ok) {
+            const checkData = await checkRes.json();
+            setServicePortStatuses((prev) => ({ ...prev, [pNum]: checkData }));
+            if (checkData.in_use) {
+              if (toast) {
+                toast.show(
+                  `Cannot launch: ${s.role.toUpperCase()} port :${pNum} is occupied. Free it or switch ports first.`
+                );
+              }
+              return;
+            }
+          }
+        } catch (_) {}
+      }
     }
 
     const isUrl = value.startsWith("http://") || value.startsWith("https://") || value.endsWith(".git");
@@ -484,14 +497,17 @@ export function Runner({ setIsLive }) {
     setViewMode("split");
     setStatus("processing");
     setIsHealthy(false);
-    setActivePort(previewPort);
+    setActivePort(isDesktopMode ? null : previewPort);
+    setRunMeta(isDesktopMode ? { is_desktop: true, framework: blueprint?.framework || "desktop" } : null);
     setRunningServices(activeServiceList);
     setLogs(
       [
         `[System] Launching Repository: ${value}`,
         ...activeServiceList.map(
           (s) =>
-            `[System] Tier [${s.role.toUpperCase()}] -> Port :${s.port} | Dir: ${s.working_dir || "."} | Cmd: ${s.run_command}`
+            isDesktopMode
+              ? `[System] Tier [${s.role.toUpperCase()}] -> DESKTOP | Dir: ${s.working_dir || "."} | Cmd: ${s.run_command}`
+              : `[System] Tier [${s.role.toUpperCase()}] -> Port :${s.port} | Dir: ${s.working_dir || "."} | Cmd: ${s.run_command}`
         )
       ].filter(Boolean)
     );
@@ -504,7 +520,7 @@ export function Runner({ setIsLive }) {
       });
       const data = await res.json();
       setCurrentRunId(data.run_id);
-      connectWs(data.run_id, previewPort);
+      connectWs(data.run_id, isDesktopMode ? null : previewPort);
     } catch (err) {
       setLogs((prev) => [...prev, `[ERROR] Failed to connect to server: ${err.message}`]);
       setStatus("error");
@@ -536,10 +552,10 @@ export function Runner({ setIsLive }) {
         seenCount += 1;
         setLogs((prev) => [...prev, msg]);
 
-        if (msg.includes("live at")) {
+        if (msg.includes("live at") || msg.toLowerCase().includes("running in its own window")) {
           setStatus("running");
           setIsHealthy(true);
-          setActivePort((prev) => prev || port);
+          if (port) setActivePort((prev) => prev || port);
           if (setIsLive) setIsLive(true);
           if (onRefreshStats) onRefreshStats();
           if (onRefreshPorts) onRefreshPorts();
@@ -558,6 +574,14 @@ export function Runner({ setIsLive }) {
         const res = await fetch(`/api/status/${runId}`);
         if (res.ok) {
           const data = await res.json();
+          setRunMeta({
+            is_desktop: Boolean(data.is_desktop),
+            framework: data.framework || null,
+            status: data.status || null,
+            pid: data.pid || null,
+            window_title: data.window_title || null,
+            executable: data.executable || null
+          });
           const serverLogs = data.logs || [];
           if (serverLogs.length > seenCount) {
             const newLines = serverLogs.slice(seenCount);
@@ -568,10 +592,16 @@ export function Runner({ setIsLive }) {
           if (data.is_healthy) {
             setStatus("running");
             setIsHealthy(true);
-            setActivePort((prev) => prev || port);
+            if (!data.is_desktop && !isDesktopFramework(data.framework) && (data.port || port)) {
+              setActivePort((prev) => prev || data.port || port);
+            }
             if (setIsLive) setIsLive(true);
           } else if (data.status === "failed") {
             setStatus("error");
+            if (setIsLive) setIsLive(false);
+          } else if (data.status === "stopped") {
+            setStatus("stopped");
+            setIsHealthy(false);
             if (setIsLive) setIsLive(false);
           }
         }
@@ -604,19 +634,45 @@ export function Runner({ setIsLive }) {
       const res = await fetch(`/api/status/${currentRunId}`);
       if (res.ok) {
         const data = await res.json();
+        setRunMeta({
+          is_desktop: Boolean(data.is_desktop),
+          framework: data.framework || null,
+          status: data.status || null,
+          pid: data.pid || null,
+          window_title: data.window_title || null,
+          executable: data.executable || null
+        });
         if (data.is_healthy) {
           setIsHealthy(true);
           setStatus("running");
-          if (data.port) setActivePort((prev) => prev || data.port);
+          if (!data.is_desktop && !isDesktopFramework(data.framework) && data.port) {
+            setActivePort((prev) => prev || data.port);
+          }
           if (setIsLive) setIsLive(true);
+        } else if (data.status === "failed") {
+          setStatus("error");
+          setIsHealthy(false);
+          if (setIsLive) setIsLive(false);
+        } else if (data.status === "stopped") {
+          setStatus("stopped");
+          setIsHealthy(false);
+          if (setIsLive) setIsLive(false);
         }
       }
     } catch (_) {}
   };
 
+  const isDesktop = isDesktopRun(blueprint, runMeta);
+
   const getStatusBadge = () => {
     if (status === "processing") return <span className="status-badge status-processing">Provisioning...</span>;
-    if (status === "running") return <span className="status-badge status-running">Live (:{activePort})</span>;
+    if (status === "running") {
+      return (
+        <span className="status-badge status-running">
+          {isDesktop ? "Live (DESKTOP)" : `Live (:${activePort})`}
+        </span>
+      );
+    }
     if (status === "stopped") return <span className="status-badge status-stopped">Stopped</span>;
     if (status === "error") return <span className="status-badge status-stopped">Failed</span>;
     return <span className="status-badge status-ready">Standby</span>;
@@ -628,20 +684,24 @@ export function Runner({ setIsLive }) {
   const enabledServices = services.filter((s) => s.enabled);
   const portCounts = {};
   let hasInvalidPorts = false;
-  enabledServices.forEach((s) => {
-    const p = parseInt(s.port, 10);
-    if (!p || p < 1 || p > 65535) {
-      hasInvalidPorts = true;
-    } else {
-      portCounts[p] = (portCounts[p] || 0) + 1;
-    }
-  });
+  if (!isDesktop) {
+    enabledServices.forEach((s) => {
+      const p = parseInt(s.port, 10);
+      if (!p || p < 1 || p > 65535) {
+        hasInvalidPorts = true;
+      } else {
+        portCounts[p] = (portCounts[p] || 0) + 1;
+      }
+    });
+  }
 
-  const hasDuplicatePorts = Object.values(portCounts).some((count) => count > 1);
-  const occupiedServicePorts = enabledServices.filter((s) => {
-    const p = parseInt(s.port, 10);
-    return p && servicePortStatuses[p]?.in_use;
-  });
+  const hasDuplicatePorts = !isDesktop && Object.values(portCounts).some((count) => count > 1);
+  const occupiedServicePorts = isDesktop
+    ? []
+    : enabledServices.filter((s) => {
+        const p = parseInt(s.port, 10);
+        return p && servicePortStatuses[p]?.in_use;
+      });
   const isLaunchBlocked =
     enabledServices.length === 0 || hasInvalidPorts || hasDuplicatePorts || occupiedServicePorts.length > 0;
   const hints = runHints(blueprint, { status, logs });
@@ -703,7 +763,7 @@ export function Runner({ setIsLive }) {
       {/* STEP 3: LIVE EXECUTION WORKSPACE                                      */}
       {/* ===================================================================== */}
       {step === "runtime" && (
-        <RunnerRuntimeStep {...{ activePort, blueprint, handleAnalyzeRepo, handleManualCheck, handleStop, isHealthy, logs, portInput, repoInput, runningServices, setActivePort, setLogs, setStep, setViewMode, startExecution, status, toast, viewMode }} />
+        <RunnerRuntimeStep {...{ activePort, blueprint, handleAnalyzeRepo, handleManualCheck, handleStop, isHealthy, logs, portInput, repoInput, runMeta, runningServices, setActivePort, setLogs, setStep, setViewMode, startExecution, status, toast, viewMode }} />
       )}
     </div>
   );

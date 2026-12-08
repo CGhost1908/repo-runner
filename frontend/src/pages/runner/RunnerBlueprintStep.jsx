@@ -3,11 +3,12 @@ import { RunnerAiRequirements } from "./RunnerAiRequirements.jsx";
 import { RunnerServiceTiers } from "./RunnerServiceTiers.jsx";
 import { RunnerEnvVars } from "./RunnerEnvVars.jsx";
 import { CommunityRecipeCard } from "./CommunityRecipeCard.jsx";
-import { isOutOfScopeFramework, outOfScopeMessage } from "./shared.js";
+import { isDesktopFramework, isOutOfScopeFramework, outOfScopeMessage } from "./shared.js";
 
 export { OUT_OF_SCOPE } from "./shared.js";
 
 export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, blueprint, copiedCmdKey, enabledServices, envVars, execEnv, freeingPortNum, handleAddCustomEnvVar, handleAddServiceTier, handleCopyCommand, handleFreePort, handleRemoveCustomEnvVar, handleRemoveServiceTier, hasDuplicatePorts, isLaunchBlocked, occupiedServicePorts, portCounts, portInput, revealedSecrets, servicePortStatuses, services, setExecEnv, setShowDefaultEnvVars, setShowOptionalModels, setStep, showDefaultEnvVars, showOptionalModels, startExecution, toggleSecretVisibility, updateEnvVar, updateService }) {
+  const isDesktop = isDesktopFramework(blueprint?.framework);
   return (
     <>
         <div style={{ maxWidth: "940px", margin: "0 auto" }}>
@@ -17,7 +18,9 @@ export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, bluepri
                 Step 2: Stack Blueprint & Service Configuration
               </h2>
               <p style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
-                Configure Backend, Frontend, and Auxiliary service commands along with their dedicated target ports before execution.
+                {isDesktop
+                  ? "Review the build and launch commands for this desktop application before execution. No HTTP port binding is required."
+                  : "Configure Backend, Frontend, and Auxiliary service commands along with their dedicated target ports before execution."}
               </p>
             </div>
 
@@ -90,6 +93,8 @@ export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, bluepri
                 <div className="blueprint-card-value">
                   {blueprint.has_dockerfile
                     ? "Dockerfile Detected"
+                    : isDesktop
+                    ? "Native Desktop Process (Host)"
                     : blueprint.framework === "dotnet"
                     ? "Host .NET SDK Runtime"
                     : "Host Virtualenv / Node Runtime"}
@@ -109,6 +114,24 @@ export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, bluepri
                     </span>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {isDesktop && (
+              <div
+                role="note"
+                style={{
+                  border: "1px solid rgba(56, 189, 248, 0.35)",
+                  background: "rgba(56, 189, 248, 0.08)",
+                  borderRadius: "8px",
+                  padding: "12px 16px",
+                  fontSize: "0.84rem",
+                  color: "var(--text-main)"
+                }}
+              >
+                <strong style={{ color: "#38bdf8" }}>Desktop Mode: </strong>
+                This application runs in its own native window — a service port is optional and will not block launch.
+                Review the build/install and launch commands below{blueprint.community_recipe ? " (and in the approval card)" : ""} before running.
               </div>
             )}
 
@@ -156,9 +179,13 @@ export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, bluepri
                 disabled={isLaunchBlocked || enabledServices.length === 0 || (blueprint.community_recipe && !recipeApproved)}
                 title={
                   isLaunchBlocked
-                    ? "Resolve occupied or duplicate service ports above before launching."
+                    ? isDesktop
+                      ? "Enable at least one service tier above before launching."
+                      : "Resolve occupied or duplicate service ports above before launching."
                     : blueprint.community_recipe && !recipeApproved
                     ? "Review and approve the community recipe commands above first."
+                    : isDesktop
+                    ? "Build and launch desktop application"
                     : "Launch all enabled service tiers"
                 }
                 onClick={() => startExecution()}
@@ -167,10 +194,12 @@ export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, bluepri
                   <polygon points="5 3 19 12 5 21 5 3"></polygon>
                 </svg>
                 <span>
-                  {occupiedServicePorts.length > 0
+                  {!isDesktop && occupiedServicePorts.length > 0
                     ? `Port :${occupiedServicePorts[0].port} Occupied — Resolve Conflict Above`
-                    : hasDuplicatePorts
+                    : !isDesktop && hasDuplicatePorts
                     ? "Duplicate Service Ports — Assign Unique Ports"
+                    : isDesktop
+                    ? `Confirm & Launch Desktop App (${enabledServices[0]?.name || "DESKTOP"})`
                     : enabledServices.length > 1
                     ? `Confirm & Launch ${enabledServices.length} Services (${enabledServices
                         .map((s) => `${s.role.toUpperCase()} :${s.port}`)

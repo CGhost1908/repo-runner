@@ -1,9 +1,21 @@
 import React from "react";
 import { Terminal } from "../../components/Terminal.jsx";
 import { Preview } from "../../components/Preview.jsx";
-import { ROLE_STYLES } from "./shared.js";
+import { ROLE_STYLES, isDesktopRun } from "./shared.js";
 
-export function RunnerRuntimeStep({ activePort, blueprint, handleAnalyzeRepo, handleManualCheck, handleStop, isHealthy, logs, portInput, repoInput, runningServices, setActivePort, setLogs, setStep, setViewMode, startExecution, status, toast, viewMode }) {
+export function RunnerRuntimeStep({ activePort, blueprint, handleAnalyzeRepo, handleManualCheck, handleStop, isHealthy, logs, portInput, repoInput, runMeta, runningServices, setActivePort, setLogs, setStep, setViewMode, startExecution, status, toast, viewMode }) {
+  const isDesktop = isDesktopRun(blueprint, runMeta);
+  const desktopStatusLabel =
+    status === "running" && isHealthy
+      ? "Running"
+      : status === "processing"
+      ? "Starting..."
+      : status === "stopped"
+      ? "Stopped"
+      : status === "error"
+      ? "Failed"
+      : "Standby";
+
   return (
     <>
         <div>
@@ -21,7 +33,23 @@ export function RunnerRuntimeStep({ activePort, blueprint, handleAnalyzeRepo, ha
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flexWrap: "wrap" }}>
-              {runningServices.length > 1 ? (
+              {isDesktop ? (
+                <span
+                  style={{
+                    background: "rgba(56, 189, 248, 0.12)",
+                    color: "#38bdf8",
+                    border: "1px solid rgba(56, 189, 248, 0.35)",
+                    borderRadius: "5px",
+                    padding: "4px 10px",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: "0.78rem",
+                    fontWeight: 800,
+                    letterSpacing: "0.06em"
+                  }}
+                >
+                  DESKTOP
+                </span>
+              ) : runningServices.length > 1 ? (
                 <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                   {runningServices.map((svc) => {
                     const pNum = parseInt(svc.port, 10);
@@ -173,12 +201,90 @@ export function RunnerRuntimeStep({ activePort, blueprint, handleAnalyzeRepo, ha
             )}
 
             {(viewMode === "split" || viewMode === "preview") && (
-              <Preview
-                activePort={activePort}
-                isHealthy={isHealthy}
-                onRefreshToast={(msg) => toast.show(msg)}
-                onManualCheck={handleManualCheck}
-              />
+              isDesktop ? (
+                <div className="panel-box preview-box">
+                  <div className="panel-box-header">
+                    <div className="header-left">
+                      <span className="panel-box-title">Desktop Application Status</span>
+                      <span className={`port-tag ${isHealthy && status === "running" ? "port-tag-healthy" : ""}`}>
+                        DESKTOP {isHealthy && status === "running" ? "● Running" : `· ${desktopStatusLabel}`}
+                      </span>
+                    </div>
+                    <div className="header-right">
+                      <button
+                        type="button"
+                        className="btn-tool"
+                        onClick={handleManualCheck}
+                        title="Refresh desktop process status"
+                      >
+                        Refresh Status
+                      </button>
+                    </div>
+                  </div>
+                  <div className="preview-viewport">
+                    <div className="preview-empty">
+                      <div className="preview-empty-icon">
+                        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                          <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                          <line x1="8" y1="21" x2="16" y2="21"></line>
+                          <line x1="12" y1="17" x2="12" y2="21"></line>
+                        </svg>
+                      </div>
+                      <h4 className="preview-empty-title">
+                        {status === "running"
+                          ? "Running in its own window"
+                          : status === "processing"
+                          ? "Building and launching desktop app..."
+                          : status === "stopped"
+                          ? "Desktop process stopped"
+                          : status === "error"
+                          ? "Desktop launch failed"
+                          : "Desktop application ready"}
+                      </h4>
+                      <p className="preview-empty-subtitle">
+                        {status === "running"
+                          ? "This native desktop application runs in its own OS window rather than an embedded web preview. Use Stop Process to terminate the process tree."
+                          : status === "processing"
+                          ? "Compiling or starting the native desktop executable. Once the process is alive, it will open in its own window."
+                          : status === "stopped"
+                          ? "The desktop process tree was terminated cleanly. Click Run Again to rebuild and launch."
+                          : status === "error"
+                          ? "Check the terminal logs on the left for toolchain or build errors."
+                          : "Launch the application to run it in its own native window."}
+                      </p>
+                      {(runMeta?.executable || runMeta?.pid || runMeta?.window_title) && (
+                        <div
+                          style={{
+                            marginTop: "12px",
+                            padding: "8px 14px",
+                            borderRadius: "6px",
+                            background: "rgba(255, 255, 255, 0.04)",
+                            border: "1px solid var(--border-subtle)",
+                            fontFamily: "var(--font-mono)",
+                            fontSize: "0.76rem",
+                            color: "var(--text-muted)",
+                            display: "flex",
+                            gap: "12px",
+                            flexWrap: "wrap",
+                            justifyContent: "center"
+                          }}
+                        >
+                          {runMeta.executable && <span>Binary: {runMeta.executable}</span>}
+                          {runMeta.pid && <span>PID: {runMeta.pid}</span>}
+                          {runMeta.window_title && <span>Window: {runMeta.window_title}</span>}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <Preview
+                  activePort={activePort}
+                  isHealthy={isHealthy}
+                  onRefreshToast={(msg) => toast.show(msg)}
+                  onManualCheck={handleManualCheck}
+                />
+              )
             )}
           </div>
         </div>
