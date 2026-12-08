@@ -245,7 +245,10 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
     if not root:
         return None
 
-    manifests = [root]
+    # Fix #67: manifest dizini ile birlikte tutulur; sunucu crate'i yalniz binary ureten uyede (src/main.rs,
+    # src/bin/*, [[bin]]) ya da kok pakette karar verir. Yalniz kutuphane uyesinin ve kok
+    # [workspace.dependencies] bildiriminin (kullanim degil) sunucu bagimliligi CLI kararini ezmez.
+    manifests: list[tuple[Path, dict]] = [(repo_dir, root)]
     for pattern in (root.get("workspace") or {}).get("members") or []:
         if not isinstance(pattern, str) or not pattern.strip():
             continue
@@ -257,14 +260,26 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
             if (d / "Cargo.toml").is_file() and d.resolve() != repo_dir.resolve():
                 m = _toml(d / "Cargo.toml")
                 if m:
-                    manifests.append(m)
+                    manifests.append((d, m))
 
     cli_crate: Optional[str] = None
-    for m in manifests:
-        deps = list((m.get("dependencies") or {}).keys()) + list(((m.get("workspace") or {}).get("dependencies") or {}).keys())
-        for dep in deps:
+    skipped: list[str] = []
+    for d, m in manifests:
+        is_root = d is repo_dir
+        try:
+            lib_only = not is_root and not (_crate_bins(d, m) or m.get("bin")
+                                            or any((d / "src" / "bin").glob("*/main.rs")))  # zebrad: src/bin/<ad>/main.rs
+        except (OSError, TypeError, AttributeError):
+            lib_only = False
+        ws_deps = list(((m.get("workspace") or {}).get("dependencies") or {}).keys())
+        for dep in list((m.get("dependencies") or {}).keys()) + ws_deps:
             norm = dep.lower().replace("_", "-")
             if norm in _RUST_SERVER_CRATES:
+                if lib_only or (is_root and dep in ws_deps and dep not in (m.get("dependencies") or {})):
+                    where = d.relative_to(repo_dir).as_posix() if not is_root else "Cargo.toml [workspace.dependencies]"
+                    if where not in skipped:
+                        skipped.append(where)
+                    continue
                 return None
             if cli_crate is None and norm in _RUST_CLI_CRATES:
                 cli_crate = dep
@@ -298,7 +313,11 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
         if _RUST_SERVER_CODE.search(text):
             return None
 
-    return f"Rust CLI aracı ({cli_crate}); HTTP/RPC sunucu sinyali yok"
+    reason = f"Rust CLI aracı ({cli_crate}); HTTP/RPC sunucu sinyali yok"
+    if skipped:  # Fix #67: atlanan sunucu bagimliligi CLI gerekcesine not olarak eklenir (detected_files)
+        reason += "; " + "; ".join(
+            f"Fix #67: yalnız kütüphane üyesindeki sunucu bağımlılığı ({w}) CLI kararını ezmedi" for w in skipped)
+    return reason
 
 
 def _toml(path: Path) -> dict:
