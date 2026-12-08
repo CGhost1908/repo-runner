@@ -232,6 +232,10 @@ _RUST_SERVER_CRATES = {
 _RUST_SERVER_CODE = re.compile(
     r"TcpListener::bind|HttpServer::new|Server::bind|axum::serve|warp::serve|rocket::build"
 )
+# Fix #70: rustc_driver kullanan derleyici suruculeri (orn. clippy-driver) CLI sayilir
+_RUST_DRIVER_CODE = re.compile(
+    r"(?:\bextern\s+crate\s+rustc_driver\b|\buse\s+rustc_driver\b|\brustc_driver::)"
+)
 SERVER_HINTS = ("server", "api", "gateway", "web", "daemon", "service", "backend", "proxy", "app")
 NON_SERVER_HINTS = ("client", "cli", "tool", "bench", "example", "test", "migrat", "gen", "admin")
 
@@ -263,11 +267,15 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
                     manifests.append((d, m))
 
     cli_crate: Optional[str] = None
+    has_rustc_driver = False
+    bins: list[str] = []
     skipped: list[str] = []
     for d, m in manifests:
         is_root = d is repo_dir
         try:
-            lib_only = not is_root and not _crate_bins(d, m)  # Fix #69: tek yardimci ([[bin]], src/bin/<ad>/main.rs)
+            crate_bins = _crate_bins(d, m)  # Fix #69: tek yardimci ([[bin]], src/bin/<ad>/main.rs)
+            bins.extend(crate_bins)
+            lib_only = not is_root and not crate_bins
         except (OSError, TypeError, AttributeError):
             lib_only = False
         ws_deps = list(((m.get("workspace") or {}).get("dependencies") or {}).keys())
@@ -280,11 +288,12 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
                         skipped.append(where)
                     continue
                 return None
+            if norm == "rustc-driver":
+                has_rustc_driver = True
             if cli_crate is None and norm in _RUST_CLI_CRATES:
                 cli_crate = dep
 
-    if not cli_crate:
-        return None
+    all_cargo_bins = bool(bins) and all(b.startswith("cargo-") for b in bins)
 
     df = repo_dir / "Dockerfile"
     if df.is_file():
@@ -311,8 +320,16 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
             continue
         if _RUST_SERVER_CODE.search(text):
             return None
+        if _RUST_DRIVER_CODE.search(text):
+            has_rustc_driver = True
 
-    reason = f"Rust CLI aracı ({cli_crate}); HTTP/RPC sunucu sinyali yok"
+    if cli_crate:
+        reason = f"Rust CLI aracı ({cli_crate}); HTTP/RPC sunucu sinyali yok"
+    elif all_cargo_bins or has_rustc_driver:
+        ad = ", ".join(dict.fromkeys(bins)) if bins else "rustc_driver"
+        reason = f"Fix #70: cargo alt komutu / rustc sürücüsü binary'si ({ad}) CLI sayıldı"
+    else:
+        return None
     if skipped:  # Fix #67: atlanan sunucu bagimliligi CLI gerekcesine not olarak eklenir (detected_files)
         reason += "; " + "; ".join(
             f"Fix #67: yalnız kütüphane üyesindeki sunucu bağımlılığı ({w}) CLI kararını ezmedi" for w in skipped)
@@ -431,8 +448,12 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
 
     if has("Cargo.toml"):
         from backend.services.readme_args import readme_cli_plan, binary_names
-        extra, readme_note = readme_cli_plan(repo_dir, binary_names(repo_dir), port)
-        run = _cargo_run(repo_dir) + (f" -- {extra}" if extra else "")
+        cargo_cmd = _cargo_run(repo_dir)
+        # Fix #70: birden cok [[bin]] varsa yalniz secilen binary'nin README argumani alinir (orn. clippy-driver -> cargo-clippy degil)
+        m_bin = re.search(r"--bin\s+(\S+)", cargo_cmd)
+        target_bins = [m_bin.group(1)] if m_bin else binary_names(repo_dir)
+        extra, readme_note = readme_cli_plan(repo_dir, target_bins, port)
+        run = cargo_cmd + (f" -- {extra}" if extra else "")
         return dict(framework="rust", tool="cargo", image="rust:1", install="cargo build", run=run,
                     readme_note=readme_note, **_health(extra))
     if has("go.mod"):

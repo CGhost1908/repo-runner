@@ -36,9 +36,11 @@ def binary_names(repo_dir: Path) -> list:
     cargo = repo_dir / "Cargo.toml"
     if cargo.exists():
         data = _toml(cargo)
-        names += [b.get("name") for b in data.get("bin") or [] if b.get("name")]
-        pkg_name = (data.get("package") or {}).get("name")
-        if pkg_name:
+        raw_bins = data.get("bin") if isinstance(data.get("bin"), list) else []
+        names += [b.get("name") for b in raw_bins if isinstance(b, dict) and isinstance(b.get("name"), str) and b.get("name")]
+        pkg = data.get("package")
+        pkg_name = pkg.get("name") if isinstance(pkg, dict) else None
+        if isinstance(pkg_name, str) and pkg_name:
             names.append(pkg_name)
     return list(dict.fromkeys(n for n in names if n))
 
@@ -208,6 +210,10 @@ def _readme_invocations(repo_dir: Path, binary_names: list):
         head = tokens[0]
         if head.startswith("./"):
             head = head[2:]
+        # Fix #70: `cargo <alt>` satiri `cargo-<alt>` binary'si ile eslesir; kismi/farkli binary eslesmez
+        if head == "cargo" and len(tokens) >= 2 and f"cargo-{tokens[1]}" in binary_names:
+            yield f"cargo-{tokens[1]}", tokens[2:]
+            continue
         if head not in binary_names:
             continue
         yield head, tokens[1:]
