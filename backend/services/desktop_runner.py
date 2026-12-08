@@ -393,9 +393,11 @@ def find_newest_executable(repo_dir: Path, since_ts: Optional[float] = None) -> 
             return 0.0
 
     if since_ts is not None:
-        fresh = [c for c in candidates if _mtime(c) >= since_ts - 1.0]
-        if fresh:
-            candidates = fresh
+        # Only what this build produced: falling back to an older .exe would launch a binary
+        # shipped in the repo (or left from another run) that the user never approved building.
+        candidates = [c for c in candidates if _mtime(c) >= since_ts - 1.0]
+        if not candidates:
+            return None
 
     return max(candidates, key=lambda p: (_mtime(p), -len(p.parts)))
 

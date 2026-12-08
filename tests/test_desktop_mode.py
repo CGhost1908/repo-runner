@@ -305,3 +305,10 @@ def test_routes_desktop_fix57_refuses_shell_metachars(
     assert data["status"] == "failed"
     assert "kabuk karakteri" in data["error"]
     assert fake_runner.started == []
+
+
+def test_find_newest_executable_ignores_prebuilt_exe_when_build_made_none(tmp_path: Path):
+    shipped = tmp_path / "Prebuilt.exe"
+    shipped.write_bytes(b"untrusted")
+    os.utime(shipped, (1000, 1000))
+    assert find_newest_executable(tmp_path, since_ts=time.time() - 10) is None
