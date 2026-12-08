@@ -5,8 +5,8 @@ from pathlib import Path
 from typing import Optional, List
 
 from backend.services.stack_info import (  # noqa: F401
-    PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, read_text_any,
-    fix86_root_note,
+    PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, iter_repo_files,
+    read_text_any, fix86_root_note,
 )
 from backend.services.detector_gae import gae_signal
 from backend.services.detector_native import native_signal
@@ -14,6 +14,13 @@ from backend.services.detector_node import NodeInspectMixin
 from backend.services.detector_env import EnvScanMixin
 from backend.services.detector_ai import AiScanMixin
 from backend.services.detector_langs import LanguageAnalyzeMixin, _FIX75_NOTE
+
+
+def _has_go_main(repo_dir: Path) -> bool:
+    """Return True when the repo has a root or non-skipped subdirectory main.go."""
+    if (repo_dir / "main.go").is_file():
+        return True
+    return any(p.name == "main.go" for p in iter_repo_files(repo_dir, (".go",), max_files=200))
 
 
 class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyzeMixin):
@@ -354,6 +361,27 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             py_dir = (repo_dir / py_sub).resolve() if py_sub != "." else repo_dir
             py_working_dir = py_sub
             py_stack = self._analyze_python(py_dir, port, has_dockerfile, found_markers)
+
+            # Fix #111: Entry-point'siz generic_python (run_command=None) kök go.mod + main.go'yu gölgelemesin.
+            if (
+                py_stack.framework == "generic_python"
+                and py_stack.run_command is None
+                and (repo_dir / "go.mod").is_file()
+                and _has_go_main(repo_dir)
+            ):
+                from backend.services.polyglot import analyze_polyglot
+                poly_stack = analyze_polyglot(repo_dir, port, found_markers, detected_env_vars)
+                if (
+                    poly_stack
+                    and poly_stack.framework in ("go", "go_docker")
+                    and poly_stack.run_command
+                    and poly_stack.services
+                ):
+                    note = "Python yalnız yardımcı (giriş noktası yok) → go.mod seçildi"
+                    if note not in poly_stack.detected_files:
+                        poly_stack.detected_files = list(poly_stack.detected_files) + [note]
+                    poly_stack.ai_requirements = detected_ai_reqs
+                    return poly_stack
 
             services = [
                 {
