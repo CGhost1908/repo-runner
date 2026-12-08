@@ -1,6 +1,16 @@
 import React, { useState, useEffect } from "react";
 import { useParams, useNavigate, useOutletContext } from "react-router-dom";
-import { errorDetail } from "../api/errors.js";
+import {
+  buildDirectRunPayload,
+  buildRunnerUrl,
+  formatCreatedAt,
+  formatFrameworkBadge,
+  formatLastRunAt,
+  formatProjectDetailError,
+  getRunStatusMeta,
+  normalizePort,
+  normalizeProjectDetail,
+} from "./projectDetailHelpers.js";
 
 export function ProjectDetail() {
   const { id } = useParams();
@@ -8,18 +18,36 @@ export function ProjectDetail() {
   const { toast, onRefreshStats } = useOutletContext();
   const [project, setProject] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     const fetchProject = async () => {
+      setLoadError("");
       try {
         const res = await fetch("/api/projects");
         if (res.ok) {
           const list = await res.json();
-          const found = list.find((p) => p.id === id);
-          setProject(found || null);
+          const found = Array.isArray(list) ? list.find((p) => p && p.id === id) : null;
+          setProject(normalizeProjectDetail(found));
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          const msg = formatProjectDetailError("fetch", {
+            status: res.status,
+            statusText: res.statusText,
+            data: errData,
+          });
+          setProject(null);
+          setLoadError(msg);
+          toast?.show?.(msg, "error");
         }
       } catch (err) {
         console.error("Fetch project detail error:", err);
+        const msg = formatProjectDetailError("fetch", { error: err });
+        setProject(null);
+        if (msg) {
+          setLoadError(msg);
+          toast?.show?.(msg, "error");
+        }
       } finally {
         setLoading(false);
       }
@@ -29,25 +57,17 @@ export function ProjectDetail() {
 
   const handleLaunch = () => {
     if (!project) return;
-    navigate(`/runner?path=${encodeURIComponent(project.path)}`);
+    navigate(buildRunnerUrl(project.path));
     toast.show("Project loaded into Runner.");
   };
 
   const handleDirectRun = async () => {
     if (!project) return;
-    const targetPort = project.saved_recipe?.port || 8000;
+    const payload = buildDirectRunPayload(project);
+    const targetPort = payload.port;
     toast.show(`Starting '${project.name}' with saved instructions...`);
 
     try {
-      const payload = {
-        local_path: project.path,
-        port: targetPort,
-        custom_run_command: project.saved_recipe?.run_command,
-        custom_install_command: project.saved_recipe?.install_command,
-        services: project.saved_recipe?.services || null,
-        env_vars: project.saved_recipe?.env_vars || null
-      };
-
       const res = await fetch("/api/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -56,13 +76,13 @@ export function ProjectDetail() {
 
       if (res.ok) {
         const data = await res.json();
-        navigate(`/runner?path=${encodeURIComponent(project.path)}&run_id=${data.run_id}&port=${targetPort}`);
+        navigate(buildRunnerUrl(project.path, { runId: data.run_id, port: targetPort }));
       } else {
         const errData = await res.json().catch(() => ({}));
-        alert(errorDetail(errData, res.status, res.statusText) || "Failed to start execution.");
+        alert(formatProjectDetailError("run", { status: res.status, statusText: res.statusText, data: errData }));
       }
     } catch (err) {
-      alert("Error: " + err.message);
+      alert(formatProjectDetailError("run", { error: err }));
     }
   };
 
@@ -77,10 +97,13 @@ export function ProjectDetail() {
         navigate("/projects");
       } else {
         const errData = await res.json().catch(() => ({}));
-        toast.show(errorDetail(errData, res.status, res.statusText) || "Could not delete project.", "error");
+        toast.show(
+          formatProjectDetailError("delete", { status: res.status, statusText: res.statusText, data: errData }),
+          "error"
+        );
       }
     } catch (err) {
-      toast.show("Delete error: " + err.message, "error");
+      toast.show(formatProjectDetailError("delete", { error: err }), "error");
     }
   };
 
@@ -91,9 +114,14 @@ export function ProjectDetail() {
       const res = await fetch(`/api/recipes/publish/${encodeURIComponent(project.id)}`, { method: "POST" });
       const data = await res.json().catch(() => ({}));
       if (res.ok) toast.show("Recipe shared with the community.");
-      else toast.show(errorDetail(data, res.status, res.statusText) || "Could not share recipe.", "error");
+      else {
+        toast.show(
+          formatProjectDetailError("share", { status: res.status, statusText: res.statusText, data }),
+          "error"
+        );
+      }
     } catch (err) {
-      toast.show("Share error: " + err.message, "error");
+      toast.show(formatProjectDetailError("share", { error: err }), "error");
     }
   };
 
@@ -108,10 +136,14 @@ export function ProjectDetail() {
   if (!project) {
     return (
       <div className="page-view active">
-        <div className="card-box" style={{ maxWidth: "600px", margin: "40px auto", textAlign: "center" }}>
-          <h2>Project Not Found</h2>
-          <p style={{ color: "var(--text-muted)", margin: "12px 0 24px" }}>
-            The project "{id}" could not be located in your local workspace.
+        <div
+          className="card-box"
+          role={loadError ? "alert" : undefined}
+          style={{ maxWidth: "600px", margin: "40px auto", textAlign: "center" }}
+        >
+          <h2>{loadError ? "Could Not Load Project" : "Project Not Found"}</h2>
+          <p style={{ color: loadError ? "var(--error-color, #f43f5e)" : "var(--text-muted)", margin: "12px 0 24px" }}>
+            {loadError || `The project "${id}" could not be located in your local workspace.`}
           </p>
           <button className="btn btn-primary" onClick={() => navigate("/projects")}>
             Back to My Repos
@@ -121,14 +153,9 @@ export function ProjectDetail() {
     );
   }
 
-  const createdDate = project.created_at
-    ? new Date(project.created_at * 1000).toLocaleString("en-US")
-    : "Unknown";
-
-  const lastRunDate = project.last_run_at && project.last_run_at > 0
-    ? new Date(project.last_run_at * 1000).toLocaleString("en-US")
-    : "Never run";
-
+  const createdDate = formatCreatedAt(project.created_at);
+  const lastRunDate = formatLastRunAt(project.last_run_at);
+  const statusMeta = getRunStatusMeta(project.last_run_status);
   const hasRecipe = project.saved_recipe && project.saved_recipe.run_command;
 
   return (
@@ -200,13 +227,7 @@ export function ProjectDetail() {
             <div className="env-info-item">
               <span className="env-info-key">Last Execution Status:</span>
               <span className="env-info-val">
-                {project.last_run_status === "SUCCESS" && <span className="status-tag status-tag-success">Success</span>}
-                {project.last_run_status === "FAILED" && <span className="status-tag status-tag-failed">Failed</span>}
-                {project.last_run_status === "RUNNING" && <span className="status-tag status-tag-running">Running</span>}
-                {project.last_run_status === "STOPPED" && <span className="status-tag status-tag-stopped">Stopped</span>}
-                {(!project.last_run_status || project.last_run_status === "NEVER_RUN") && (
-                  <span className="status-tag status-tag-never">Never Run</span>
-                )}
+                <span className={statusMeta.className}>{statusMeta.label}</span>
               </span>
             </div>
             <div className="env-info-item">
@@ -216,7 +237,7 @@ export function ProjectDetail() {
             <div className="env-info-item">
               <span className="env-info-key">Detected Stack:</span>
               <span className="env-info-val">
-                <span className="pill-badge pill-success">{project.framework?.toUpperCase()}</span>
+                <span className="pill-badge pill-success">{formatFrameworkBadge(project.framework)}</span>
               </span>
             </div>
             <div className="env-info-item">
@@ -268,7 +289,7 @@ export function ProjectDetail() {
             <input
               type="text"
               className="text-input"
-              value={String(project.saved_recipe?.port || 8000)}
+              value={String(normalizePort(project.saved_recipe?.port, 8000))}
               readOnly
             />
           </div>
