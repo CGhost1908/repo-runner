@@ -25,6 +25,58 @@ def _extract_script_port(script: str) -> Optional[int]:
     return None
 
 
+_JS_WRAPPER_RE = re.compile(r"(?:^|\s|/|\\)(?:concurrently|npm-run-all|run-p|run-s|turbo|nx)(?:\s|$)")
+_NON_DEV_SUBCMD_RE = re.compile(r"\b(?:build|preview|check|lint|test|typecheck|format)\b")
+
+
+def _calls_tool_directly(script: str, tool: str) -> bool:
+    """Betik sarmalayici degilse ve dogrudan vite/next/astro cagiriyorsa True doner."""
+    if not script or _JS_WRAPPER_RE.search(script):
+        return False
+    return bool(re.search(rf"(?:^|\s|/|\\)(?:npx\s+)?{re.escape(tool)}(?:\s|$)", script))
+
+
+def _resolve_js_framework_run(scripts: dict, tool: str, default_port: int, host_flag: bool) -> tuple[str, int]:
+    """Fix #77: scripts dolu ama 'dev' yoksa hayalet npm run dev yerine start/serve/arac betigini secer."""
+    dev_script = str(scripts.get("dev") or "")
+    if not scripts or "dev" in scripts:
+        base_cmd, script_val, inject_flags = "npm run dev", dev_script, True
+    elif "start" in scripts:
+        base_cmd = "npm start"
+        script_val = str(scripts.get("start") or "")
+        inject_flags = _calls_tool_directly(script_val, tool)
+    elif "serve" in scripts:
+        base_cmd = "npm run serve"
+        script_val = str(scripts.get("serve") or "")
+        inject_flags = _calls_tool_directly(script_val, tool)
+    else:
+        matched = next(
+            (
+                (k, str(v))
+                for k, v in scripts.items()
+                if isinstance(v, str)
+                and not str(k).lower().startswith("build")
+                and not _NON_DEV_SUBCMD_RE.search(v)
+                and _calls_tool_directly(v, tool)
+            ),
+            None,
+        )
+        if matched:
+            base_cmd, script_val = f"npm run {matched[0]}", matched[1]
+            inject_flags = True
+        else:
+            base_cmd, script_val, inject_flags = "npm run dev", "", True
+
+    fixed = _extract_script_port(script_val)
+    if not inject_flags:
+        return base_cmd, fixed or default_port
+    if host_flag:
+        run_cmd = f"{base_cmd} -- --host 0.0.0.0" if fixed else f"{base_cmd} -- --host 0.0.0.0 --port {default_port}"
+    else:
+        run_cmd = base_cmd if fixed else f"{base_cmd} -- -p {default_port}"
+    return run_cmd, fixed or default_port
+
+
 class NodeInspectMixin:
     BACKSTAGE_DEFAULT_PORTS = (3000, 7007)
     _extract_script_port = staticmethod(_extract_script_port)
@@ -135,24 +187,24 @@ class NodeInspectMixin:
             }
 
         if is_vite:
-            fixed = _extract_script_port(dev_script)
+            run_cmd, port = _resolve_js_framework_run(scripts, "vite", default_port, host_flag=True)
             return {
                 "role": "frontend",
                 "name": "Frontend Client (Vite)",
                 "framework": "vite",
                 "install_command": "npm install",
-                "run_command": "npm run dev -- --host 0.0.0.0" if fixed else f"npm run dev -- --host 0.0.0.0 --port {default_port}",
-                "port": fixed or default_port,
+                "run_command": run_cmd,
+                "port": port,
             }
         if is_next:
-            fixed = _extract_script_port(dev_script)
+            run_cmd, port = _resolve_js_framework_run(scripts, "next", default_port, host_flag=False)
             return {
                 "role": "frontend",
                 "name": "Frontend Web (Next.js)",
                 "framework": "nextjs",
                 "install_command": "npm install",
-                "run_command": "npm run dev" if fixed else f"npm run dev -- -p {default_port}",
-                "port": fixed or default_port,
+                "run_command": run_cmd,
+                "port": port,
             }
         if is_cra:
             fixed = _extract_script_port(start_script)
@@ -165,14 +217,14 @@ class NodeInspectMixin:
                 "port": fixed or default_port,
             }
         if is_astro:
-            fixed = _extract_script_port(dev_script)
+            run_cmd, port = _resolve_js_framework_run(scripts, "astro", default_port, host_flag=True)
             return {
                 "role": "frontend",
                 "name": "Frontend Client (Astro)",
                 "framework": "astro",
                 "install_command": "npm install",
-                "run_command": "npm run dev -- --host 0.0.0.0" if fixed else f"npm run dev -- --host 0.0.0.0 --port {default_port}",
-                "port": fixed or default_port,
+                "run_command": run_cmd,
+                "port": port,
             }
         if is_vue:
             use_dev = "dev" in scripts
