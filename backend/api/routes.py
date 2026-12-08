@@ -26,6 +26,7 @@ from backend.services.process_runner import (
     ProcessRunner, UnsafeShimArgsError, shell_metachars, shell_refusal_message,
 )
 from backend.services.project_meta import ProjectMetaManager
+from backend.services import desktop_runner
 
 router = APIRouter(prefix="/api")
 
@@ -359,7 +360,8 @@ async def start_run(request: RunRequest):
         "logs": [],
         "port": request.port,
         "framework": None,
-        "is_healthy": False
+        "is_healthy": False,
+        "is_desktop": False,
     }
 
     # Sunucu kilitlenmesin diye pipeline'ı arka planda bağımsız bir görev olarak başlatıyoruz:
@@ -481,6 +483,141 @@ def _refuse_unsafe_command(run_id: str, msg: str, target_dir: Optional[Path], re
     active_runs[run_id]["status"] = StatusEnum.FAILED
     if target_dir and target_dir.exists():
         ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
+
+
+async def _run_desktop_pipeline(
+    run_id: str,
+    request: RunRequest,
+    target_dir: Path,
+    svc_work_dir: Path,
+    stack_info,
+    log: Callable[[str], None],
+) -> bool:
+    """Build and launch a native/Electron/Tauri desktop app. Returns False to fall back to out-of-scope."""
+    plan = desktop_runner.select_desktop_plan(svc_work_dir)
+    if plan is None and not request.custom_run_command and not stack_info.run_command:
+        return False
+
+    active_runs[run_id]["framework"] = "desktop"
+    active_runs[run_id]["is_desktop"] = True
+    active_runs[run_id]["desktop_window_found"] = False
+
+    # Fix #57: derleme ve calistirma komutlarinda kabuk metakarakterlerine izin verilmez
+    plan_cmds: list[str] = []
+    if plan and request.custom_install_command is None:
+        plan_cmds.extend(" ".join(c) for c in plan.build_commands)
+    if plan and plan.run_command and not request.custom_run_command:
+        plan_cmds.append(" ".join(plan.run_command))
+    bad = next((b for b in map(shell_metachars, plan_cmds) if b), None)
+    if bad:
+        _refuse_unsafe_command(run_id, shell_refusal_message(bad), target_dir, request, log)
+        return True
+
+    if plan and request.custom_install_command is None:
+        tc_ok, tc_hint = await asyncio.to_thread(desktop_runner.validate_plan_toolchain, plan)
+        if not tc_ok:
+            msg = tc_hint or "Eksik masaüstü derleme araç zinciri."
+            log(f"[ERROR] {msg}")
+            active_runs[run_id]["error"] = msg
+            active_runs[run_id]["status"] = StatusEnum.FAILED
+            ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
+            return True
+
+    build_started_ts = time.time()
+    build_cmds: list[list[str]] = []
+    if request.custom_install_command:
+        build_cmds = [request.custom_install_command.strip().split()]
+    elif plan:
+        build_cmds = desktop_runner.prepare_build_commands(plan)
+
+    work_dir = plan.working_dir if plan else svc_work_dir
+    if build_cmds:
+        log("--> Step 3: Building desktop application...")
+        active_runs[run_id]["status"] = StatusEnum.INSTALLING
+        for bcmd in build_cmds:
+            if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
+                return True
+            cmd_str = " ".join(bcmd)
+            log(f"$ {cmd_str}")
+            ok = await asyncio.to_thread(env_manager.install_dependencies, work_dir, cmd_str, log, run_id)
+            if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
+                return True
+            if not ok:
+                msg = f"Masaüstü derleme/kurulum adımı başarısız oldu: {cmd_str}"
+                log(f"[ERROR] {msg}")
+                active_runs[run_id]["error"] = msg
+                active_runs[run_id]["status"] = StatusEnum.FAILED
+                ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
+                return True
+    else:
+        log("--> Step 3: Skipping desktop build step.")
+
+    if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
+        return True
+
+    log("--> Step 4: Launching desktop application...")
+    active_runs[run_id]["status"] = StatusEnum.RUNNING
+
+    launch_cmd: Optional[list[str]] = None
+    if request.custom_run_command:
+        raw_cmd = request.custom_run_command.strip()
+        launch_cmd = shlex.split(raw_cmd) if '"' in raw_cmd else raw_cmd.split()
+    elif stack_info.run_command:
+        raw_cmd = stack_info.run_command.strip()
+        launch_cmd = shlex.split(raw_cmd) if '"' in raw_cmd else raw_cmd.split()
+    elif plan and plan.needs_exe_discovery:
+        exe_path = await asyncio.to_thread(desktop_runner.find_newest_executable, work_dir, build_started_ts)
+        if not exe_path:
+            msg = "Derleme sonrası çalıştırılabilir .exe dosyası bulunamadı."
+            log(f"[ERROR] {msg}")
+            active_runs[run_id]["error"] = msg
+            active_runs[run_id]["status"] = StatusEnum.FAILED
+            ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
+            return True
+        launch_cmd = [str(exe_path)]
+    elif plan and plan.run_command:
+        launch_cmd = desktop_runner.resolve_node_cmd(list(plan.run_command))
+
+    if not launch_cmd:
+        return False
+
+    injected_env = _sync_env_vars_to_files([target_dir, work_dir], request.env_vars or {}, log_cb=log, repo_root=target_dir)
+    log(f"$ {' '.join(launch_cmd)}")
+    proc = process_runner.start(run_id, launch_cmd, work_dir, log_cb=log, extra_env=injected_env)
+
+    log("--> Performing desktop process health check...")
+    healthy, window_found = await desktop_runner.check_desktop_health(
+        proc,
+        wait_seconds=2.0,
+        descendant_fn=getattr(process_runner, "_descendant_pids", None),
+    )
+    active_runs[run_id]["is_healthy"] = healthy
+    active_runs[run_id]["desktop_window_found"] = window_found
+    if healthy:
+        win_note = " (pencere algılandı)" if window_found else ""
+        log(f"[SUCCESS] Desktop application is running in its own window (PID: {proc.pid}){win_note}.")
+        ProjectMetaManager.record_run_result(
+            repo_dir=target_dir,
+            status="SUCCESS",
+            recipe={
+                "framework": "desktop",
+                "install_command": " ".join(build_cmds[0]) if len(build_cmds) == 1 else None,
+                "run_command": " ".join(launch_cmd),
+                "port": request.port,
+                "entrypoint": stack_info.entrypoint,
+                "is_standard": True,
+                "services": [],
+                "env_vars": injected_env,
+            },
+            repo_url=request.repo_url,
+        )
+    else:
+        active_runs[run_id]["status"] = StatusEnum.FAILED
+        msg = f"Desktop application exited unexpectedly (Exit code: {proc.returncode})."
+        log(f"[ERROR] {msg}")
+        active_runs[run_id]["error"] = msg
+        ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
+    return True
 
 
 async def _execute_pipeline(run_id: str, request: RunRequest):
@@ -737,6 +874,10 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 return
             if ep_file.exists() and ep_file.is_file():
                 svc_work_dir = ep_file.parent
+
+        if stack_info.framework == "desktop":
+            if await _run_desktop_pipeline(run_id, request, target_dir, svc_work_dir, stack_info, log):
+                return
 
         # ==========================================
         # 3. ADIM: SANAL ORTAM & BAĞIMLILIKLAR (.venv)
