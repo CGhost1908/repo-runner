@@ -58,4 +58,10 @@ def native_signal(repo_dir: Path) -> Optional[tuple[str, str]]:
     return kind, f"{kind}: C/C++ ({len(sources)} source files, build: {', '.join(builds[:3])})"
 
 
+def native_desktop_plan(repo_dir: Path):
+    """Return the desktop build/run plan for a native desktop repo, if applicable."""
+    from backend.services.desktop_runner import select_desktop_plan
+    return select_desktop_plan(repo_dir)
+
+
 assert GUI_RE.search("g++ -municode -mwindows") and WEB_RE.search('#include "httplib.h"')

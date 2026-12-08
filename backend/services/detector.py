@@ -406,9 +406,12 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
         # 3. Check Node.js (root or frontend/client subfolders)
         package_json = repo_dir / "package.json"
         if package_json.exists():
+            from backend.services.desktop_runner import is_tauri_repo
             pkg_info = self._inspect_package_json(package_json, port)
-            if pkg_info.get("framework") == "desktop":
-                notes = [pkg_info["note"]] if pkg_info.get("note") else []
+            if pkg_info.get("framework") == "desktop" or is_tauri_repo(repo_dir):
+                notes = [pkg_info["note"]] if pkg_info.get("note") else (
+                    ["desktop: Tauri (src-tauri)"] if is_tauri_repo(repo_dir) else []
+                )
                 return StackInfo(
                     framework="desktop",
                     is_standard=True,
