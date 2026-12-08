@@ -359,13 +359,30 @@ class LanguageAnalyzeMixin:
             content_lower = content.lower()
 
             is_test = (
-                any(pt in ("test", "tests", "specs", " benchmarks") for pt in rel_parts_lower)
-                or stem_lower.endswith(("test", "tests", "spec", "specs", "integrationtests", "functionaltests", "unittests"))
+                any(
+                    pt in ("test", "tests", "specs", "benchmark", "benchmarks")
+                    or pt.endswith((".benchmark", ".benchmarks"))
+                    for pt in rel_parts_lower
+                )
+                or stem_lower.endswith((
+                    "test",
+                    "tests",
+                    "spec",
+                    "specs",
+                    "integrationtests",
+                    "functionaltests",
+                    "unittests",
+                    ".benchmark",
+                    ".benchmarks",
+                    "benchmark",
+                    "benchmarks",
+                ))
                 or "microsoft.net.test.sdk" in content_lower
                 or "<istestproject>true</istestproject>" in content_lower
                 or "xunit" in content_lower
                 or "nunit" in content_lower
                 or "mstest.testframework" in content_lower
+                or "benchmarkdotnet" in content_lower
             )
             if is_test:
                 continue
