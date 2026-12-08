@@ -14,6 +14,15 @@ _SCRIPT_PORT_RE = re.compile(
 )
 
 
+def _pm_script_cmd(pm: str, script: str) -> str:
+    """Fix #87: paket yoneticisine uygun betik komutu. npm'de yalniz 'start' kisayoldur; 'npm dev' gecersizdir."""
+    if pm == "bun":
+        return f"bun run {script}"
+    if script == "start":
+        return f"{pm} start"
+    return f"npm run {script}" if pm == "npm" else f"{pm} {script}"
+
+
 def _extract_script_port(script: str) -> Optional[int]:
     """package.json betiginden sabit portu (PORT=N, --port[= ]N, -p[= ]N; 1024..65535) cikarir."""
     if not script or not isinstance(script, str):
@@ -291,15 +300,25 @@ class NodeInspectMixin:
         be = (self._yaml_port(text, ("backend", "listen", "port"))
               or self._yaml_port(text, ("backend", "baseUrl"), "url") or be_default)
         pm = detect_package_manager(repo_dir)
-        run = f"{pm} start" if "start" in root_scripts else f"{pm} dev"
+        # Fix #87: 'npm dev' gecersiz (npm'in yerlesik dev komutu yok); betik pm'e uygun calistirilir,
+        # olmayan betik uydurulmaz.
+        script = next((s for s in ("start", "dev") if s in root_scripts), None)
+        if script is None:
+            script = next((k for k, v in root_scripts.items() if isinstance(v, str) and re.search(
+                r"backstage-cli\s+(?:repo|package)\s+start", v)), None)
+        run = _pm_script_cmd(pm, script) if script else None
+        note = f"Backstage sabit {fe}/{be} portlarini kullanir (frontend {fe}, backend {be}); --port verilmez."
+        detected = ["package.json"] + (["app-config.yaml"] if cfg.exists() else [])
+        if run is None:
+            missing = "Fix #87: Backstage kök package.json içinde start/dev betiği yok; çalıştırma komutu üretilmedi"
+            note = f"{note} {missing}"
+            detected.append(missing)
         svc = {"id": "backstage", "role": "frontend", "name": "Backstage (app + backend)", "framework": "backstage",
                "working_dir": ".", "install_command": f"{pm} install", "run_command": run, "port": fe,
-               "extra_ports": {"backend": be},
-               "note": f"Backstage sabit {fe}/{be} portlarini kullanir (frontend {fe}, backend {be}); --port verilmez."}
+               "extra_ports": {"backend": be}, "note": note}
         return StackInfo(framework="backstage", is_standard=True, install_command=svc["install_command"],
                          run_command=run, has_dockerfile=(repo_dir / "Dockerfile").exists(),
-                         detected_files=["package.json"] + (["app-config.yaml"] if cfg.exists() else []),
-                         services=[svc], env_vars=[])
+                         detected_files=detected, services=[svc], env_vars=[])
 
     def _inspect_package_json(self, pkg_path: Path, default_port: int) -> dict:
         from backend.services.node_pm import adapt_commands, detect_package_manager
