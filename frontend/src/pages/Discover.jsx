@@ -3,25 +3,33 @@ import { useNavigate } from "react-router-dom";
 import { startContribution } from "../api/contribute";
 import { PrConfirmCard } from "../components/PrConfirmCard";
 
-const LANGUAGES = ["", "Python", "JavaScript", "TypeScript", "Go", "Rust", "Java", "C#", "Ruby", "PHP"];
-const LABELS = ["good first issue", "help wanted", "first-timers-only", "beginner"];
-const MAX_ISSUES_SHOWN = 4;
-const DEBOUNCE_MS = 600;
-
-function daysAgo(iso) {
-  if (!iso) return "?";
-  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
-  return days <= 0 ? "today" : `${days}d ago`;
-}
+import {
+  DEBOUNCE_MS,
+  LABELS,
+  LANGUAGES,
+  MAX_ISSUES_SHOWN,
+  buildDiscoverUrl,
+  daysAgo,
+  formatDiscoverNetworkError,
+  formatStars,
+  normalizeRepoList,
+  parseDiscoverResponseError,
+  splitRepoFullName,
+} from "./discoverHelpers";
 
 function RepoCard({ repo, onRun }) {
-  const shown = repo.issues.slice(0, MAX_ISSUES_SHOWN);
-  const hidden = repo.issues.length - shown.length;
+  const issues = Array.isArray(repo?.issues) ? repo.issues : [];
+  const shown = issues.slice(0, MAX_ISSUES_SHOWN);
+  const hidden = issues.length - shown.length;
   const [contrib, setContrib] = useState({}); // keyed by issue number
   const setFor = (n, patch) => setContrib((c) => ({ ...c, [n]: { ...c[n], ...patch } }));
 
   const handleContribute = async (issue) => {
-    const [owner, name] = repo.full_name.split("/");
+    const { owner, name } = splitRepoFullName(repo?.full_name);
+    if (!owner || !name) {
+      setFor(issue.number, { loading: false, error: "Geçersiz depo adı" });
+      return;
+    }
     setFor(issue.number, { loading: true, error: "", result: null, preview: false });
     try {
       const result = await startContribution({
@@ -38,12 +46,12 @@ function RepoCard({ repo, onRun }) {
     <div className="project-card">
       <div className="project-card-header" style={{ minWidth: 0 }}>
         <div style={{ minWidth: 0, flex: 1 }}>
-          <a className="project-title" href={repo.url} target="_blank" rel="noopener noreferrer"
+          <a className="project-title" href={repo.url || undefined} target="_blank" rel="noopener noreferrer"
              style={{ fontSize: "1.05rem" }}>
             {repo.full_name}
           </a>
           <div className="project-owner" style={{ marginTop: "4px" }}>
-            {repo.language || "—"} · ★ {repo.stars.toLocaleString()} · pushed {daysAgo(repo.pushed_at)}
+            {repo.language || "—"} · ★ {formatStars(repo.stars)} · pushed {daysAgo(repo.pushed_at)}
           </div>
         </div>
         {repo.has_recipe
@@ -58,7 +66,7 @@ function RepoCard({ repo, onRun }) {
       <ul style={{ listStyle: "none", padding: 0, margin: "8px 0", display: "grid", gap: "6px" }}>
         {shown.map((issue) => (
           <li key={issue.number} style={{ fontSize: "0.82rem" }}>
-            <a className="discover-issue-link" href={issue.url} target="_blank" rel="noopener noreferrer">
+            <a className="discover-issue-link" href={issue.url || undefined} target="_blank" rel="noopener noreferrer">
               #{issue.number} {issue.title}
             </a>
             <span style={{ color: "var(--text-dim)" }}> · {issue.comments} comments</span>{" "}
@@ -134,27 +142,41 @@ export function Discover() {
   useEffect(() => {
     if (cooldown > 0) return undefined; // wait out GitHub's rate limit before sending new requests
     const controller = new AbortController();
-    const params = new URLSearchParams({ label });
-    if (language) params.append("language", language);
-    if (submittedQuery) params.append("q", submittedQuery);
+    const url = buildDiscoverUrl({ label, language, query: submittedQuery });
     const timer = setTimeout(() => {
       setIsLoading(true);
       setError("");
-      fetch(`/api/discover/issues?${params.toString()}`, { signal: controller.signal })
+      fetch(url, { signal: controller.signal })
         .then(async (res) => {
-          const data = await res.json();
-          if (!res.ok) {
-            const d = data.detail;
-            if (d && typeof d === "object") {
-              if (res.status === 429 && d.retry_after) startCooldown(Math.ceil(d.retry_after));
-              throw new Error(d.message || `HTTP ${res.status}`);
+          const rawText = await res.text();
+          let data = null;
+          let jsonError = false;
+          if (rawText) {
+            try {
+              data = JSON.parse(rawText);
+            } catch {
+              jsonError = true;
             }
-            throw new Error(d || `HTTP ${res.status}`);
           }
-          setRepos(data);
+          if (!res.ok) {
+            const parsedErr = parseDiscoverResponseError({
+              status: res.status,
+              statusText: res.statusText,
+              data,
+              rawText,
+              headers: res.headers,
+            });
+            if (parsedErr.retryAfter > 0) startCooldown(parsedErr.retryAfter);
+            throw new Error(parsedErr.message);
+          }
+          if (jsonError) {
+            throw new SyntaxError("Sunucudan geçersiz (JSON dışı) yanıt alındı");
+          }
+          setRepos(normalizeRepoList(data));
         })
         .catch((err) => {
-          if (err.name !== "AbortError") setError(err.message);
+          const msg = formatDiscoverNetworkError(err);
+          if (msg) setError(msg);
         })
         .finally(() => setIsLoading(false));
     }, DEBOUNCE_MS);
@@ -164,7 +186,10 @@ export function Discover() {
     };
   }, [language, label, submittedQuery, cooldown > 0]);
 
-  const handleRun = (repo) => navigate(`/runner?path=${encodeURIComponent(repo.url)}`);
+  const handleRun = (repo) => {
+    if (!repo?.url) return;
+    navigate(`/runner?path=${encodeURIComponent(repo.url)}`);
+  };
 
   return (
     <div className="page-view active">
@@ -209,7 +234,7 @@ export function Discover() {
         {!isLoading && cooldown === 0 && !error && repos.length === 0 && (
           <div className="empty-state" style={{ gridColumn: "1/-1" }}><p className="empty-text">No matching issues.</p></div>
         )}
-        {!isLoading && cooldown === 0 && !error && repos.map((r) => <RepoCard key={r.full_name} repo={r} onRun={handleRun} />)}
+        {!isLoading && cooldown === 0 && !error && repos.map((r, idx) => <RepoCard key={r.full_name || r.url || idx} repo={r} onRun={handleRun} />)}
       </div>
     </div>
   );
