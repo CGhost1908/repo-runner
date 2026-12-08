@@ -1,5 +1,6 @@
 import json
 import re
+import tomllib
 from pathlib import Path
 from typing import Optional, List
 
@@ -155,10 +156,47 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             return f"browser_extension: {rel} (manifest_version={mv}, {', '.join(matched)})"
         return None
 
+    @staticmethod
+    def _pyproject_deps_text(path: Path) -> str:
+        """Extract lowercased runtime dependency strings from pyproject.toml, ignoring metadata."""
+        raw = read_text_any(path)
+        try:
+            data = tomllib.loads(raw)
+        except (tomllib.TOMLDecodeError, ValueError):
+            return raw.lower()
+        if not isinstance(data, dict):
+            return ""
+        items: List[str] = []
+        proj = data.get("project")
+        if isinstance(proj, dict):
+            deps = proj.get("dependencies")
+            if isinstance(deps, list):
+                items.extend(d.lower() for d in deps if isinstance(d, str))
+        tool = data.get("tool")
+        if isinstance(tool, dict):
+            poetry = tool.get("poetry")
+            if isinstance(poetry, dict):
+                p_deps = poetry.get("dependencies")
+                if isinstance(p_deps, dict):
+                    items.extend(k.lower() for k in p_deps if isinstance(k, str) and k.lower() != "python")
+            flit = tool.get("flit")
+            if isinstance(flit, dict):
+                meta = flit.get("metadata")
+                if isinstance(meta, dict):
+                    reqs = meta.get("requires")
+                    if isinstance(reqs, list):
+                        items.extend(r.lower() for r in reqs if isinstance(r, str))
+        return (" " + " ".join(items)) if items else ""
+
     @classmethod
     def _python_deps_text(cls, repo_dir: Path) -> str:
-        return " ".join(read_text_any(repo_dir / f).lower() for f in ("pyproject.toml", "setup.py", "setup.cfg",
-                        "requirements.txt") if (repo_dir / f).exists())
+        parts = []
+        for f in ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"):
+            p = repo_dir / f
+            if not p.exists():
+                continue
+            parts.append(cls._pyproject_deps_text(p) if f == "pyproject.toml" else read_text_any(p).lower())
+        return " ".join(parts)
 
     @classmethod
     def _is_python_cli(cls, repo_dir: Path, info: StackInfo) -> bool:
@@ -167,7 +205,12 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             return False
         if info.framework.startswith("generic_python"):
             deps = cls._python_deps_text(repo_dir)
-            has_scripts = re.search(r"^\[(project\.scripts|tool\.poetry\.scripts)\]", deps, re.M) or "console_scripts" in deps
+            pyproject = repo_dir / "pyproject.toml"
+            raw_toml = read_text_any(pyproject).lower() if pyproject.exists() else ""
+            has_scripts = (
+                re.search(r"^\[(project\.scripts|tool\.poetry\.scripts)\]", raw_toml, re.M)
+                or "console_scripts" in deps
+            )
             return bool(has_scripts) and not any(re.search(rf"[\"'\s]{d}\b", deps) for d in cls.PY_WEB_DEPS)
         if info.framework != "unknown":
             return False
