@@ -233,6 +233,31 @@ class EnvManager:
             self._active_procs.pop(run_id, None)
         return process.returncode
 
+    @staticmethod
+    def _build_python_venv_cmd(python_bin: Path, tokens: list[str]) -> list[str]:
+        """Build venv argv for Python ecosystem installers without double '-m' or '-m pip3'/'-m python'."""
+        if not tokens:
+            return []
+        head = tokens[0].lower()
+        pip_args: Optional[list[str]] = None
+        if head in ("pip", "pip3"):
+            pip_args = tokens[1:]
+        elif head in ("python", "python3", "py"):
+            if len(tokens) >= 3 and tokens[1] == "-m" and tokens[2].lower() in ("pip", "pip3"):
+                pip_args = tokens[3:]
+            else:
+                return [str(python_bin)] + tokens[1:]
+        elif head == "uv":
+            return list(tokens)
+        else:
+            return [str(python_bin), "-m"] + tokens
+
+        if pip_args and pip_args[0].lower() == "install":
+            has_progress = any(t == "--progress-bar" or t.startswith("--progress-bar=") for t in pip_args[1:])
+            if not has_progress:
+                return [str(python_bin), "-m", "pip", "install", "--progress-bar", "off"] + pip_args[1:]
+        return [str(python_bin), "-m", "pip"] + pip_args
+
     def install_dependencies(
         self,
         repo_dir: Path,
@@ -295,14 +320,7 @@ class EnvManager:
 
         self._normalize_requirements_encoding(repo_dir, install_command, log_cb)
 
-        # Replace 'pip' with the venv's python -m pip
-        if tokens and tokens[0] == "pip":
-            if len(tokens) > 1 and tokens[1] == "install":
-                venv_cmd = [str(python_bin), "-m", "pip", "install", "--progress-bar", "off"] + tokens[2:]
-            else:
-                venv_cmd = [str(python_bin), "-m", "pip"] + tokens[1:]
-        else:
-            venv_cmd = [str(python_bin), "-m"] + tokens
+        venv_cmd = self._build_python_venv_cmd(python_bin, tokens)
 
         if self._try_temporal_install(repo_dir, python_bin, install_command, log_cb, run_id):
             self._install_undeclared_imports(repo_dir, python_bin, log_cb, run_id)

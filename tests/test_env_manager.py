@@ -336,14 +336,10 @@ def test_install_dependencies_pip_falls_back_through_stage2_and_stage3(tmp_path,
 
 
 # ---------------------------------------------------------------------------
-# 5. pip3 / python -m pip command shape (Acik is 27)
+# 5. pip3 / python -m pip command shape (Fix #93, Acik is 27 kapandi)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Acik is 27: env_manager.py:299-305 yalniz tokens[0]=='pip' eslestiriyor; pip3 / python -m pip cift '-m' veya '-m pip3' uretiyor",
-)
 @pytest.mark.parametrize(
     "install_cmd",
     [
@@ -365,6 +361,55 @@ def test_install_dependencies_pip3_and_python_m_pip_command_shape(tmp_path, monk
 
     assert mgr.install_dependencies(tmp_path, install_cmd) is True
     assert captured == [[str(py_bin), "-m", "pip", "install", "--progress-bar", "off", "-r", "requirements.txt"]]
+
+
+@pytest.mark.parametrize(
+    ("install_cmd", "expected_builder"),
+    [
+        (
+            "python3 -m pip install -r requirements.txt",
+            lambda py_bin: [str(py_bin), "-m", "pip", "install", "--progress-bar", "off", "-r", "requirements.txt"],
+        ),
+        (
+            "py -m pip3 install -e .",
+            lambda py_bin: [str(py_bin), "-m", "pip", "install", "--progress-bar", "off", "-e", "."],
+        ),
+        (
+            "python setup.py develop",
+            lambda py_bin: [str(py_bin), "setup.py", "develop"],
+        ),
+        (
+            "pip install --progress-bar off -r requirements.txt",
+            lambda py_bin: [str(py_bin), "-m", "pip", "install", "--progress-bar", "off", "-r", "requirements.txt"],
+        ),
+        (
+            "pip3 install --upgrade pip",
+            lambda py_bin: [str(py_bin), "-m", "pip", "install", "--progress-bar", "off", "--upgrade", "pip"],
+        ),
+        (
+            "uv pip install -r requirements.txt",
+            lambda _py_bin: ["uv", "pip", "install", "-r", "requirements.txt"],
+        ),
+        (
+            "poetry install",
+            lambda py_bin: [str(py_bin), "-m", "poetry", "install"],
+        ),
+    ],
+)
+def test_install_dependencies_python_venv_command_edge_cases(tmp_path, monkeypatch, install_cmd, expected_builder):
+    mgr = EnvManager()
+    py_bin = tmp_path / "python.exe"
+    py_bin.write_text("", encoding="utf-8")
+    monkeypatch.setattr(mgr, "get_python_bin", lambda _d: py_bin)
+    monkeypatch.setattr(mgr, "_try_temporal_install", lambda *a, **k: False)
+    monkeypatch.setattr(mgr, "_install_undeclared_imports", lambda *a, **k: None)
+    monkeypatch.setattr(mgr, "ensure_ollama_service", lambda *a, **k: None)
+
+    captured = []
+    monkeypatch.setattr(mgr, "_run_pip_cmd", lambda cmd, repo_dir, log_cb, run_id="": captured.append(cmd) or 0)
+
+    assert mgr.install_dependencies(tmp_path, install_cmd) is True
+    assert captured == [expected_builder(py_bin)]
 
 
 # ---------------------------------------------------------------------------
