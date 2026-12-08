@@ -1,11 +1,20 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams, useOutletContext } from "react-router-dom";
-import { errorDetail } from "../api/errors.js";
 import { runHints } from "../api/hints.js";
 import { Terminal } from "../components/Terminal.jsx";
 import { Preview } from "../components/Preview.jsx";
 
 import { isDesktopFramework, isDesktopRun, isOutOfScopeFramework, syncPortInCommand } from "./runner/shared.js";
+import {
+  buildEnvVarsPayload,
+  buildLogsWsUrl,
+  formatRunnerError,
+  getRunnerStatusBadgeMeta,
+  getRunnerStepNumber,
+  normalizeRunStatusState,
+  normalizeWsLogEvent,
+  selectPreviewPort
+} from "./runner/runnerHelpers.js";
 import { RunnerStepperBar } from "./runner/RunnerStepperBar.jsx";
 import { RunnerBlueprintStep } from "./runner/RunnerBlueprintStep.jsx";
 import { RunnerSourceStep } from "./runner/RunnerSourceStep.jsx";
@@ -146,9 +155,10 @@ export function Runner({ setIsLive }) {
         if (onRefreshPorts) onRefreshPorts();
       } else {
         const err = await res.json().catch(() => ({}));
-        if (toast) toast.show(err.detail || `Could not free port ${portNum}.`);
+        if (toast) toast.show(formatRunnerError("free_port", { status: res.status, statusText: res.statusText, data: err }));
       }
-    } catch (_) {
+    } catch (err) {
+      if (toast) toast.show(formatRunnerError("free_port", err));
     } finally {
       setFreeingPortNum(null);
     }
@@ -295,7 +305,7 @@ export function Runner({ setIsLive }) {
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errorDetail(errData, res.status, res.statusText) || `Detection failed with status ${res.status}`);
+        throw new Error(formatRunnerError("detect", { status: res.status, statusText: res.statusText, data: errData }));
       }
 
       const data = await res.json();
@@ -343,7 +353,7 @@ export function Runner({ setIsLive }) {
       clearTimeout(t1);
       clearTimeout(t2);
       clearTimeout(t3);
-      setAnalyzeError(err.message || "Could not analyze repository.");
+      setAnalyzeError(formatRunnerError("detect", err));
       setStep("source");
     }
   };
@@ -454,27 +464,14 @@ export function Runner({ setIsLive }) {
 
     const isUrl = value.startsWith("http://") || value.startsWith("https://") || value.endsWith(".git");
     // Prefer frontend port for initial live preview if both frontend & backend are launched
-    const frontendSvc = activeServiceList.find((s) => s.role === "frontend");
     const primarySvc = activeServiceList[0];
-    const previewPort = frontendSvc ? parseInt(frontendSvc.port, 10) : parseInt(primarySvc.port, 10) || targetPort || 8000;
+    const previewPort = selectPreviewPort(activeServiceList, {
+      targetPort,
+      isDesktop: isDesktopMode
+    });
 
     // Collect filled-in environment variables / API keys
-    const envVarsPayload = {};
-    if (overrideEnvVars && typeof overrideEnvVars === "object") {
-      Object.entries(overrideEnvVars).forEach(([k, v]) => {
-        if (k && v !== undefined && v !== null && String(v).trim() !== "") {
-          envVarsPayload[String(k).trim()] = String(v).trim();
-        }
-      });
-    } else {
-      envVars.forEach((item) => {
-        const k = (item.key || "").trim();
-        const v = (item.value || "").trim();
-        if (k && v !== "") {
-          envVarsPayload[k] = v;
-        }
-      });
-    }
+    const envVarsPayload = buildEnvVarsPayload(overrideEnvVars, envVars);
 
     const payload = {
       repo_url: isUrl ? value : null,
@@ -518,11 +515,15 @@ export function Runner({ setIsLive }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(formatRunnerError("run", { status: res.status, statusText: res.statusText, data: errData }));
+      }
       const data = await res.json();
       setCurrentRunId(data.run_id);
       connectWs(data.run_id, isDesktopMode ? null : previewPort);
     } catch (err) {
-      setLogs((prev) => [...prev, `[ERROR] Failed to connect to server: ${err.message}`]);
+      setLogs((prev) => [...prev, `[ERROR] ${formatRunnerError("run", err)}`]);
       setStatus("error");
     }
   };
@@ -535,37 +536,30 @@ export function Runner({ setIsLive }) {
       clearInterval(pollerRef.current);
     }
 
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const host =
-      window.location.port === "7000" || window.location.port === "5173"
-        ? "127.0.0.1:7001"
-        : window.location.host;
-    const ws = new WebSocket(`${protocol}//${host}/ws/logs/${runId}`);
+    const wsUrl = buildLogsWsUrl(runId);
+    if (!wsUrl) return;
+    const ws = new WebSocket(wsUrl);
     activeWsRef.current = ws;
 
     let seenCount = 0;
 
     ws.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        const msg = data.message;
-        seenCount += 1;
-        setLogs((prev) => [...prev, msg]);
+      const normalized = normalizeWsLogEvent(event.data);
+      seenCount += 1;
+      setLogs((prev) => [...prev, normalized.message]);
 
-        if (msg.includes("live at") || msg.toLowerCase().includes("running in its own window")) {
-          setStatus("running");
-          setIsHealthy(true);
-          if (port) setActivePort((prev) => prev || port);
-          if (setIsLive) setIsLive(true);
+      if (normalized.nextStatus === "running") {
+        setStatus("running");
+        setIsHealthy(true);
+        if (port) setActivePort((prev) => prev || port);
+        if (setIsLive) setIsLive(true);
+        if (normalized.shouldRefresh) {
           if (onRefreshStats) onRefreshStats();
           if (onRefreshPorts) onRefreshPorts();
-        } else if (msg.includes("[ERROR]") || msg.includes("Critical Error")) {
-          setStatus("error");
-          if (setIsLive) setIsLive(false);
         }
-      } catch {
-        seenCount += 1;
-        setLogs((prev) => [...prev, event.data]);
+      } else if (normalized.nextStatus === "error") {
+        setStatus("error");
+        if (setIsLive) setIsLive(false);
       }
     };
 
@@ -574,14 +568,8 @@ export function Runner({ setIsLive }) {
         const res = await fetch(`/api/status/${runId}`);
         if (res.ok) {
           const data = await res.json();
-          setRunMeta({
-            is_desktop: Boolean(data.is_desktop),
-            framework: data.framework || null,
-            status: data.status || null,
-            pid: data.pid || null,
-            window_title: data.window_title || null,
-            executable: data.executable || null
-          });
+          const pollState = normalizeRunStatusState(data, port);
+          setRunMeta(pollState.runMeta);
           const serverLogs = data.logs || [];
           if (serverLogs.length > seenCount) {
             const newLines = serverLogs.slice(seenCount);
@@ -589,17 +577,17 @@ export function Runner({ setIsLive }) {
             setLogs((prev) => [...prev, ...newLines]);
           }
 
-          if (data.is_healthy) {
+          if (pollState.uiStatus === "running") {
             setStatus("running");
             setIsHealthy(true);
-            if (!data.is_desktop && !isDesktopFramework(data.framework) && (data.port || port)) {
-              setActivePort((prev) => prev || data.port || port);
+            if (pollState.activePort) {
+              setActivePort((prev) => prev || pollState.activePort);
             }
             if (setIsLive) setIsLive(true);
-          } else if (data.status === "failed") {
+          } else if (pollState.uiStatus === "error") {
             setStatus("error");
             if (setIsLive) setIsLive(false);
-          } else if (data.status === "stopped") {
+          } else if (pollState.uiStatus === "stopped") {
             setStatus("stopped");
             setIsHealthy(false);
             if (setIsLive) setIsLive(false);
@@ -618,14 +606,22 @@ export function Runner({ setIsLive }) {
       clearInterval(pollerRef.current);
     }
     try {
-      await fetch(`/api/stop/${currentRunId}`, { method: "POST" });
+      const res = await fetch(`/api/stop/${currentRunId}`, { method: "POST" });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(formatRunnerError("stop", { status: res.status, statusText: res.statusText, data: errData }));
+      }
       setLogs((prev) => [...prev, "[System] Execution stopped by user."]);
       setStatus("stopped");
       setIsHealthy(false);
       if (setIsLive) setIsLive(false);
       if (onRefreshStats) onRefreshStats();
       if (onRefreshPorts) onRefreshPorts();
-    } catch (_) {}
+    } catch (err) {
+      const msg = formatRunnerError("stop", err);
+      setLogs((prev) => [...prev, `[ERROR] ${msg}`]);
+      if (toast) toast.show(msg);
+    }
   };
 
   const handleManualCheck = async () => {
@@ -634,26 +630,20 @@ export function Runner({ setIsLive }) {
       const res = await fetch(`/api/status/${currentRunId}`);
       if (res.ok) {
         const data = await res.json();
-        setRunMeta({
-          is_desktop: Boolean(data.is_desktop),
-          framework: data.framework || null,
-          status: data.status || null,
-          pid: data.pid || null,
-          window_title: data.window_title || null,
-          executable: data.executable || null
-        });
-        if (data.is_healthy) {
+        const pollState = normalizeRunStatusState(data);
+        setRunMeta(pollState.runMeta);
+        if (pollState.uiStatus === "running") {
           setIsHealthy(true);
           setStatus("running");
-          if (!data.is_desktop && !isDesktopFramework(data.framework) && data.port) {
-            setActivePort((prev) => prev || data.port);
+          if (pollState.activePort) {
+            setActivePort((prev) => prev || pollState.activePort);
           }
           if (setIsLive) setIsLive(true);
-        } else if (data.status === "failed") {
+        } else if (pollState.uiStatus === "error") {
           setStatus("error");
           setIsHealthy(false);
           if (setIsLive) setIsLive(false);
-        } else if (data.status === "stopped") {
+        } else if (pollState.uiStatus === "stopped") {
           setStatus("stopped");
           setIsHealthy(false);
           if (setIsLive) setIsLive(false);
@@ -665,20 +655,11 @@ export function Runner({ setIsLive }) {
   const isDesktop = isDesktopRun(blueprint, runMeta);
 
   const getStatusBadge = () => {
-    if (status === "processing") return <span className="status-badge status-processing">Provisioning...</span>;
-    if (status === "running") {
-      return (
-        <span className="status-badge status-running">
-          {isDesktop ? "Live (DESKTOP)" : `Live (:${activePort})`}
-        </span>
-      );
-    }
-    if (status === "stopped") return <span className="status-badge status-stopped">Stopped</span>;
-    if (status === "error") return <span className="status-badge status-stopped">Failed</span>;
-    return <span className="status-badge status-ready">Standby</span>;
+    const badge = getRunnerStatusBadgeMeta(status, { isDesktop, activePort });
+    return <span className={badge.className}>{badge.label}</span>;
   };
 
-  const stepNumber = step === "source" ? 1 : step === "detecting" || step === "blueprint" ? 2 : 3;
+  const stepNumber = getRunnerStepNumber(step);
 
   // Compute port conflict state across all enabled services in Step 2
   const enabledServices = services.filter((s) => s.enabled);
