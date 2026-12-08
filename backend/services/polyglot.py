@@ -63,14 +63,43 @@ def _go_run_prefix(repo_dir: Path, vendor_flag: str) -> str:
     return go_run_prefix(repo_dir, _go_main_target(repo_dir), vendor_flag)
 
 
+def _is_go_non_server(low: str) -> bool:
+    return any(h in low for h in _GO_NON_SERVER) or any(h in low for h in NON_SERVER_HINTS)
+
+
+def _go_module_short_name(repo_dir: Path) -> str:
+    """Fix #72: go.mod module yolunun son parcasini (/vN soneki haric) veya repo klasor adini kucuk harfle dondurur."""
+    gomod = repo_dir / "go.mod"
+    if gomod.is_file():
+        try:
+            mod_text = gomod.read_text(encoding="utf-8", errors="ignore")[:50_000]
+        except OSError:
+            mod_text = ""
+        m = re.search(r"^\s*module\s+(.+)$", mod_text, re.M)
+        if m:
+            mod = m.group(1).split("//", 1)[0].strip().strip('"\'')
+            parts = [p for p in mod.rstrip("/").split("/") if p]
+            if parts and re.fullmatch(r"v\d+", parts[-1], re.I):
+                parts.pop()
+            if parts and not any(c.isspace() for c in parts[-1]):
+                return parts[-1].lower()
+    return repo_dir.name.lower()
+
+
 def _go_main_target(repo_dir: Path) -> str:
     if (repo_dir / "main.go").exists():
         return "."
+    mod_name = _go_module_short_name(repo_dir)
     for pattern in ("cmd/*/main.go", "cmd/main.go", "*/main.go"):
         hits = sorted(repo_dir.glob(pattern))
         if hits:
             if len(hits) > 1:
-                hits = sorted(hits, key=lambda h: (-_go_pkg_score(h.parent), h.parent.name))
+                def _key(h: Path) -> tuple[int, int, str]:
+                    low = h.parent.name.lower()
+                    mod_tie = 0 if (mod_name and low == mod_name and not _is_go_non_server(low)) else 1
+                    return (-_go_pkg_score(h.parent), mod_tie, h.parent.name)
+
+                hits = sorted(hits, key=_key)
             return "./" + hits[0].parent.relative_to(repo_dir).as_posix()
     return "."
 
@@ -147,7 +176,7 @@ def _go_pkg_score(pkg_dir: Path) -> int:
     low = pkg_dir.name.lower()
     if _GO_NAME_SERVER.search(low):
         score += 2
-    if any(h in low for h in _GO_NON_SERVER) or any(h in low for h in NON_SERVER_HINTS):
+    if _is_go_non_server(low):
         score -= 3
     return score
 
