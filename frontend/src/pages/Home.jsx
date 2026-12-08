@@ -1,35 +1,77 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
+import {
+  buildProjectDetailUrl,
+  buildProjectRunnerUrl,
+  formatAiEngineBadge,
+  formatFrameworkLabel,
+  formatHomeError,
+  getHomeStatusMeta,
+  normalizeHomeStats,
+  selectRecentProjects,
+} from "./homeHelpers.js";
 
 export function Home() {
   const navigate = useNavigate();
   const { toast } = useOutletContext();
-  const [stats, setStats] = useState({
-    running_now: 0,
-    total_runs: 0,
-    saved_projects_count: 0,
-    ai_engine: "Ollama",
-    python_version: "3.14"
-  });
+  const [stats, setStats] = useState(() => normalizeHomeStats(null));
   const [recentProjects, setRecentProjects] = useState([]);
+  const [loadError, setLoadError] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
 
   const loadData = async () => {
+    setLoadError("");
+    setIsLoading(true);
     try {
       const [statsRes, projectsRes] = await Promise.all([
         fetch("/api/system/stats"),
-        fetch("/api/projects")
+        fetch("/api/projects"),
       ]);
+
+      const errors = [];
 
       if (statsRes.ok) {
         const statsData = await statsRes.json();
-        setStats(statsData);
+        setStats(normalizeHomeStats(statsData));
+      } else {
+        const errData = await statsRes.json().catch(() => ({}));
+        errors.push(
+          formatHomeError("stats", {
+            status: statsRes.status,
+            statusText: statsRes.statusText,
+            data: errData,
+          })
+        );
       }
+
       if (projectsRes.ok) {
         const projectsData = await projectsRes.json();
-        setRecentProjects(projectsData.slice(0, 5));
+        setRecentProjects(selectRecentProjects(projectsData, 5));
+      } else {
+        const errData = await projectsRes.json().catch(() => ({}));
+        errors.push(
+          formatHomeError("projects", {
+            status: projectsRes.status,
+            statusText: projectsRes.statusText,
+            data: errData,
+          })
+        );
+      }
+
+      if (errors.length > 0) {
+        const combined = errors.join(" ");
+        setLoadError(combined);
+        toast?.show?.(combined, "error");
       }
     } catch (err) {
       console.error("Home load error:", err);
+      const msg = formatHomeError("load", { error: err });
+      if (msg) {
+        setLoadError(msg);
+        toast?.show?.(msg, "error");
+      }
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -38,8 +80,15 @@ export function Home() {
   }, []);
 
   const handleLaunchProject = (projectPath) => {
-    navigate(`/runner?path=${encodeURIComponent(projectPath)}`);
-    toast.show("Project loaded into runner.");
+    const runnerUrl = buildProjectRunnerUrl(projectPath);
+    if (!runnerUrl) {
+      const msg = formatHomeError("launch", { error: "Project path is missing." });
+      setLoadError(msg);
+      toast?.show?.(msg, "error");
+      return;
+    }
+    navigate(runnerUrl);
+    toast?.show?.("Project loaded into runner.");
   };
 
   return (
@@ -62,6 +111,18 @@ export function Home() {
           </div>
         </div>
       </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          className="empty-state"
+          style={{ padding: "14px 18px", marginBottom: "16px", borderColor: "var(--error-color, #f43f5e)" }}
+        >
+          <p className="empty-text" style={{ color: "var(--error-color, #f43f5e)", margin: 0 }}>
+            {loadError}
+          </p>
+        </div>
+      )}
 
       {/* Stats Grid */}
       <div className="stats-grid">
@@ -114,7 +175,7 @@ export function Home() {
               </svg>
             </span>
           </div>
-          <div className="stat-value">{(stats.ai_engine || "Ollama").toUpperCase()}</div>
+          <div className="stat-value">{formatAiEngineBadge(stats.ai_engine)}</div>
           <div className="stat-footer">Hybrid LLM ready</div>
         </div>
       </div>
@@ -125,7 +186,9 @@ export function Home() {
         <div className="card-box">
           <div className="card-box-header">
             <h3 className="card-box-title">My Repos (Recently Run)</h3>
-            <button className="btn-link" onClick={loadData}>Refresh</button>
+            <button className="btn-link" onClick={loadData} disabled={isLoading}>
+              {isLoading ? "Refreshing..." : "Refresh"}
+            </button>
           </div>
           <div className="recent-projects-list">
             {recentProjects.length === 0 ? (
@@ -133,33 +196,42 @@ export function Home() {
                 <p className="empty-text">No executed repositories yet. Start from the Runner tab.</p>
               </div>
             ) : (
-              recentProjects.map((p) => (
-                <div key={p.id} className="project-item-row">
-                  <div className="item-main" style={{ cursor: "pointer" }} onClick={() => navigate(`/projects/${encodeURIComponent(p.id)}`)}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                      <span className="item-name">{p.name}</span>
-                      {p.last_run_status === "SUCCESS" && (
-                        <span className="status-tag status-tag-success" style={{ padding: "1px 6px", fontSize: "0.68rem" }}>Success</span>
-                      )}
-                      {p.last_run_status === "FAILED" && (
-                        <span className="status-tag status-tag-failed" style={{ padding: "1px 6px", fontSize: "0.68rem" }}>Failed</span>
-                      )}
-                    </div>
-                    <span className="item-desc">
-                      Owner: {p.owner || "Local"} · {p.path}
-                    </span>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <span className="item-badge">{(p.framework || "GENERIC").toUpperCase()}</span>
-                    <button
-                      className="btn-secondary-sm"
-                      onClick={() => handleLaunchProject(p.path)}
+              recentProjects.map((p) => {
+                const statusMeta = getHomeStatusMeta(p.last_run_status);
+                return (
+                  <div key={p.id} className="project-item-row">
+                    <div
+                      className="item-main"
+                      style={{ cursor: "pointer" }}
+                      onClick={() => navigate(buildProjectDetailUrl(p.id))}
                     >
-                      Open
-                    </button>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                        <span className="item-name">{p.name}</span>
+                        {statusMeta.showTag && (
+                          <span
+                            className={statusMeta.className}
+                            style={{ padding: "1px 6px", fontSize: "0.68rem" }}
+                          >
+                            {statusMeta.label}
+                          </span>
+                        )}
+                      </div>
+                      <span className="item-desc">
+                        Owner: {p.owner} · {p.path || "Path unavailable"}
+                      </span>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      <span className="item-badge">{formatFrameworkLabel(p.framework)}</span>
+                      <button
+                        className="btn-secondary-sm"
+                        onClick={() => handleLaunchProject(p.path)}
+                      >
+                        Open
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -173,7 +245,7 @@ export function Home() {
           <div className="env-info-list">
             <div className="env-info-item">
               <span className="env-info-key">Python Engine:</span>
-              <span className="env-info-val">Python {stats.python_version || "3.14"}</span>
+              <span className="env-info-val">Python {stats.python_version}</span>
             </div>
             <div className="env-info-item">
               <span className="env-info-key">Isolation Model:</span>
