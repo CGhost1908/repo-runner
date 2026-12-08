@@ -23,7 +23,11 @@ from backend.config import get_settings
 from backend.services.detector import StackDetector
 from backend.services.discovery import DiscoveryError, RateLimitedError, search_good_first_issues
 from backend.services.polyglot import analyze_polyglot
-from backend.services.repo_manager import _disk_error_detail, classify_disk_error
+from backend.services.repo_manager import (
+    INCOMPLETE_CLONE_MARKER,
+    _disk_error_detail,
+    classify_disk_error,
+)
 
 MAX_REPOS = 5
 CLONE_TIMEOUT_S = 120
@@ -46,7 +50,20 @@ def _fresh_clone_dir(base_dir: Path, slug: str) -> Path:
     return base_dir / f"{slug}_{idx}"
 
 
+def _write_incomplete_marker(dest: Path, note: str) -> None:
+    """Record an incomplete-clone marker inside dest when dest already exists."""
+    if not dest.is_dir():
+        return
+    try:
+        (dest / INCOMPLETE_CLONE_MARKER).write_text(note[:200] + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _clone_repo(url: str, dest: Path, timeout_s: float) -> Optional[str]:
+    marker = dest / INCOMPLETE_CLONE_MARKER
+    if marker.exists():
+        return f"yarım klon ({INCOMPLETE_CLONE_MARKER})"
     env = os.environ.copy()
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GCM_INTERACTIVE"] = "never"
@@ -63,16 +80,26 @@ def _clone_repo(url: str, dest: Path, timeout_s: float) -> Optional[str]:
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return f"git clone timeout ({int(timeout_s)}s)"
+        msg = f"git clone timeout ({int(timeout_s)}s)"
+        _write_incomplete_marker(dest, msg)
+        return msg
     except OSError as exc:
-        return f"git clone os error: {exc}"
+        msg = f"git clone os error: {exc}"
+        _write_incomplete_marker(dest, msg)
+        return msg
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or "").strip().splitlines()
         tail = err[-1][:200] if err else f"exit {proc.returncode}"
+        _write_incomplete_marker(dest, f"returncode={proc.returncode}: {tail}")
         # Fix #83: separate disk-full from network/limit environmental failures
         if classify_disk_error(proc.stderr or proc.stdout or ""):
             return f"ortamsal (disk): {_disk_error_detail(proc.stderr or proc.stdout or '')}"
         return f"git clone failed: {tail}"
+    if marker.exists():
+        try:
+            marker.unlink()
+        except OSError:
+            pass
     return None
 
 
