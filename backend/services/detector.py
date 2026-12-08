@@ -65,7 +65,11 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             return StackInfo(framework="gae_platform", is_standard=True, install_command=None, run_command=None,
                              has_dockerfile=(repo_dir / "Dockerfile").exists(),
                              detected_files=[f"gae: {gae_reason}"], services=[], env_vars=[])
+        self._fix68_notes = []
         info = self._analyze_raw(repo_dir, port)
+        for note in self._fix68_notes:  # Fix #68: atlanan örnek/doküman .NET projesi notu
+            if note not in info.detected_files:
+                info.detected_files = list(info.detected_files or []) + [note]
         ext_reason = self._browser_extension_signal(repo_dir, info)
         if ext_reason:
             return StackInfo(framework="browser_extension", is_standard=True, install_command=None, run_command=None,

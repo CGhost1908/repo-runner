@@ -124,6 +124,25 @@ class LanguageAnalyzeMixin:
             detected_files=found_markers
         )
 
+    # Fix #68: örnek/doküman klasörleri (herhangi bir derinlikte) ve kökteki başka ekosistem işaretleri
+    FIX68_SAMPLE_DIRS = frozenset(("docs", "doc", "examples", "example", "samples", "sample", "demo", "demos"))
+    FIX68_ROOT_ECOSYSTEMS = (
+        ("Cargo.toml", "Rust (Cargo.toml)"), ("go.mod", "Go (go.mod)"), ("package.json", "Node (package.json)"),
+        ("pyproject.toml", "Python (pyproject.toml)"), ("requirements.txt", "Python (requirements.txt)"),
+        ("Dockerfile", "Dockerfile"),
+    )
+
+    @classmethod
+    def _fix68_is_sample(cls, p: Path, repo_dir: Path) -> bool:
+        return bool({pt.lower() for pt in p.relative_to(repo_dir).parts[:-1]} & cls.FIX68_SAMPLE_DIRS)
+
+    @classmethod
+    def _fix68_root_ecosystem(cls, repo_dir: Path) -> Optional[str]:
+        for marker, label in cls.FIX68_ROOT_ECOSYSTEMS:
+            if (repo_dir / marker).is_file():
+                return label
+        return None
+
     def _analyze_dotnet(
         self,
         repo_dir: Path,
@@ -145,6 +164,23 @@ class LanguageAnalyzeMixin:
                     proj_files.append(p)
             except Exception:
                 pass
+
+        # Fix #68: docs/examples/samples/demo altındaki proje dosyaları düşük öncelikli; kökte başka bir
+        # ekosistem işareti varsa birincil hedef olamaz (relatedb/relate: docs/api/dotnet/examples/*.csproj
+        # kök Cargo.toml [workspace] + Dockerfile'ı eziyordu). Yalnızca örnek projesi olan repo değişmez.
+        self._fix68_notes = []
+        fix68_dropped = False
+        root_eco = self._fix68_root_ecosystem(repo_dir)
+        if root_eco:
+            sample_projs = [p for p in proj_files if self._fix68_is_sample(p, repo_dir)]
+            if sample_projs:
+                fix68_dropped = True
+                proj_files = [p for p in proj_files if p not in sample_projs]
+                self._fix68_notes = [
+                    f"Fix #68: örnek/doküman klasöründeki {p.relative_to(repo_dir).as_posix()} birincil hedef "
+                    f"seçilmedi (kökte {root_eco} var)"
+                    for p in sorted(sample_projs)[:3]
+                ]
 
         if not proj_files:
             return None
@@ -258,7 +294,15 @@ class LanguageAnalyzeMixin:
                 "is_cli": is_cli,
                 "has_ui": has_ui,
                 "prog_lower": prog_lower,
+                "is_sample": self._fix68_is_sample(p, repo_dir),  # Fix #68
             })
+
+        # Fix #68: örnekler düşürüldükten sonra kalan .NET projeleri çalıştırılabilir değilse (yalnızca
+        # kütüphane, ör. clients/dotnet/src/Relate.Net) kök ekosistem (Rust/Go/Node/Dockerfile) kazanır.
+        if fix68_dropped and not any(
+            p["is_web_host"] or p["is_blazor_wasm"] or p["is_exe"] or p["is_worker_sdk"] for p in non_test_projs
+        ):
+            return None
 
         if has_aspire_host:
             dotnet_markers.append(
@@ -291,7 +335,8 @@ class LanguageAnalyzeMixin:
             )
 
         # CLI/tool/AppHost projects go last when other candidates exist (stable sort)
-        non_test_projs.sort(key=lambda x: 1 if x["is_cli"] else 0)
+        # Fix #68: örnek/doküman klasöründeki projeler de sona (yalnızca örnek varsa yine seçilir)
+        non_test_projs.sort(key=lambda x: (1 if x["is_cli"] else 0, 1 if x["is_sample"] else 0))
 
         if not non_test_projs:
             # Fallback if all projects looked like tests
@@ -338,7 +383,7 @@ class LanguageAnalyzeMixin:
             exact_web = 0 if item["stem_lower"] in ("web", "webapp", "webui") else 1
             ui_score = 0 if item["has_ui"] else 1
             depth = len(Path(item["rel_posix"]).parts)
-            return (ui_score, exact_web, depth, item["rel_posix"])
+            return (1 if item["is_sample"] else 0, ui_score, exact_web, depth, item["rel_posix"])  # Fix #68
 
         web_candidates.sort(key=_web_sort_key)
 
