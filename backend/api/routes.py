@@ -42,6 +42,14 @@ recipe_store = RecipeStore()
 # /detect'in kullaniciya gosterdigi topluluk tariflerinin parmak izleri: degistirilmeden calistirilirsa onay sart.
 pending_community: set[str] = set()
 
+OUT_OF_SCOPE_REASONS: dict[str, str] = {
+    "gae_platform": "Kapsam dışı (gae_platform): Google App Engine platformu yerel sunucu olarak çalıştırılamaz.",
+    "library": "Kapsam dışı (library): kütüphane/paket deposu, çalıştırılabilir web sunucusu giriş noktası yok.",
+    "cli": "Kapsam dışı (cli): komut satırı aracı, uzun süre dinleyen bir HTTP sunucusu başlatmaz.",
+    "browser_extension": "Kapsam dışı (browser_extension): tarayıcı eklentisi, yerel HTTP sunucusu olarak çalıştırılamaz.",
+    "desktop": "Kapsam dışı (desktop): masaüstü uygulaması, web portu üzerinden çalıştırılamaz.",
+}
+
 
 def _community_recipe(req: DetectRequest, target_dir: Path) -> Optional[tuple[list[dict], CommunityRecipe]]:
     """Arama sirasinin 2. adimi: merkezi tarif (yapilandirilmissa ve repo URL'si verildiyse)."""
@@ -775,7 +783,16 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         active_runs[run_id]["status"] = StatusEnum.RUNNING
 
         if not stack_info.run_command:
-            log("[ERROR] No executable launch command found.")
+            reason = OUT_OF_SCOPE_REASONS.get(stack_info.framework)
+            if reason:
+                detail = stack_info.detected_files[0] if stack_info.detected_files else ""
+                msg = f"{reason} ({detail})" if detail else reason
+                log(f"[ERROR] {msg}")
+                log("[ERROR] No executable launch command found.")
+            else:
+                msg = "No executable launch command found."
+                log(f"[ERROR] {msg}")
+            active_runs[run_id]["error"] = msg
             active_runs[run_id]["status"] = StatusEnum.FAILED
             ProjectMetaManager.record_run_result(
                 repo_dir=target_dir,
@@ -795,7 +812,15 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         cmd = _prepare_dotnet_cmd_and_env(cmd, stack_info.install_command, request.port, svc_extra_env)
         log(f"$ {' '.join(cmd)}")
         if cmd and cmd[0] == "docker" and not await asyncio.to_thread(env_manager.ensure_docker_daemon, log):
+            err_lines = [line for line in active_runs[run_id]["logs"] if "[ERROR]" in line]
+            last_err = err_lines[-1].replace("[ERROR]", "", 1).strip() if err_lines else ""
+            active_runs[run_id]["error"] = last_err or "Ortamsal: Docker motoru çalışmıyor."
             active_runs[run_id]["status"] = StatusEnum.FAILED
+            ProjectMetaManager.record_run_result(
+                repo_dir=target_dir,
+                status="FAILED",
+                repo_url=request.repo_url
+            )
             return
         cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log)
         proc = process_runner.start(
