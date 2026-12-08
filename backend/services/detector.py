@@ -192,6 +192,23 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
         ):
             return StackInfo(framework="cli", is_standard=True, install_command=None, run_command=None,
                              has_dockerfile=False, detected_files=info.detected_files, services=[], env_vars=[])
+        desktop_reason = self._python_desktop_reason(repo_dir, info)
+        if desktop_reason:
+            notes = list(info.detected_files or [])
+            if desktop_reason not in notes:
+                notes.append(desktop_reason)
+            return StackInfo(
+                framework="desktop",
+                is_standard=True,
+                install_command=None,
+                run_command=None,
+                has_dockerfile=info.has_dockerfile,
+                entrypoint=info.entrypoint,
+                detected_files=notes,
+                services=[],
+                env_vars=info.env_vars,
+                ai_requirements=info.ai_requirements,
+            )
         if self._is_python_library(repo_dir, info):
             return StackInfo(framework="library", is_standard=True, install_command=None, run_command=None,
                              has_dockerfile=False, detected_files=info.detected_files, services=[], env_vars=[])
@@ -330,6 +347,73 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
 
     PY_WEB_DEPS = ("flask", "django", "fastapi", "streamlit", "gradio", "uvicorn", "aiohttp", "tornado",
                    "dash", "starlette", "sanic", "bottle", "panel", "chainlit")
+    PY_GUI_DEPS = ("tkinter", "pyqt5", "pyqt6", "pyside2", "pyside6", "customtkinter", "wxpython", "kivy")
+    _PY_GUI_IMPORT_RE = re.compile(
+        r"\b(tkinter|PyQt5|PyQt6|PySide2|PySide6|customtkinter|wxPython|kivy)\b"
+        r"|\bwx\.App\b|^\s*(?:import\s+wx\b|from\s+wx\b)",
+        re.M,
+    )
+    _PY_CV2_IMSHOW_RE = re.compile(r"\bcv2\.imshow\s*\(")
+    _PY_WEB_CODE_RE = re.compile(
+        r"\b(" + "|".join(PY_WEB_DEPS) + r"|http\.server|socketserver)\b",
+        re.I,
+    )
+
+    @classmethod
+    def _python_desktop_reason(cls, repo_dir: Path, info: StackInfo) -> Optional[str]:
+        """Python desktop GUI app (PyInstaller .spec, GUI toolkit, or cv2.imshow) with no web server."""
+        if info.framework not in ("generic_python", "unknown"):
+            return None
+
+        deps = cls._python_deps_text(repo_dir)
+        req_name = find_requirements(repo_dir)
+        if req_name and req_name != "requirements.txt" and (repo_dir / req_name).is_file():
+            deps = f"{deps} {read_text_any(repo_dir / req_name).lower()}".strip()
+
+        if any(re.search(rf"(?:^|[\"'\s=<>~,;\[]){re.escape(d)}\b", deps) for d in cls.PY_WEB_DEPS):
+            return None
+        run_low = (info.run_command or "").lower()
+        if any(k in run_low for k in _WEB_ENTRY_CMDS):
+            return None
+
+        py_texts: List[str] = []
+        if info.entrypoint:
+            work_sub = (info.services[0].get("working_dir") if info.services else None) or "."
+            base_dir = (repo_dir / work_sub) if work_sub != "." else repo_dir
+            ep = base_dir / info.entrypoint
+            if ep.is_file():
+                py_texts.append(read_text_any(ep)[:50000])
+        if not py_texts:
+            for sub in ("", "src"):
+                d = repo_dir / sub if sub else repo_dir
+                if d.is_dir():
+                    for f in sorted(d.glob("*.py"))[:20]:
+                        py_texts.append(read_text_any(f)[:50000])
+
+        if any(cls._PY_WEB_CODE_RE.search(t) for t in py_texts):
+            return None
+
+        signals: List[str] = []
+        specs = [p.name for p in sorted(repo_dir.glob("*.spec")) if p.is_file()]
+        if specs:
+            signals.append(specs[0])
+        for lib in cls.PY_GUI_DEPS:
+            if re.search(rf"(?:^|[\"'\s=<>~,;\[]){re.escape(lib)}\b", deps):
+                signals.append(lib)
+                break
+        for t in py_texts:
+            m_gui = cls._PY_GUI_IMPORT_RE.search(t)
+            if m_gui:
+                sig = m_gui.group(1) or m_gui.group(0).strip()
+                if sig not in signals:
+                    signals.append(sig)
+                break
+        if any(cls._PY_CV2_IMSHOW_RE.search(t) for t in py_texts):
+            signals.append("cv2.imshow")
+
+        if not signals:
+            return None
+        return f"desktop: Python GUI ({', '.join(signals)})"
 
     @classmethod
     def _is_python_library(cls, repo_dir: Path, info: StackInfo) -> bool:
