@@ -1,6 +1,8 @@
 from pathlib import Path
 from backend.services.detector import StackInfo
 
+STATIC_PAGE_DIRS = ("site", "docs", "public", "www", "web", "dist", "build")
+
 class AIPlanner:
     """
     AI Deep Mode Planner for exotic or unclassified codebases.
@@ -106,13 +108,27 @@ class AIPlanner:
                 entrypoint="Dockerfile"
             ), decision_logs
 
-        # Fallback: Static file server
-        decision_logs.append("⚠️ [AI Warning] No custom server structure found; serving root directory via HTTP server.")
+        # Fallback: a page under a conventional folder (project site, docs, build output)
+        page_dir = next((d for d in STATIC_PAGE_DIRS if (repo_dir / d / "index.html").is_file()), None)
+        if page_dir:
+            decision_logs.append(f"⚠️ [AI Warning] No server found; serving the static page in {page_dir}/ "
+                                 "(may be the project's website, not the app itself).")
+            return StackInfo(
+                framework="static_html",
+                is_standard=False,
+                install_command=None,
+                run_command=f"python -m http.server {port} --directory {page_dir}",
+                has_dockerfile=False,
+                entrypoint=f"{page_dir}/index.html"
+            ), decision_logs
+
+        # A raw directory listing is never the app: say so instead of reporting it as live
+        decision_logs.append("⚠️ [AI Warning] No custom server structure or index.html found; nothing to serve.")
         return StackInfo(
-            framework="generic_http",
+            framework="no_web_entry",
             is_standard=False,
             install_command=None,
-            run_command=f"python -m http.server {port}",
+            run_command=None,
             has_dockerfile=False,
             entrypoint=None
         ), decision_logs

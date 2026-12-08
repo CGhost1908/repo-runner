@@ -44,14 +44,22 @@ def test_dotnet_test_project_skipped_and_sln_only_uses_root(tmp_path):
     assert info.run_command == "dotnet run --no-launch-profile --urls http://0.0.0.0:8000"
 
 
-def test_empty_repo_falls_back_to_generic_http(tmp_path):
+def test_empty_repo_has_no_web_entry(tmp_path):
     info, logs = AIPlanner().plan(tmp_path, port=8000)
-    assert info.framework == "generic_http"
-    assert info.run_command == "python -m http.server 8000"
+    assert info.framework == "no_web_entry"
+    assert info.run_command is None  # a directory listing is never reported as the live app
     assert info.install_command is None
     assert info.entrypoint is None
     assert info.has_dockerfile is False
-    assert any("No custom server structure" in line for line in logs)
+    assert any("nothing to serve" in line for line in logs)
+
+
+def test_static_page_in_site_folder_is_served(tmp_path):
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "index.html").write_text("<h1>hi</h1>", encoding="utf-8")
+    info, _ = AIPlanner().plan(tmp_path, port=8000)
+    assert info.framework == "static_html"
+    assert info.run_command == "python -m http.server 8000 --directory site"
 
 
 @pytest.mark.parametrize("port", [1025, 5173, 65535])
@@ -60,10 +68,11 @@ def test_empty_repo_falls_back_to_generic_http(tmp_path):
     ({"index.html": ""}, "python -m http.server {port}"),
     ({"main.py": ""}, "python main.py --port {port}"),
     ({"Dockerfile": "FROM scratch"}, "docker run -p {port}:{port} repo_runner_app"),
-    ({}, "python -m http.server {port}"),
+    ({"site/index.html": ""}, "python -m http.server {port} --directory site"),
 ])
 def test_port_argument_is_reflected_in_run_command(tmp_path, port, files, expected_fragment):
     for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(text)
     info, _ = AIPlanner().plan(tmp_path, port=port)
     assert expected_fragment.format(port=port) in info.run_command

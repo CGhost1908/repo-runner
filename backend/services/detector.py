@@ -8,6 +8,7 @@ from backend.services.stack_info import (  # noqa: F401
     fix86_root_note,
 )
 from backend.services.detector_gae import gae_signal
+from backend.services.detector_native import native_signal
 from backend.services.detector_node import NodeInspectMixin
 from backend.services.detector_env import EnvScanMixin
 from backend.services.detector_ai import AiScanMixin
@@ -66,6 +67,10 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             return StackInfo(framework="gae_platform", is_standard=True, install_command=None, run_command=None,
                              has_dockerfile=(repo_dir / "Dockerfile").exists(),
                              detected_files=[f"gae: {gae_reason}"], services=[], env_vars=[])
+        native = native_signal(repo_dir)
+        if native:
+            return StackInfo(framework=native[0], is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=False, detected_files=[native[1]], services=[], env_vars=[])
         self._fix68_notes = []
         info = self._analyze_raw(repo_dir, port)
         fix86 = fix86_root_note(repo_dir)  # Fix #86: kök araç-yalnız requirements.txt atlandı notu

@@ -48,6 +48,8 @@ OUT_OF_SCOPE_REASONS: dict[str, str] = {
     "cli": "Kapsam dışı (cli): komut satırı aracı, uzun süre dinleyen bir HTTP sunucusu başlatmaz.",
     "browser_extension": "Kapsam dışı (browser_extension): tarayıcı eklentisi, yerel HTTP sunucusu olarak çalıştırılamaz.",
     "desktop": "Kapsam dışı (desktop): masaüstü uygulaması, web portu üzerinden çalıştırılamaz.",
+    "native": "Kapsam dışı (native): C/C++ programı veya kütüphanesi, web sunucusu yok.",
+    "no_web_entry": "Web uygulaması bulunamadı: sunucu giriş noktası ya da index.html yok.",
 }
 
 
