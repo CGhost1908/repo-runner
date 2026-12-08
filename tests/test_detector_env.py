@@ -1,5 +1,6 @@
 """Tests for EnvScanMixin (backend/services/detector_env.py)."""
 from backend.services.detector import StackDetector
+from backend.services.detector_env import _parse_env_value
 
 
 def test_env_example_reads_keys_and_default_values(tmp_path):
@@ -141,3 +142,86 @@ def test_skip_dirs_inside_repo_are_still_skipped_in_env_scan(tmp_path):
     keys = {v["key"] for v in StackDetector().scan_env_variables(tmp_path)}
 
     assert keys == {"APP_API_KEY"}
+
+
+def test_env_double_quoted_value_preserves_hash(tmp_path):
+    (tmp_path / ".env").write_text('DB_PASSWORD="my#secret#123"\n', encoding="utf-8")
+
+    vars_by_key = {v["key"]: v for v in StackDetector().scan_env_variables(tmp_path)}
+
+    assert vars_by_key["DB_PASSWORD"]["value"] == "my#secret#123"
+    assert vars_by_key["DB_PASSWORD"]["is_empty"] is False
+
+
+def test_env_example_single_quoted_value_preserves_hash_and_strips_trailing_comment(tmp_path):
+    (tmp_path / ".env.example").write_text("APP_COLOR='#ff00aa' # marka rengi\n", encoding="utf-8")
+
+    vars_by_key = {v["key"]: v for v in StackDetector().scan_env_variables(tmp_path)}
+
+    assert vars_by_key["APP_COLOR"]["default_value"] == "#ff00aa"
+    assert vars_by_key["APP_COLOR"]["is_empty"] is False
+
+
+def test_env_example_preserves_hash_fragment_in_quoted_url(tmp_path):
+    (tmp_path / ".env.example").write_text('CALLBACK_URL="https://example.com/#auth"\n', encoding="utf-8")
+
+    vars_by_key = {v["key"]: v for v in StackDetector().scan_env_variables(tmp_path)}
+
+    assert vars_by_key["CALLBACK_URL"]["default_value"] == "https://example.com/#auth"
+    assert vars_by_key["CALLBACK_URL"]["is_empty"] is False
+
+
+def test_unquoted_value_strips_inline_comment(tmp_path):
+    (tmp_path / ".env.example").write_text("API_URL=http://localhost:8000 # yerel\n", encoding="utf-8")
+
+    vars_by_key = {v["key"]: v for v in StackDetector().scan_env_variables(tmp_path)}
+
+    assert vars_by_key["API_URL"]["default_value"] == "http://localhost:8000"
+    assert vars_by_key["API_URL"]["is_empty"] is False
+
+
+def test_quoted_placeholder_still_marked_empty(tmp_path):
+    (tmp_path / ".env.example").write_text('OPENAI_API_KEY="your_api_key_here"\n', encoding="utf-8")
+
+    vars_by_key = {v["key"]: v for v in StackDetector().scan_env_variables(tmp_path)}
+
+    assert vars_by_key["OPENAI_API_KEY"]["default_value"] == ""
+    assert vars_by_key["OPENAI_API_KEY"]["is_empty"] is True
+
+
+def test_empty_quoted_value_marked_empty(tmp_path):
+    (tmp_path / ".env").write_text('SECRET_TOKEN=""\n', encoding="utf-8")
+
+    vars_by_key = {v["key"]: v for v in StackDetector().scan_env_variables(tmp_path)}
+
+    assert vars_by_key["SECRET_TOKEN"]["value"] == ""
+    assert vars_by_key["SECRET_TOKEN"]["is_empty"] is True
+
+
+def test_parse_env_value_double_quoted_with_hashes():
+    assert _parse_env_value('"my#secret#123"') == "my#secret#123"
+
+
+def test_parse_env_value_single_quoted_with_hashes():
+    assert _parse_env_value("'#ff00aa'") == "#ff00aa"
+
+
+def test_parse_env_value_strips_comment_after_closing_quote():
+    assert _parse_env_value('  "val#1" # inline comment') == "val#1"
+    assert _parse_env_value("  '#ff00aa' # marka rengi") == "#ff00aa"
+
+
+def test_parse_env_value_unclosed_quote_strips_leading_quote():
+    assert _parse_env_value('"unclosed#value') == "unclosed#value"
+    assert _parse_env_value("'unclosed#single") == "unclosed#single"
+
+
+def test_parse_env_value_empty_and_whitespace():
+    assert _parse_env_value("") == ""
+    assert _parse_env_value("   ") == ""
+    assert _parse_env_value('""') == ""
+    assert _parse_env_value("''") == ""
+
+
+def test_parse_env_value_unquoted_with_inline_comment():
+    assert _parse_env_value("http://localhost:8000 # yerel") == "http://localhost:8000"

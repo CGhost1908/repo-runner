@@ -8,6 +8,18 @@ from backend.services.stack_info import (  # noqa: F401
 )
 
 
+def _parse_env_value(raw: str) -> str:
+    """Parse a raw .env value, preserving '#' inside quotes and stripping trailing inline comments."""
+    s = (raw or "").lstrip()
+    if s and s[0] in ('"', "'"):
+        quote = s[0]
+        end = s.find(quote, 1)
+        if end != -1:
+            return s[1:end]
+        return s[1:]
+    return s.split("#", 1)[0].strip()
+
+
 class EnvScanMixin:
     def scan_env_variables(self, repo_dir: Path) -> List[dict]:
         """
@@ -50,7 +62,7 @@ class EnvScanMixin:
                             continue
                         m = env_line_re.match(clean)
                         if m:
-                            k, v = m.group(1), m.group(2).split("#")[0].strip().strip('"').strip("'")
+                            k, v = m.group(1), _parse_env_value(m.group(2))
                             if k not in IGNORED_KEYS and not _is_placeholder(v):
                                 existing_env[k] = v
                 except Exception:
@@ -95,7 +107,7 @@ class EnvScanMixin:
                                 continue
                             m = env_line_re.match(clean)
                             if m:
-                                k, v = m.group(1), m.group(2).split("#")[0].strip()
+                                k, v = m.group(1), _parse_env_value(m.group(2))
                                 _register_var(k, v, rel_label)
                     except Exception:
                         pass
