@@ -267,8 +267,7 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
     for d, m in manifests:
         is_root = d is repo_dir
         try:
-            lib_only = not is_root and not (_crate_bins(d, m) or m.get("bin")
-                                            or any((d / "src" / "bin").glob("*/main.rs")))  # zebrad: src/bin/<ad>/main.rs
+            lib_only = not is_root and not _crate_bins(d, m)  # Fix #69: tek yardimci ([[bin]], src/bin/<ad>/main.rs)
         except (OSError, TypeError, AttributeError):
             lib_only = False
         ws_deps = list(((m.get("workspace") or {}).get("dependencies") or {}).keys())
@@ -329,11 +328,31 @@ def _toml(path: Path) -> dict:
 
 
 def _crate_bins(crate_dir: Path, manifest: dict) -> list[str]:
+    """Crate'in binary adlari: [[bin]] name, src/main.rs (paket adi), src/bin/*.rs ve src/bin/<ad>/main.rs.
+
+    Fix #69 (zebra): `zebrad` yalniz src/bin/zebrad/main.rs bicimindeydi, gorulmuyordu. Kirik [[bin]] atlanir.
+    """
     pkg = manifest.get("package") or {}
-    bins = [b["name"] for b in manifest.get("bin") or [] if b.get("name")]
-    if (crate_dir / "src" / "main.rs").exists() and pkg.get("name") and pkg["name"] not in bins:
-        bins.append(pkg["name"])
-    bins += [f.stem for f in sorted((crate_dir / "src" / "bin").glob("*.rs")) if f.stem not in bins]
+    if not isinstance(pkg, dict):
+        pkg = {}
+    raw = manifest.get("bin")
+    bins: list[str] = []
+    claimed: set[str] = set()  # [[bin]] path'i: ayni dosyanin otomatik adi (clippy: cargo-clippy=src/main.rs) eklenmez
+    for b in raw if isinstance(raw, list) else []:
+        name = b.get("name") if isinstance(b, dict) else None
+        if isinstance(name, str) and name.strip() and name not in bins:
+            bins.append(name)
+            path = b.get("path")
+            if isinstance(path, str):
+                claimed.add(path.replace("\\", "/").lstrip("./"))
+    name = pkg.get("name")
+    if ((crate_dir / "src" / "main.rs").exists() and "src/main.rs" not in claimed
+            and isinstance(name, str) and name and name not in bins):
+        bins.append(name)
+    bin_dir = crate_dir / "src" / "bin"
+    found = [(f.stem, f"src/bin/{f.name}") for f in bin_dir.glob("*.rs")]
+    found += [(f.parent.name, f"src/bin/{f.parent.name}/main.rs") for f in bin_dir.glob("*/main.rs")]
+    bins += sorted({b for b, p in found if p not in claimed and b not in bins})
     return bins
 
 
@@ -354,20 +373,35 @@ def _cargo_run(repo_dir: Path) -> str:
         for d in sorted(repo_dir.glob(pattern)):
             if (d / "Cargo.toml").exists() and d.resolve() != repo_dir.resolve():
                 crates.append((d, _toml(d / "Cargo.toml")))
+    # Fix #69: kok [workspace] default-members (cargo'nun varsayilan uyeleri) secimde onceliklidir
+    default_dirs: set[Path] = set()
+    for pattern in (root.get("workspace") or {}).get("default-members") or []:
+        if isinstance(pattern, str) and pattern.strip():
+            try:
+                default_dirs.update(d.resolve() for d in repo_dir.glob(pattern))
+            except (ValueError, OSError):
+                continue
     candidates = []
     for crate_dir, manifest in crates:
-        name = (manifest.get("package") or {}).get("name")
+        mpkg = manifest.get("package") or {}
+        name = mpkg.get("name")
+        default_run = mpkg.get("default-run") if isinstance(mpkg.get("default-run"), str) else None
+        is_default = crate_dir.resolve() in default_dirs
         deps = " ".join((manifest.get("dependencies") or {}).keys())
         web = any(re.search(rf"(^|\s){re.escape(w)}(\s|$)", deps) for w in RUST_WEB_DEPS)
         for b in _crate_bins(crate_dir, manifest):
             low = b.lower()
             score = 3 * web + sum(h in low for h in SERVER_HINTS) - 2 * sum(h in low for h in NON_SERVER_HINTS)
-            candidates.append((score, name, b))
+            # Fix #69 puan demeti: (kok default-members uyesi, sunucu puani, uyenin default-run binary'si,
+            # paket adiyla ayni ad). Uye default-run'i yalniz kendi binary'leri arasinda secer; workspace'te
+            # uyeyi one cikarmaz (olo-toolgate: istemci uyesinde default-run var, sunucu gateway kalmali, Fix #31).
+            candidates.append(((is_default, score, default_run == b, b == name), name or "", b))
     if len(candidates) <= 1 and pkg:
         return "cargo run"
     if not candidates:
         return "cargo run"
-    score, crate, binary = max(candidates, key=lambda c: c[0])
+    # esitlikte alfabetik (uye, binary) sirasi: max() siralanmis listede ilk en buyugu dondurur
+    key, crate, binary = max(sorted(candidates, key=lambda c: (c[1], c[2])), key=lambda c: c[0])
     return f"cargo run -p {crate} --bin {binary}" if crate else f"cargo run --bin {binary}"
 
 
