@@ -236,6 +236,74 @@ _RUST_SERVER_CODE = re.compile(
 _RUST_DRIVER_CODE = re.compile(
     r"(?:\bextern\s+crate\s+rustc_driver\b|\buse\s+rustc_driver\b|\brustc_driver::)"
 )
+# Fix #71: dinleyen sunucu dongusu / servis cagrisi; varsa port yoklamasi istisnasi uygulanmaz
+_RUST_LISTEN_LOOP = re.compile(r"\baccept\s*\(|\bincoming\s*\(|\bserve\s*\(|HttpServer|hyper::Server")
+
+
+def _rust_bind_call_end(text: str, start: int) -> Optional[int]:
+    """`TcpListener::bind(` cagrisinin kapanan parantezinden sonraki indeks; dengesizse None."""
+    i = text.find("(", start)
+    if i < 0 or text[start:i].strip() != "TcpListener::bind":
+        return None
+    depth, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return None
+
+
+def _rust_bind_is_probe(text: str, m: "re.Match[str]") -> bool:
+    """Fix #71: bind sonucu yalniz `.is_err()`/`.is_ok()`, `if let Err(..) =` ya da `match .. Err` ile
+    denetleniyorsa (port musaitlik yoklamasi) True. Emin olunamayan her bicim False (sunucu sayilir)."""
+    end = _rust_bind_call_end(text, m.start())
+    if end is None:
+        return False
+    rest = text[end:]
+    if re.match(r"\s*(?:\.await\s*)?\.is_(?:err|ok)\s*\(\s*\)", rest):
+        return True
+    pre = re.sub(r"(?:\w+::)*$", "", text[:m.start()])
+    if re.search(r"\bif\s+let\s+Err\s*\([^()]*\)\s*=\s*$", pre):
+        return True
+    if re.search(r"\bmatch\s+$", pre):
+        return bool(re.match(r"\s*(?:\.await\s*)?\{", rest)) and "Err" in rest[:2000]
+    let = re.search(r"\blet\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=;]*)?=\s*$", pre)
+    semi = re.match(r"\s*(?:\.await\s*)?;", rest)
+    if not let or not semi or let.group(1) == "_" or let.group(1).startswith("_"):
+        return False
+    name = let.group(1)
+    after = end + semi.end()
+    uses = list(re.finditer(rf"\b{re.escape(name)}\b", text[after:]))
+    if not uses:
+        return False
+    for u in uses:
+        p = after + u.start()
+        if re.match(rf"{re.escape(name)}\s*\.\s*is_(?:err|ok)\s*\(\s*\)", text[p:]):
+            continue
+        if re.search(r"(?:\bif\s+let\s+Err\s*\([^()]*\)\s*=\s*|\bmatch\s+)$", text[:p]):
+            continue
+        return False
+    return True
+
+
+def _rust_file_is_port_probe(text: str) -> bool:
+    """Fix #71: dosyadaki tum sunucu kalibi eslesmeleri port yoklamasi bicimindeki TcpListener::bind ise True."""
+    if _RUST_LISTEN_LOOP.search(text):
+        return False
+    matches = list(_RUST_SERVER_CODE.finditer(text))
+    return bool(matches) and all(
+        mm.group(0) == "TcpListener::bind" and _rust_bind_is_probe(text, mm) for mm in matches)
+
+
 SERVER_HINTS = ("server", "api", "gateway", "web", "daemon", "service", "backend", "proxy", "app")
 NON_SERVER_HINTS = ("client", "cli", "tool", "bench", "example", "test", "migrat", "gen", "admin")
 
@@ -270,6 +338,7 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
     has_rustc_driver = False
     bins: list[str] = []
     skipped: list[str] = []
+    lib_only_dirs: list[Path] = []  # Fix #71: .rs taramasinda uye siniri
     for d, m in manifests:
         is_root = d is repo_dir
         try:
@@ -278,6 +347,8 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
             lib_only = not is_root and not crate_bins
         except (OSError, TypeError, AttributeError):
             lib_only = False
+        if lib_only:
+            lib_only_dirs.append(d)
         ws_deps = list(((m.get("workspace") or {}).get("dependencies") or {}).keys())
         for dep in list((m.get("dependencies") or {}).keys()) + ws_deps:
             norm = dep.lower().replace("_", "-")
@@ -304,6 +375,8 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
         if re.search(r"^\s*EXPOSE\b", df_text, re.M | re.I):
             return None
 
+    member_dirs_all = [d for d, _ in manifests if d is not repo_dir]
+    fix71: list[str] = []
     scanned = 0
     for f in sorted(repo_dir.rglob("*.rs")):
         if scanned >= 40:
@@ -318,8 +391,21 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
                 text = fh.read(100_000)
         except OSError:
             continue
-        if _RUST_SERVER_CODE.search(text):
-            return None
+        hit = _RUST_SERVER_CODE.search(text)
+        if hit:
+            # Fix #71: dosya en derin uyeye eslenir; binary uretmeyen workspace uyesinin dinleme kodu ve
+            # yalniz port musaitlik yoklamasi olan TcpListener::bind sunucu sinyali sayilmaz.
+            owners = [d for d in member_dirs_all if f.is_relative_to(d)]
+            owner = max(owners, key=lambda d: len(d.parts)) if owners else None
+            rel = f.relative_to(repo_dir).as_posix()
+            if owner is not None and owner in lib_only_dirs:
+                fix71.append(f"Fix #71: {rel} içindeki {hit.group(0)} yalnız kütüphane üyesi kodu, "
+                             f"sunucu sinyali sayılmadı")
+            elif _rust_file_is_port_probe(text):
+                fix71.append(f"Fix #71: {rel} içindeki TcpListener::bind yalnız port müsaitlik denetimi, "
+                             f"sunucu sinyali sayılmadı")
+            else:
+                return None
         if _RUST_DRIVER_CODE.search(text):
             has_rustc_driver = True
 
@@ -333,6 +419,8 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
     if skipped:  # Fix #67: atlanan sunucu bagimliligi CLI gerekcesine not olarak eklenir (detected_files)
         reason += "; " + "; ".join(
             f"Fix #67: yalnız kütüphane üyesindeki sunucu bağımlılığı ({w}) CLI kararını ezmedi" for w in skipped)
+    if fix71:  # Fix #71: en cok 5 not
+        reason += "; " + "; ".join(fix71[:5]) + (f"; Fix #71: +{len(fix71) - 5} dosya daha" if len(fix71) > 5 else "")
     return reason
 
 
