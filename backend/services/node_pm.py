@@ -1,9 +1,12 @@
 """Node package-manager selection: honour the repo's lockfile / packageManager field instead of always npm."""
 import json
+import logging
 import os
 import re
 import shutil
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 WIN_SHIMS = ("npm", "npx", "yarn", "pnpm", "corepack")
 
@@ -113,18 +116,46 @@ def expand_chained_script(run: str, pkg_json: Path) -> str:
     return f"{head.strip()} && {last.strip()} -- {m.group(2)}"
 
 
+def _container_workdir(working_dir) -> str:
+    """Fix #104: POSIX path under /app; prefix/suffix removal only (`.storybook`, `web.` kept), `..` rejected."""
+    wd = str(working_dir or "").replace("\\", "/")
+    while wd.startswith("./"):
+        wd = wd[2:]
+    wd = wd.rstrip("/")
+    if wd == "." or ".." in wd.split("/"):
+        return ""
+    return wd
+
+
+def _pnpm_prep(major: int) -> str:
+    """Fix #104: official node:<major> images ship npm + yarn but not pnpm."""
+    # >=16: corepack enable | <=10: pnpm@5 | 11-13: pnpm@6 | 14-15: pnpm@7 (newest pnpm that runs on that Node)
+    if major >= 16:
+        prep = "corepack enable && "
+    elif major <= 10:
+        prep = "npm i -g pnpm@5 && "
+    elif major <= 13:
+        prep = "npm i -g pnpm@6 && "
+    else:
+        prep = "npm i -g pnpm@7 && "
+    logger.info("node:%s konteynerinde pnpm hazirligi: %s", major, prep.rstrip(" &"))
+    return prep
+
+
 def containerize_node_service(svc: dict, repo_dir: Path, major: int) -> dict:
     """Run install + dev server inside node:<major>; node_modules is rebuilt once for Linux (marker file)."""
     import re
     port = svc["port"]
-    wd = (svc.get("working_dir") or ".").strip("./") or ""
+    wd = _container_workdir(svc.get("working_dir"))
     run = re.sub(r"^(?:[A-Z_]+=\S+\s+)+", "", svc.get("run_command") or "npm start")
     install = svc.get("install_command") or "npm install"
     run = expand_chained_script(run, repo_dir / wd / "package.json")
-    if "run dev" in run and "--host" not in run and " -H " not in run:
+    # Fix #104: `{pm} dev` (Fix #87) and `{pm} run dev` both; start/serve untouched
+    if re.search(r"\b(?:run\s+)?dev\b", run) and "--host" not in run and " -H " not in run:
         # dev servers bind localhost by default: unreachable through the container port mapping
         run += " -H 0.0.0.0" if svc.get("framework") == "nextjs" else " --host 0.0.0.0"
-    script = (f"[ -f node_modules/.rr_linux ] || (rm -rf node_modules && {install} && touch node_modules/.rr_linux)"
+    prep = _pnpm_prep(major) if install.startswith("pnpm") or run.startswith("pnpm") else ""
+    script = (f"{prep}[ -f node_modules/.rr_linux ] || (rm -rf node_modules && {install} && touch node_modules/.rr_linux)"
               f" && {run}")
     name = "rr_" + re.sub(r"[^a-z0-9]", "", f"{repo_dir.name}{wd}".lower())[:30] + f"_{port}"
     mount = repo_dir.resolve().as_posix()
