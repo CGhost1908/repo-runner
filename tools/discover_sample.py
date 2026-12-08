@@ -23,6 +23,7 @@ from backend.config import get_settings
 from backend.services.detector import StackDetector
 from backend.services.discovery import DiscoveryError, RateLimitedError, search_good_first_issues
 from backend.services.polyglot import analyze_polyglot
+from backend.services.repo_manager import _disk_error_detail, classify_disk_error
 
 MAX_REPOS = 5
 CLONE_TIMEOUT_S = 120
@@ -68,6 +69,9 @@ def _clone_repo(url: str, dest: Path, timeout_s: float) -> Optional[str]:
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or "").strip().splitlines()
         tail = err[-1][:200] if err else f"exit {proc.returncode}"
+        # Fix #83: separate disk-full from network/limit environmental failures
+        if classify_disk_error(proc.stderr or proc.stdout or ""):
+            return f"ortamsal (disk): {_disk_error_detail(proc.stderr or proc.stdout or '')}"
         return f"git clone failed: {tail}"
     return None
 

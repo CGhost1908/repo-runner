@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import threading
 from pathlib import Path
+from typing import Optional
 from backend.config import Settings
 from backend.models import RunRequest
 from backend.services.project_meta import ProjectMetaManager
@@ -12,6 +13,45 @@ _GIT_CLONE_TIMEOUT = 600  # Fix #49 git clone timeout (s)
 _CLONE_LOCK_TIMEOUT = _GIT_CLONE_TIMEOUT  # must be >= the git timeout
 _CLONE_LOCKS: dict[str, threading.Lock] = {}
 _CLONE_LOCKS_GUARD = threading.Lock()
+
+# Fix #83: disk-full clone errors get a Turkish environmental message + a free-space pre-check
+DISK_FULL_MESSAGE = (
+    "Ortamsal: disk alanı yetersiz (No space left on device); "
+    "çalışma klasörünün bulunduğu sürücüde yer açıp tekrar deneyin."
+)
+_DISK_MARKERS = ("no space left on device", "enospc", "there is not enough space on the disk", "disk full")
+_GIT_RESTORE_HINT = "git restore --source=head :/"
+
+
+def _env_min_free_mb(default: int = 300) -> int:
+    try:
+        return max(0, int(os.environ.get("REPO_RUNNER_MIN_FREE_MB", default)))
+    except (TypeError, ValueError):
+        return default
+
+
+REPO_RUNNER_MIN_FREE_MB = _env_min_free_mb()
+
+
+def _is_disk_line(line: str) -> bool:
+    low = line.lower()
+    return any(m in low for m in _DISK_MARKERS) or "unable to write" in low or "write error" in low
+
+
+def classify_disk_error(stderr: str) -> Optional[str]:
+    """Return the Turkish disk-full message if git/OS stderr indicates a full disk, else None."""
+    low = (stderr or "").lower()
+    if any(m in low for m in _DISK_MARKERS):
+        return DISK_FULL_MESSAGE
+    if ("unable to write" in low or "write error" in low) and _GIT_RESTORE_HINT in low:
+        return DISK_FULL_MESSAGE
+    return None
+
+
+def _disk_error_detail(stderr: str, limit: int = 200) -> str:
+    lines = [ln.strip() for ln in (stderr or "").splitlines() if ln.strip()]
+    pick = next((ln for ln in lines if _is_disk_line(ln)), lines[0] if lines else "")
+    return pick[:limit]
 
 
 def clone_lock_for(path) -> threading.Lock:
@@ -81,6 +121,16 @@ class RepoManager:
         finally:
             lock.release()
 
+    def _check_free_space(self) -> None:
+        # Env is re-read so REPO_RUNNER_MIN_FREE_MB takes effect without a restart
+        min_mb = _env_min_free_mb(REPO_RUNNER_MIN_FREE_MB)
+        try:
+            free_mb = shutil.disk_usage(self.settings.workspace_dir).free / (1024 * 1024)
+        except OSError:
+            return  # cannot measure (missing dir, odd FS): let git try
+        if free_mb < min_mb:
+            raise RuntimeError(f"{DISK_FULL_MESSAGE} ({free_mb:.0f} MB boş, eşik {min_mb} MB)")
+
     def _clone_locked(self, repo_url: str, repo_name: str, repo_owner: str, clean_url: str, target_dir: Path) -> Path:
         if target_dir.exists():
             existing_meta = ProjectMetaManager.get_meta(target_dir)
@@ -95,6 +145,9 @@ class RepoManager:
             ProjectMetaManager.get_meta(target_dir)
             return target_dir
 
+        # Fix #83: do not start a clone that will fail half-way on a nearly full drive
+        self._check_free_space()
+
         # A dir without .git is a leftover of an interrupted clone (or got a stray meta file): reset it
         if target_dir.exists() and {p.name for p in target_dir.iterdir()} <= {".repo-runner-meta.json"}:
             shutil.rmtree(target_dir, ignore_errors=True)
@@ -107,6 +160,9 @@ class RepoManager:
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"Git clone timed out after {_GIT_CLONE_TIMEOUT}s") from None
         if result.returncode != 0:
+            stderr = result.stderr or ""
+            if classify_disk_error(stderr):
+                raise RuntimeError(f"{DISK_FULL_MESSAGE} ({_disk_error_detail(stderr)})")
             raise RuntimeError(f"Git clone failed: {result.stderr.strip()}")
 
         # Initialize and save metadata
