@@ -80,6 +80,7 @@ export function Terminal({ logs, onClear, onCopy }) {
   };
 
   const getLineClass = (text) => {
+    if (text.includes("[HINT]")) return "line-hint";
     if (text.includes("--> Step") || text.startsWith("$ ") || text.includes("[INFO]")) return "line-info";
     if (text.includes("[SUCCESS]") || text.includes("[OK]") || text.includes("live at") || text.includes("Success") || text.includes("✅")) return "line-success";
     if (text.includes("[WARN]") || text.includes("[RETRY]") || text.includes("WARNING") || text.includes("⚠️")) return "line-warning";

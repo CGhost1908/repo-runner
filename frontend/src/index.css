@@ -925,6 +925,7 @@ input[type="number"] {
 .line-info { color: var(--color-cyan); }
 .line-success { color: var(--color-emerald); }
 .line-warning { color: var(--color-amber); }
+.line-hint { color: var(--color-amber); font-weight: 600; }
 .line-error { color: var(--color-rose); }
 
 .terminal-box {

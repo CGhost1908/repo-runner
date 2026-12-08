@@ -660,7 +660,13 @@ export function Runner({ setIsLive }) {
           <strong style={{ fontSize: "0.85rem", color: "#fff" }}>Uyarılar</strong>
           <ul style={{ margin: 0, paddingLeft: "18px", display: "grid", gap: "4px", fontSize: "0.82rem", color: "var(--text-muted)" }}>
             {hints.map((h, idx) => (
-              <li key={idx}>{h.text}</li>
+              h.kind === "env" ? (
+                <li key={idx} className="hint-env" style={{ color: "var(--color-amber)" }}>
+                  <strong>Ortam:</strong> {h.text}
+                </li>
+              ) : (
+                <li key={idx}>{h.text}</li>
+              )
             ))}
           </ul>
         </div>

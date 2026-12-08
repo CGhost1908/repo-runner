@@ -2,6 +2,8 @@ const MAX_HINT_LEN = 300;
 const INIT_PREFIX = "README init adımı";
 const OOM_PREFIX = "Ortamsal (bellek)";
 const SECURITY_PREFIX = "Güvenlik:";
+// Fix #85: environmental (disk / Docker / clone lock) messages; prefix match only.
+const ENV_PREFIXES = ["Ortamsal:", "Ortamsal ("];
 
 function clip(text) {
   return text.length > MAX_HINT_LEN ? text.slice(0, MAX_HINT_LEN) : text;
@@ -20,10 +22,10 @@ function stripLogPrefix(line) {
 }
 
 /**
- * Extract actionable user-facing hints (init notes, OOM, security) from detect analysis and run state.
+ * Extract actionable user-facing hints (init notes, OOM, security, environmental) from detect analysis and run state.
  * @param {object|null|undefined} analysis
  * @param {object|null|undefined} runState
- * @returns {Array<{kind: 'init'|'oom'|'security'|'info', text: string}>}
+ * @returns {Array<{kind: 'init'|'oom'|'security'|'env'|'info', text: string}>}
  */
 export function runHints(analysis, runState) {
   if (!analysis && !runState) return [];
@@ -65,6 +67,8 @@ export function runHints(analysis, runState) {
     for (const s of candidates) {
       if (s.startsWith(OOM_PREFIX)) {
         push("oom", s);
+      } else if (ENV_PREFIXES.some((p) => s.startsWith(p))) {
+        push("env", s);
       } else if (s.startsWith(SECURITY_PREFIX)) {
         push("security", s);
       }
