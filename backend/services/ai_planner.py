@@ -1,5 +1,6 @@
 from pathlib import Path
 from backend.services.detector import StackInfo
+from backend.services.stack_info import REPO_SKIP_DIRS, iter_repo_files
 
 STATIC_PAGE_DIRS = ("site", "docs", "public", "www", "web", "dist", "build")
 
@@ -21,10 +22,9 @@ class AIPlanner:
             decision_logs.append("📄 README.md analyzed.")
 
         # Check .NET (C# / F# / ASP.NET Core)
-        csproj_files = [
-            p for p in repo_dir.rglob("*.csproj")
-            if not any(pt.lower() in ("test", "tests", "bin", "obj", ".git") for pt in p.relative_to(repo_dir).parts)
-        ]
+        csproj_files = list(
+            iter_repo_files(repo_dir, (".csproj",), skip_dirs=REPO_SKIP_DIRS | {"test"})
+        )
         if csproj_files or list(repo_dir.glob("*.sln")):
             target_proj = csproj_files[0].relative_to(repo_dir).as_posix() if csproj_files else "."
             decision_logs.append(f"✨ [AI Diagnosis] .NET / ASP.NET Core project detected ({target_proj}).")

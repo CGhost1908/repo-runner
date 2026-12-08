@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import Optional, List
 
 from backend.services.stack_info import (  # noqa: F401
-    PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, read_text_any,
+    PY_PROJECT_FILES, PY_SERVICE_DIRS, REPO_SKIP_DIRS, StackInfo,
+    find_python_service_dir, find_requirements, iter_repo_files, read_text_any,
 )
 
 _FIX75_NOTE = "Fix #75: giriş dosyası yok ve Python CLI/paket betiği var; hayalet fastapi/flask komutu üretilmedi"
@@ -305,19 +306,15 @@ class LanguageAnalyzeMixin:
         found_markers: List[str],
         detected_env_vars: List[dict]
     ) -> Optional[StackInfo]:
-        skip_dirs = {".git", "node_modules", "bin", "obj", ".venv", "venv", "dist", "build"}
+        skip_dirs = REPO_SKIP_DIRS - {"docs", "tests"}
         proj_files: List[Path] = []
-        for ext in ("*.csproj", "*.fsproj", "*.vbproj"):
-            try:
-                for p in repo_dir.rglob(ext):
-                    rel_parts = p.relative_to(repo_dir).parts
-                    if len(rel_parts) > 5:
-                        continue
-                    if {part.lower() for part in rel_parts} & skip_dirs:
-                        continue
-                    proj_files.append(p)
-            except Exception:
-                pass
+        try:
+            for p in iter_repo_files(repo_dir, (".csproj", ".fsproj", ".vbproj"), skip_dirs=skip_dirs):
+                if len(p.relative_to(repo_dir).parts) > 5:
+                    continue
+                proj_files.append(p)
+        except Exception:
+            pass
 
         # Fix #68: docs/examples/samples/demo altındaki proje dosyaları düşük öncelikli; kökte başka bir
         # ekosistem işareti varsa birincil hedef olamaz (relatedb/relate: docs/api/dotnet/examples/*.csproj

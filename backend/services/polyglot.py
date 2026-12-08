@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Optional
 
 from backend.services.detector import StackInfo
+from backend.services.stack_info import REPO_SKIP_DIRS, iter_repo_files
 
 SOURCE_EXTS = {".go", ".rs", ".java", ".kt", ".rb", ".php", ".ts", ".js", ".py", ".yml", ".yaml", ".toml", ".properties", ".env"}
-SKIP_DIRS = {".git", "node_modules", "target", "vendor", "dist", "build", ".venv", "bin", "obj", "test", "tests"}
+SKIP_DIRS = REPO_SKIP_DIRS | {"test"}
 PORT_PATTERN = re.compile(
     r"""(?:listen|bind|addr|address|port|serve|run|EXPOSE)[^\n]{0,40}?[:=\s"'(](\d{4,5})\b""",
     re.IGNORECASE,
@@ -38,15 +39,7 @@ def infer_app_port(repo_dir: Path) -> Optional[int]:
             if needle in bases:
                 return base_port
     counts: Counter = Counter()
-    scanned = 0
-    for f in repo_dir.rglob("*"):
-        if scanned >= MAX_SCAN_FILES:
-            break
-        if f.suffix.lower() not in SOURCE_EXTS or not f.is_file():
-            continue
-        if {p.lower() for p in f.relative_to(repo_dir).parts[:-1]} & SKIP_DIRS:
-            continue
-        scanned += 1
+    for f in iter_repo_files(repo_dir, tuple(SOURCE_EXTS), max_files=MAX_SCAN_FILES, skip_dirs=SKIP_DIRS):
         try:
             text = f.read_text(encoding="utf-8", errors="ignore")[:50000]
         except OSError:
@@ -148,12 +141,10 @@ def _go_cli_reason(repo_dir: Path) -> Optional[str]:
             return None
 
     scanned = 0
-    for f in sorted(repo_dir.rglob("*.go")):
+    for f in iter_repo_files(repo_dir, (".go",), skip_dirs=SKIP_DIRS):
         if scanned >= 40:
             break
-        if f.name.endswith("_test.go") or not f.is_file():
-            continue
-        if {p.lower() for p in f.relative_to(repo_dir).parts[:-1]} & SKIP_DIRS:
+        if f.name.endswith("_test.go"):
             continue
         scanned += 1
         try:
@@ -233,14 +224,12 @@ _IMPORT_COMMENT = re.compile(r'^package\s+\w+\s*//\s*import\s+"([^"]+)"', re.M)
 
 def infer_go_module_path(repo_dir: Path) -> str:
     """go.mod'suz (dep/glide donemi) repo icin modul yolu: import yorumu > Gopkg/glide adi > git origin > klasor adi."""
-    scanned = 0
-    for f in sorted(repo_dir.rglob("*.go")):
-        if scanned >= 100:
-            break
-        if {p.lower() for p in f.relative_to(repo_dir).parts[:-1]} & {"vendor", "node_modules", ".git"}:
+    for f in iter_repo_files(repo_dir, (".go",), max_files=100, skip_dirs=SKIP_DIRS):
+        try:
+            text = f.read_text(encoding="utf-8", errors="ignore")[:5000]
+        except OSError:
             continue
-        scanned += 1
-        m = _IMPORT_COMMENT.search(f.read_text(encoding="utf-8", errors="ignore")[:5000])
+        m = _IMPORT_COMMENT.search(text)
         if m:
             return m.group(1)
     for name, pattern in (("Gopkg.toml", r'^\s*name\s*=\s*"([^"]+)"'), ("glide.yaml", r"^package:\s*(\S+)")):
@@ -452,15 +441,7 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
 
     member_dirs_all = [d for d, _ in manifests if d is not repo_dir]
     fix71: list[str] = []
-    scanned = 0
-    for f in sorted(repo_dir.rglob("*.rs")):
-        if scanned >= 40:
-            break
-        if not f.is_file():
-            continue
-        if {p.lower() for p in f.relative_to(repo_dir).parts[:-1]} & SKIP_DIRS:
-            continue
-        scanned += 1
+    for f in iter_repo_files(repo_dir, (".rs",), max_files=40, skip_dirs=SKIP_DIRS):
         try:
             with f.open("r", encoding="utf-8", errors="ignore") as fh:
                 text = fh.read(100_000)

@@ -11,6 +11,7 @@ from typing import Callable, Optional
 from backend.services import path_guard
 from backend.services.node_pm import resolve_node_cmd
 from backend.services.process_runner import UnsafeShimArgsError, _shim_char_label, unsafe_shim_args
+from backend.services.stack_info import REPO_SKIP_DIRS, iter_repo_files
 
 # Repos touched more recently than this already match today's package versions
 TEMPORAL_MIN_AGE_DAYS = 120
@@ -469,14 +470,7 @@ class EnvManager:
         import ast
 
         try:
-            for py_file in repo_dir.rglob("*.py"):
-                try:
-                    parts = py_file.relative_to(repo_dir).parts
-                except ValueError:
-                    parts = py_file.parts
-                parts_lower = {p.lower() for p in parts}
-                if parts_lower & {".venv", "venv", "env", "node_modules", "__pycache__", ".git", "tests"}:
-                    continue
+            for py_file in iter_repo_files(repo_dir, (".py",), skip_dirs=REPO_SKIP_DIRS | {"env"}):
                 content = py_file.read_text(encoding="utf-8", errors="ignore")
                 try:
                     tree = ast.parse(content)
