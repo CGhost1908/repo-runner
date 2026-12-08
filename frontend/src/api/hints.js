@@ -4,6 +4,9 @@ const OOM_PREFIX = "Ortamsal (bellek)";
 const SECURITY_PREFIX = "Güvenlik:";
 // Fix #85: environmental (disk / Docker / clone lock) messages; prefix match only.
 const ENV_PREFIXES = ["Ortamsal:", "Ortamsal ("];
+// Fix #100: out-of-scope (Fix #99) and required-arg usage (Fix #34) messages; prefix match only.
+const SCOPE_PREFIXES = ["Kapsam dışı (", "Kapsam dışı:"];
+const USAGE_PREFIX = "Uygulama zorunlu bir argüman bekliyor";
 
 function clip(text) {
   return text.length > MAX_HINT_LEN ? text.slice(0, MAX_HINT_LEN) : text;
@@ -22,10 +25,10 @@ function stripLogPrefix(line) {
 }
 
 /**
- * Extract actionable user-facing hints (init notes, OOM, security, environmental) from detect analysis and run state.
+ * Extract actionable user-facing hints (init notes, OOM, security, environmental, scope, usage) from detect analysis and run state.
  * @param {object|null|undefined} analysis
  * @param {object|null|undefined} runState
- * @returns {Array<{kind: 'init'|'oom'|'security'|'env'|'info', text: string}>}
+ * @returns {Array<{kind: 'init'|'oom'|'security'|'env'|'scope'|'usage'|'info', text: string}>}
  */
 export function runHints(analysis, runState) {
   if (!analysis && !runState) return [];
@@ -71,6 +74,10 @@ export function runHints(analysis, runState) {
         push("env", s);
       } else if (s.startsWith(SECURITY_PREFIX)) {
         push("security", s);
+      } else if (SCOPE_PREFIXES.some((p) => s.startsWith(p))) {
+        push("scope", s);
+      } else if (s.startsWith(USAGE_PREFIX)) {
+        push("usage", s);
       }
     }
   }

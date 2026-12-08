@@ -645,6 +645,11 @@ export function Runner({ setIsLive }) {
   const isLaunchBlocked =
     enabledServices.length === 0 || hasInvalidPorts || hasDuplicatePorts || occupiedServicePorts.length > 0;
   const hints = runHints(blueprint, { status, logs });
+  const HINT_META = {
+    env: { className: "hint-env", color: "var(--color-amber)", label: "Ortam" },
+    scope: { className: "hint-scope", color: "var(--color-rose)", label: "Kapsam Dışı" },
+    usage: { className: "hint-usage", color: "var(--color-cyan)", label: "Kullanım" },
+  };
 
   return (
     <div className="page-view active">
@@ -659,15 +664,16 @@ export function Runner({ setIsLive }) {
         >
           <strong style={{ fontSize: "0.85rem", color: "#fff" }}>Uyarılar</strong>
           <ul style={{ margin: 0, paddingLeft: "18px", display: "grid", gap: "4px", fontSize: "0.82rem", color: "var(--text-muted)" }}>
-            {hints.map((h, idx) => (
-              h.kind === "env" ? (
-                <li key={idx} className="hint-env" style={{ color: "var(--color-amber)" }}>
-                  <strong>Ortam:</strong> {h.text}
+            {hints.map((h, idx) => {
+              const meta = HINT_META[h.kind];
+              return meta ? (
+                <li key={idx} className={meta.className} style={{ color: meta.color }}>
+                  <strong>{meta.label}:</strong> {h.text}
                 </li>
               ) : (
                 <li key={idx}>{h.text}</li>
-              )
-            ))}
+              );
+            })}
           </ul>
         </div>
       )}
