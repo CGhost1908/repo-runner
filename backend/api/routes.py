@@ -387,12 +387,13 @@ def _prepare_python_cmd_and_env(
     # Quoted args (docker ... sh -c "a && b") need shell-style splitting; plain split keeps Windows backslashes
     cmd = shlex.split(raw_cmd_str.strip()) if '"' in raw_cmd_str else raw_cmd_str.strip().split()
     if cmd:
+        head = cmd[0].lower()
         # Auto-inject --app for flask if entrypoint is in a subfolder (e.g. src/app.py) and --app wasn't specified
-        if cmd[0] == "flask" and "--app" not in cmd and entrypoint:
+        if head == "flask" and "--app" not in cmd and entrypoint:
             cmd = ["flask", "--app", entrypoint] + cmd[1:]
-        if cmd[0] in ("uvicorn", "flask", "streamlit"):
-            cmd = [py_exec, "-m", cmd[0]] + cmd[1:]
-        elif cmd[0] == "python":
+        if head in ("uvicorn", "flask", "streamlit"):
+            cmd = [py_exec, "-m", head] + cmd[1:]
+        elif head in ("python", "python3", "py"):
             cmd[0] = py_exec
 
     py_paths = [str(target_dir.resolve()), str(svc_dir.resolve())]

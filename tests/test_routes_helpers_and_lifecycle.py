@@ -328,6 +328,94 @@ def test_prepare_python_cmd_merges_env_and_pythonpath(monkeypatch, tmp_path):
     ]
 
 
+def _setup_venv_py(monkeypatch, venv_dir: Path) -> Path:
+    venv_py = venv_dir / ".venv" / "python.exe"
+    venv_py.parent.mkdir(parents=True, exist_ok=True)
+    venv_py.write_text("", encoding="utf-8")
+    monkeypatch.setattr(routes.env_manager, "get_python_bin", lambda _d: venv_py)
+    return venv_py
+
+
+def test_prepare_python_cmd_python3_uses_venv(monkeypatch, tmp_path):
+    venv_py = _setup_venv_py(monkeypatch, tmp_path)
+    cmd, _ = routes._prepare_python_cmd_and_env("python3 app.py", tmp_path, tmp_path, None, {})
+    assert cmd == [str(venv_py), "app.py"]
+
+
+def test_prepare_python_cmd_python3_module_uvicorn_uses_venv(monkeypatch, tmp_path):
+    venv_py = _setup_venv_py(monkeypatch, tmp_path)
+    cmd, _ = routes._prepare_python_cmd_and_env(
+        "python3 -m uvicorn main:app --port 8000", tmp_path, tmp_path, None, {}
+    )
+    assert cmd == [str(venv_py), "-m", "uvicorn", "main:app", "--port", "8000"]
+
+
+def test_prepare_python_cmd_py_launcher_uses_venv(monkeypatch, tmp_path):
+    venv_py = _setup_venv_py(monkeypatch, tmp_path)
+    cmd, _ = routes._prepare_python_cmd_and_env(
+        "py manage.py runserver 0.0.0.0:8000", tmp_path, tmp_path, None, {}
+    )
+    assert cmd == [str(venv_py), "manage.py", "runserver", "0.0.0.0:8000"]
+
+
+def test_prepare_python_cmd_case_insensitive_python_uses_venv(monkeypatch, tmp_path):
+    venv_py = _setup_venv_py(monkeypatch, tmp_path)
+    cmd, _ = routes._prepare_python_cmd_and_env("PYTHON app.py", tmp_path, tmp_path, None, {})
+    assert cmd == [str(venv_py), "app.py"]
+
+
+def test_prepare_python_cmd_case_insensitive_flask_injects_app_and_venv(monkeypatch, tmp_path):
+    venv_py = _setup_venv_py(monkeypatch, tmp_path)
+    cmd, _ = routes._prepare_python_cmd_and_env(
+        "Flask run --port 5000", tmp_path, tmp_path, "src/app.py", {}
+    )
+    assert cmd == [str(venv_py), "-m", "flask", "--app", "src/app.py", "run", "--port", "5000"]
+
+
+def test_prepare_python_cmd_python3_falls_back_to_target_venv(monkeypatch, tmp_path):
+    target_dir = tmp_path / "repo"
+    svc_dir = target_dir / "backend"
+    svc_dir.mkdir(parents=True)
+    svc_py = svc_dir / ".venv" / "python.exe"
+    target_py = target_dir / ".venv" / "python.exe"
+    target_py.parent.mkdir(parents=True)
+    target_py.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(
+        routes.env_manager,
+        "get_python_bin",
+        lambda d: svc_py if Path(d) == svc_dir else target_py,
+    )
+
+    cmd, _ = routes._prepare_python_cmd_and_env("python3 app.py", svc_dir, target_dir, None, {})
+    assert cmd == [str(target_py), "app.py"]
+
+
+def test_prepare_python_cmd_leaves_non_python_commands_unchanged(monkeypatch, tmp_path):
+    _setup_venv_py(monkeypatch, tmp_path)
+    cmd_node, _ = routes._prepare_python_cmd_and_env("node server.js", tmp_path, tmp_path, None, {})
+    cmd_go, _ = routes._prepare_python_cmd_and_env("go run .", tmp_path, tmp_path, None, {})
+    assert cmd_node == ["node", "server.js"]
+    assert cmd_go == ["go", "run", "."]
+
+
+def test_prepare_python_cmd_pythonpath_includes_target_and_svc_preserving_injected_env(monkeypatch, tmp_path):
+    target_dir = tmp_path / "repo"
+    svc_dir = target_dir / "service"
+    svc_dir.mkdir(parents=True)
+    _setup_venv_py(monkeypatch, svc_dir)
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+
+    injected = {"PORT": "8000", "APP_ENV": "test"}
+    cmd, env = routes._prepare_python_cmd_and_env("python3 app.py", svc_dir, target_dir, None, injected)
+
+    assert cmd[1:] == ["app.py"]
+    assert env["PORT"] == "8000"
+    assert env["APP_ENV"] == "test"
+    py_parts = env["PYTHONPATH"].split(os.pathsep)
+    assert py_parts[:2] == [str(target_dir.resolve()), str(svc_dir.resolve())]
+
+
 # ---------------------------------------------------------------- 3. _prepare_dotnet_cmd_and_env (pipeline uzerinden)
 
 def test_prepare_dotnet_cmd_and_env_single_service_sets_flags_and_env(isolated_routes, monkeypatch, tmp_path):
