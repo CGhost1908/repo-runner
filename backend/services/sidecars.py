@@ -17,6 +17,12 @@ import yaml
 COMPOSE_FILES = ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")
 INFRA_KEYWORDS = ("mysql", "mariadb", "postgres", "postgis", "redis", "mongo", "rabbitmq", "elasticsearch",
                   "memcached", "minio", "kafka", "zookeeper", "nats", "mailhog", "mailpit", "valkey", "keydb")
+# Fix #90: admin UIs and metric exporters often embed DB/broker names (mongo-express, redisinsight, kafka-ui,
+# postgres-exporter) and would otherwise spin up as sidecars, eating RAM and stalling readiness for 90s.
+_TOOL_IMAGE_TOKENS = frozenset({
+    "commander", "express", "exporter", "ui", "gui", "admin", "dashboard", "web", "browser", "insight",
+})
+_TOOL_IMAGE_SUBSTRINGS = ("insight", "exporter", "admin")
 READY_TIMEOUT_S = 90
 POD_IMAGE = "alpine:3"
 DOCKER_SHORT_S = 30    # rm / exec / logs
@@ -55,8 +61,24 @@ def _default_auth_env(image_base: str, env: list[str]) -> list[str]:
     return []
 
 
-def infra_services(repo_dir: Path) -> list[dict]:
-    """Infra services from the first compose file found: name, image, env, command, container ports."""
+def _image_base(image: str) -> str:
+    return image.split("/")[-1].split(":")[0].lower()
+
+
+def _is_infra_image(image_base: str) -> bool:
+    """Return True if image_base names an infra service and not a management UI or exporter."""
+    if not any(k in image_base for k in INFRA_KEYWORDS):
+        return False
+    tokens = re.split(r"[-_.]", image_base)
+    if any(t in _TOOL_IMAGE_TOKENS for t in tokens):
+        return False
+    if any(sub in image_base for sub in _TOOL_IMAGE_SUBSTRINGS):
+        return False
+    return True
+
+
+def _compose_services(repo_dir: Path) -> list[tuple[str, dict, str]]:
+    """Return (service_name, service_dict, image_base) from the first compose file, or [] on missing/invalid YAML."""
     compose = next((repo_dir / f for f in COMPOSE_FILES if (repo_dir / f).exists()), None)
     if not compose:
         return []
@@ -64,12 +86,30 @@ def infra_services(repo_dir: Path) -> list[dict]:
         data = yaml.safe_load(compose.read_text(encoding="utf-8", errors="ignore")) or {}
     except yaml.YAMLError:
         return []
+    services = data.get("services")
+    if not isinstance(services, dict):
+        return []
+    return [
+        (str(name), svc, _image_base(svc["image"]))
+        for name, svc in services.items()
+        if isinstance(svc, dict) and isinstance(svc.get("image"), str)
+    ]
+
+
+def skipped_tool_services(repo_dir: Path) -> list[str]:
+    """Compose service names matching INFRA_KEYWORDS that Fix #90 skips as management UIs/exporters."""
+    return [
+        name
+        for name, _svc, image_base in _compose_services(repo_dir)
+        if any(k in image_base for k in INFRA_KEYWORDS) and not _is_infra_image(image_base)
+    ]
+
+
+def infra_services(repo_dir: Path) -> list[dict]:
+    """Infra services from the first compose file found: name, image, env, command, container ports."""
     out = []
-    for name, svc in (data.get("services") or {}).items():
-        if not isinstance(svc, dict) or not isinstance(svc.get("image"), str):
-            continue
-        image_base = svc["image"].split("/")[-1].split(":")[0].lower()
-        if not any(k in image_base for k in INFRA_KEYWORDS):
+    for name, svc, image_base in _compose_services(repo_dir):
+        if not _is_infra_image(image_base):
             continue
         env = svc.get("environment") or {}
         if isinstance(env, dict):
@@ -79,7 +119,7 @@ def infra_services(repo_dir: Path) -> list[dict]:
         env = [str(e) for e in env if "${" not in str(e)]  # unresolved ${VAR} would break docker run
         auth_defaults = _default_auth_env(image_base, env)  # after the ${ filter: a dropped ${PASS} counts as unset
         out.append({
-            "name": str(name),
+            "name": name,
             "image": svc["image"],
             "env": env + auth_defaults,
             "auth_defaults": auth_defaults,
