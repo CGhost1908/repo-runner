@@ -43,9 +43,83 @@ def find_requirements(d: Path) -> Optional[str]:
     return None
 
 
+_OTHER_ECOSYSTEM_MARKERS = ("go.mod", "Cargo.toml", "package.json", "pom.xml", "build.gradle", "build.gradle.kts",
+                            "Gemfile", "composer.json", "deno.json", "deno.jsonc")
+_ROOT_PY_ENTRY_FILES = ("setup.py", "Pipfile", "manage.py", "main.py", "app.py", "wsgi.py", "asgi.py")
+_TOOLING_EXACT = frozenset(("pre-commit", "black", "ruff", "isort", "mypy", "pylint", "tox", "nox", "coverage",
+                            "maturin", "codespell", "yamllint", "bump2version", "bumpversion", "twine", "wheel",
+                            "setuptools", "pip-tools"))
+_TOOLING_PREFIXES = ("mkdocs", "sphinx", "flake8", "pytest")
+FIX86_NOTE_PREFIX = "Fix #86: kök requirements.txt yalnız geliştirme/doküman aracı"
+
+
+def _requirement_names(text: str) -> Optional[List[str]]:
+    """Package names of a requirements file (comments/-r/-e/options skipped, version/extras/markers stripped).
+    None when a line cannot be reduced to a plain name (URL, path ...) -> caller must play safe."""
+    import re
+    names = []
+    for line in text.splitlines():
+        line = line.split(" #", 1)[0].split("\t#", 1)[0].strip()
+        if not line or line.startswith("#") or line.startswith("-"):
+            continue
+        m = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?\s*([<>=!~;@]|$)", line)
+        if not m:
+            return None
+        names.append(m.group(1).lower().replace("_", "-").replace(".", "-"))
+    return names
+
+
+def _is_tooling_package(name: str) -> bool:
+    return name in _TOOLING_EXACT or name.startswith(_TOOLING_PREFIXES)
+
+
+def _root_python_is_tooling_only(repo_dir: Path) -> Optional[str]:
+    """Fix #86: root Python markers that only carry dev/docs tools next to another ecosystem.
+    Returns the comma-joined tool list ("" when none) if the root must NOT count as a Python service, else None.
+    Any doubt (unknown package, unparsable pyproject, Python entry file) -> None (old behaviour)."""
+    import tomllib
+    try:
+        if not repo_dir.is_dir():
+            return None
+        if not (any((repo_dir / m).is_file() for m in _OTHER_ECOSYSTEM_MARKERS)
+                or any(repo_dir.glob("*.csproj")) or any(repo_dir.glob("*.sln"))):
+            return None
+        if any((repo_dir / f).exists() for f in _ROOT_PY_ENTRY_FILES):
+            return None
+        pyproject = repo_dir / "pyproject.toml"
+        if pyproject.exists():
+            try:
+                data = tomllib.loads(read_text_any(pyproject))
+            except (tomllib.TOMLDecodeError, ValueError):
+                return None
+            if "project" in data or "build-system" in data or "poetry" in (data.get("tool") or {}):
+                return None
+        req = find_requirements(repo_dir)
+        names: List[str] = []
+        if req:
+            parsed = _requirement_names(read_text_any(repo_dir / req))
+            if parsed is None or not all(_is_tooling_package(n) for n in parsed):
+                return None
+            names = parsed
+        return ", ".join(dict.fromkeys(names))
+    except OSError:
+        return None
+
+
+def fix86_root_note(repo_dir: Path) -> Optional[str]:
+    """detected_files note when the root had Python markers but was skipped by Fix #86."""
+    has_marker = find_requirements(repo_dir) or any((repo_dir / f).exists() for f in PY_PROJECT_FILES)
+    tools = _root_python_is_tooling_only(repo_dir) if has_marker else None
+    if tools is None:
+        return None
+    return f"{FIX86_NOTE_PREFIX} ({tools or 'paket yok'}); Python servisi sayılmadı"
+
+
 def find_python_service_dir(repo_dir: Path) -> Optional[str]:
     for sub in PY_SERVICE_DIRS:
         d = repo_dir / sub
         if d.is_dir() and (find_requirements(d) or any((d / f).exists() for f in PY_PROJECT_FILES)):
+            if sub == "." and _root_python_is_tooling_only(repo_dir) is not None:
+                continue  # Fix #86
             return sub
     return None

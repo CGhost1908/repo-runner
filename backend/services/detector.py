@@ -5,6 +5,7 @@ from typing import Optional, List
 
 from backend.services.stack_info import (  # noqa: F401
     PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, read_text_any,
+    fix86_root_note,
 )
 from backend.services.detector_gae import gae_signal
 from backend.services.detector_node import NodeInspectMixin
@@ -67,7 +68,8 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                              detected_files=[f"gae: {gae_reason}"], services=[], env_vars=[])
         self._fix68_notes = []
         info = self._analyze_raw(repo_dir, port)
-        for note in self._fix68_notes:  # Fix #68: atlanan örnek/doküman .NET projesi notu
+        fix86 = fix86_root_note(repo_dir)  # Fix #86: kök araç-yalnız requirements.txt atlandı notu
+        for note in self._fix68_notes + ([fix86] if fix86 else []):  # Fix #68: atlanan .NET projesi notu
             if note not in info.detected_files:
                 info.detected_files = list(info.detected_files or []) + [note]
         ext_reason = self._browser_extension_signal(repo_dir, info)

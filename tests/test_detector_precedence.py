@@ -60,10 +60,8 @@ def _tree(root, files):
     return root
 
 
-# --- 1-3: yalnızca geliştirme/doküman aracı içeren requirements.txt depoyu Python'a çekiyor (Açık iş) ---
+# --- 1-3: yalnızca geliştirme/doküman aracı içeren requirements.txt depoyu Python'a çekmez (Fix #86) ---
 
-@pytest.mark.xfail(strict=True, reason="Açık iş: find_python_service_dir (stack_info.py:47-50) içeriğe bakmadan "
-                   "requirements.txt'yi Python servisi sayar; detector.py:301 polyglot'tan (:351) önce döner")
 def test_p01_go_main_with_docs_only_requirements_is_go(tmp_path):
     _tree(tmp_path, {"go.mod": GO_MOD, "main.go": GO_MAIN, "requirements.txt": "mkdocs\npre-commit\n"})
     info = StackDetector().analyze(tmp_path, 8000)
@@ -71,8 +69,6 @@ def test_p01_go_main_with_docs_only_requirements_is_go(tmp_path):
     assert "go run" in (info.run_command or "")
 
 
-@pytest.mark.xfail(strict=True, reason="Açık iş: maturin/pytest-only requirements.txt Rust/axum deposunu "
-                   "generic_python'a çeker (stack_info.py:47-50 → detector.py:301)")
 def test_p02_rust_axum_with_maturin_pytest_requirements_is_rust(tmp_path):
     _tree(tmp_path, {"Cargo.toml": CARGO_AXUM, "src/main.rs": RUST_MAIN, "requirements.txt": "maturin\npytest\n"})
     info = StackDetector().analyze(tmp_path, 8000)
@@ -80,8 +76,6 @@ def test_p02_rust_axum_with_maturin_pytest_requirements_is_rust(tmp_path):
     assert "cargo run" in (info.run_command or "")
 
 
-@pytest.mark.xfail(strict=True, reason="Açık iş: black-only requirements.txt Express deposunu generic_python "
-                   "yapar, Node yalnızca ikinci servis olur (stack_info.py:47-50 → detector.py:301-336)")
 def test_p03_express_with_black_only_requirements_is_node(tmp_path):
     _tree(tmp_path, {"package.json": EXPRESS_PKG, "server.js": "require('express')().listen(3000)\n",
                      "requirements.txt": "black\n"})
