@@ -1,10 +1,14 @@
 """StackDetector parcasi: Python ve .NET projelerinin analizi."""
+import re
 from pathlib import Path
 from typing import Optional, List
 
 from backend.services.stack_info import (  # noqa: F401
     PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, read_text_any,
 )
+
+_FIX75_NOTE = "Fix #75: giriş dosyası yok ve Python CLI/paket betiği var; hayalet fastapi/flask komutu üretilmedi"
+_PY_CLI_SCRIPTS_RE = re.compile(r"^\s*\[(project\.scripts|tool\.poetry\.scripts)\]", re.MULTILINE)
 
 
 def _strip_req_comments(text: str) -> str:
@@ -15,6 +19,27 @@ def _strip_req_comments(text: str) -> str:
         if cleaned:
             lines.append(cleaned)
     return "\n".join(lines)
+
+
+def _has_python_cli_scripts(repo_dir: Path) -> bool:
+    """True when pyproject.toml defines [project.scripts]/[tool.poetry.scripts] or setup.py has console_scripts."""
+    pyproject = repo_dir / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            text = read_text_any(pyproject)
+        except OSError:
+            text = ""
+        if _PY_CLI_SCRIPTS_RE.search(text):
+            return True
+    setup_py = repo_dir / "setup.py"
+    if setup_py.is_file():
+        try:
+            text = read_text_any(setup_py)
+        except OSError:
+            text = ""
+        if "console_scripts" in text:
+            return True
+    return False
 
 
 class LanguageAnalyzeMixin:
@@ -34,33 +59,43 @@ class LanguageAnalyzeMixin:
         # Detect FastAPI
         is_fastapi = "fastapi" in req_content or "fastapi" in entry_content
         if is_fastapi:
-            fastapi_entry = self._find_entrypoint(repo_dir, ["main.py", "app.py", "server.py"]) or "main.py"
-            module_path = fastapi_entry[:-3].replace("/", ".") if fastapi_entry.endswith(".py") else "main"
-            run_cmd = f"uvicorn {module_path}:app --host 0.0.0.0 --port {port}"
-            return StackInfo(
-                framework="fastapi",
-                is_standard=True,
-                install_command=install_cmd,
-                run_command=run_cmd,
-                has_dockerfile=has_dockerfile,
-                entrypoint=fastapi_entry,
-                detected_files=found_markers
-            )
+            fastapi_entry = self._find_entrypoint(repo_dir, ["main.py", "app.py", "server.py"])
+            if fastapi_entry is None and _has_python_cli_scripts(repo_dir):
+                if _FIX75_NOTE not in found_markers:
+                    found_markers.append(_FIX75_NOTE)
+            else:
+                fastapi_entry = fastapi_entry or "main.py"
+                module_path = fastapi_entry[:-3].replace("/", ".") if fastapi_entry.endswith(".py") else "main"
+                run_cmd = f"uvicorn {module_path}:app --host 0.0.0.0 --port {port}"
+                return StackInfo(
+                    framework="fastapi",
+                    is_standard=True,
+                    install_command=install_cmd,
+                    run_command=run_cmd,
+                    has_dockerfile=has_dockerfile,
+                    entrypoint=fastapi_entry,
+                    detected_files=found_markers
+                )
 
         # Detect Flask
         is_flask = "flask" in req_content or "flask" in entry_content
         if is_flask:
-            flask_entry = self._find_entrypoint(repo_dir, ["app.py", "main.py", "wsgi.py", "run.py"]) or "app.py"
-            run_cmd = f"flask --app {flask_entry} run --host=0.0.0.0 --port={port}"
-            return StackInfo(
-                framework="flask",
-                is_standard=True,
-                install_command=install_cmd,
-                run_command=run_cmd,
-                has_dockerfile=has_dockerfile,
-                entrypoint=flask_entry,
-                detected_files=found_markers
-            )
+            flask_entry = self._find_entrypoint(repo_dir, ["app.py", "main.py", "wsgi.py", "run.py"])
+            if flask_entry is None and _has_python_cli_scripts(repo_dir):
+                if _FIX75_NOTE not in found_markers:
+                    found_markers.append(_FIX75_NOTE)
+            else:
+                flask_entry = flask_entry or "app.py"
+                run_cmd = f"flask --app {flask_entry} run --host=0.0.0.0 --port={port}"
+                return StackInfo(
+                    framework="flask",
+                    is_standard=True,
+                    install_command=install_cmd,
+                    run_command=run_cmd,
+                    has_dockerfile=has_dockerfile,
+                    entrypoint=flask_entry,
+                    detected_files=found_markers
+                )
 
         # Detect Django
         django_entry = self._find_entrypoint(repo_dir, ["manage.py"])

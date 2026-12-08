@@ -10,7 +10,7 @@ from backend.services.detector_gae import gae_signal
 from backend.services.detector_node import NodeInspectMixin
 from backend.services.detector_env import EnvScanMixin
 from backend.services.detector_ai import AiScanMixin
-from backend.services.detector_langs import LanguageAnalyzeMixin
+from backend.services.detector_langs import LanguageAnalyzeMixin, _FIX75_NOTE
 
 
 class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyzeMixin):
@@ -75,6 +75,13 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             return StackInfo(framework="browser_extension", is_standard=True, install_command=None, run_command=None,
                              has_dockerfile=(repo_dir / "Dockerfile").exists(),
                              detected_files=[ext_reason], services=[], env_vars=[])
+        if (
+            info.framework == "generic_python"
+            and not (repo_dir / "Dockerfile").exists()
+            and _FIX75_NOTE in (info.detected_files or ())
+        ):
+            return StackInfo(framework="cli", is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=False, detected_files=info.detected_files, services=[], env_vars=[])
         if self._is_python_library(repo_dir, info):
             return StackInfo(framework="library", is_standard=True, install_command=None, run_command=None,
                              has_dockerfile=False, detected_files=info.detected_files, services=[], env_vars=[])
