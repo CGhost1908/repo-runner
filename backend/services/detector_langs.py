@@ -7,12 +7,22 @@ from backend.services.stack_info import (  # noqa: F401
 )
 
 
+def _strip_req_comments(text: str) -> str:
+    """Strip `#` comments (full-line and inline) and blank lines from requirements text."""
+    lines = []
+    for line in text.splitlines():
+        cleaned = line.split("#", 1)[0].strip()
+        if cleaned:
+            lines.append(cleaned)
+    return "\n".join(lines)
+
+
 class LanguageAnalyzeMixin:
     def _analyze_python(self, repo_dir: Path, port: int, has_dockerfile: bool, found_markers: List[str]) -> StackInfo:
         req_content = ""
         req_name = find_requirements(repo_dir)
         if req_name:
-            req_content = read_text_any(repo_dir / req_name).lower()
+            req_content = _strip_req_comments(read_text_any(repo_dir / req_name)).lower()
 
         install_cmd = f"pip install -r {req_name}" if req_name else "pip install ."
 
@@ -68,12 +78,12 @@ class LanguageAnalyzeMixin:
 
         # Detect PyWebView (Desktop Webview App)
         if "pywebview" in req_content or "import webview" in entry_content:
-            target_entry = entry or "main.py"
+            target_entry = entry or ("main.py" if (repo_dir / "main.py").exists() else None)
             return StackInfo(
                 framework="pywebview",
-                is_standard=True,
+                is_standard=bool(target_entry),
                 install_command=install_cmd,
-                run_command=f"python {target_entry}",
+                run_command=f"python {target_entry}" if target_entry else None,
                 has_dockerfile=has_dockerfile,
                 entrypoint=target_entry,
                 detected_files=found_markers
