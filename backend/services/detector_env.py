@@ -4,7 +4,8 @@ from pathlib import Path
 from typing import List
 
 from backend.services.stack_info import (  # noqa: F401
-    PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, read_text_any,
+    PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements,
+    iter_repo_files, read_text_any,
 )
 
 
@@ -127,22 +128,8 @@ class EnvScanMixin:
             "STEAM", "DATABASE", "MODEL", "PROVIDER", "OLLAMA", "HUGGINGFACE"
         )
 
-        SKIP_DIRS = {".venv", "venv", "env", "node_modules", "__pycache__", ".git", "dist", "build", "tests", "docs"}
-
-        def _rel_parts_lower(path: Path) -> set[str]:
-            try:
-                parts = path.relative_to(repo_dir).parts
-            except ValueError:
-                parts = path.parts
-            return {p.lower() for p in parts}
-        py_count = 0
         try:
-            for py_file in repo_dir.rglob("*.py"):
-                if _rel_parts_lower(py_file) & SKIP_DIRS:
-                    continue
-                py_count += 1
-                if py_count > 65:
-                    break
+            for py_file in iter_repo_files(repo_dir, (".py",), max_files=65):
                 rel_path = py_file.relative_to(repo_dir).as_posix()
                 content = py_file.read_text(encoding="utf-8", errors="ignore")
 
@@ -168,19 +155,12 @@ class EnvScanMixin:
         fe_env_re = re.compile(
             r"""(?:import\.meta\.env\.|process\.env\.)((?:VITE_|REACT_APP_|NEXT_PUBLIC_)[A-Z0-9_]+)"""
         )
-        fe_count = 0
         try:
-            for ext in ("*.js", "*.jsx", "*.ts", "*.tsx"):
-                for fe_file in repo_dir.rglob(ext):
-                    if _rel_parts_lower(fe_file) & SKIP_DIRS:
-                        continue
-                    fe_count += 1
-                    if fe_count > 80:
-                        break
-                    rel_path = fe_file.relative_to(repo_dir).as_posix()
-                    content = fe_file.read_text(encoding="utf-8", errors="ignore")
-                    for m in fe_env_re.finditer(content):
-                        _register_var(m.group(1), "", rel_path)
+            for fe_file in iter_repo_files(repo_dir, (".js", ".jsx", ".ts", ".tsx"), max_files=80):
+                rel_path = fe_file.relative_to(repo_dir).as_posix()
+                content = fe_file.read_text(encoding="utf-8", errors="ignore")
+                for m in fe_env_re.finditer(content):
+                    _register_var(m.group(1), "", rel_path)
         except Exception:
             pass
 

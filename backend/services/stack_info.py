@@ -1,7 +1,8 @@
 """Detector sonucu ve dosya yardimcilari: mixin modulleri dongusel import olmadan kullanir."""
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, List
+from typing import Iterator, Optional, List
 
 @dataclass
 class StackInfo:
@@ -18,6 +19,42 @@ class StackInfo:
 
 PY_SERVICE_DIRS = (".", "backend", "server", "api", "app", "src", "service")
 PY_PROJECT_FILES = ("pyproject.toml", "setup.py", "Pipfile")
+
+# Fix #106: Ortak dizin budama kumesi ('env' mesru kaynak klasoru olabilecegi icin haric tutulur).
+REPO_SKIP_DIRS: frozenset[str] = frozenset({
+    ".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build",
+    "target", "vendor", "bin", "obj", "site-packages", ".next", ".nuxt",
+    "coverage", "tests", "docs",
+})
+
+
+def iter_repo_files(
+    repo_dir: Path,
+    exts: tuple[str, ...],
+    max_files: Optional[int] = None,
+    skip_dirs: frozenset[str] = REPO_SKIP_DIRS,
+) -> Iterator[Path]:
+    """Yield repo files matching `exts` using top-down pruned `os.walk` in deterministic order."""
+    if max_files is not None and max_files <= 0:
+        return
+    exts_lower = tuple(e.lower() if e.startswith(".") else f".{e.lower()}" for e in exts)
+    if not exts_lower:
+        return
+    skip_lower = frozenset(s.lower() for s in skip_dirs)
+    count = 0
+    for root, dirs, files in os.walk(repo_dir, topdown=True, followlinks=False, onerror=lambda _e: None):
+        dirs[:] = sorted(
+            d for d in dirs
+            if d.lower() not in skip_lower and not (d.startswith(".") and d.lower() != ".github")
+        )
+        files.sort()
+        root_path = Path(root)
+        for fname in files:
+            if fname.lower().endswith(exts_lower):
+                yield root_path / fname
+                count += 1
+                if max_files is not None and count >= max_files:
+                    return
 
 
 def read_text_any(path: Path) -> str:

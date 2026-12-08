@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Optional, List
 
 from backend.services.stack_info import (  # noqa: F401
-    PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, read_text_any,
+    PY_PROJECT_FILES, PY_SERVICE_DIRS, REPO_SKIP_DIRS, StackInfo,
+    find_python_service_dir, find_requirements, iter_repo_files, read_text_any,
 )
 
 # Fix #105: YAML taramasi sinirli ve dizin duzeyinde budamali (Acik is 31).
@@ -344,14 +345,6 @@ class AiScanMixin:
                 pass
 
         # 4. Scan Python source files for config constants, Pydantic settings, and direct Ollama SDK / LangChain calls
-        SKIP_DIRS = {".venv", "venv", "env", "node_modules", "__pycache__", ".git", "dist", "build", "tests"}
-
-        def _rel_parts_lower(path: Path) -> set[str]:
-            try:
-                parts = path.relative_to(repo_dir).parts
-            except ValueError:
-                parts = path.parts
-            return {p.lower() for p in parts}
         py_assign_re = re.compile(
             r"""^\s*([A-Z][A-Z0-9_]*MODEL[A-Z0-9_]*)\s*(?::\s*[^=]+)?=\s*['"]([^'"]+)['"]""",
             re.MULTILINE
@@ -367,14 +360,8 @@ class AiScanMixin:
             r"""ollama\.(?:chat|generate|embeddings|embed|pull)\s*\([^)]*?model\s*=\s*['"]([^'"]+)['"]""",
             re.DOTALL
         )
-        py_Count = 0
         try:
-            for py_file in repo_dir.rglob("*.py"):
-                if _rel_parts_lower(py_file) & SKIP_DIRS:
-                    continue
-                py_Count += 1
-                if py_Count > 75:
-                    break
+            for py_file in iter_repo_files(repo_dir, (".py",), max_files=75, skip_dirs=REPO_SKIP_DIRS - {"docs"}):
                 rel_path = py_file.relative_to(repo_dir).as_posix()
                 content = py_file.read_text(encoding="utf-8", errors="ignore")
                 content_lower = content.lower()
