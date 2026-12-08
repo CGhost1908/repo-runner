@@ -1,5 +1,7 @@
+import ast
 import json
 import re
+import shlex
 import tomllib
 from pathlib import Path
 from typing import Optional, List
@@ -14,6 +16,99 @@ from backend.services.detector_node import NodeInspectMixin
 from backend.services.detector_env import EnvScanMixin
 from backend.services.detector_ai import AiScanMixin
 from backend.services.detector_langs import LanguageAnalyzeMixin, _FIX75_NOTE
+
+
+_SHELL_ONLY_BINS = frozenset({"bash", "/bin/bash", "sh", "/bin/sh", "zsh", "/bin/zsh"})
+_WEB_ENTRY_CMDS = ("uvicorn", "gunicorn", "flask", "django", "streamlit", "gradio", "chainlit")
+
+
+def _dockerfile_is_shell_only(path: Path) -> bool:
+    """Return True when Dockerfile has no EXPOSE and its last CMD/ENTRYPOINT is an interactive shell."""
+    if not path.is_file():
+        return False
+    instructions: List[str] = []
+    buf = ""
+    for raw in read_text_any(path).splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.endswith("\\"):
+            buf = f"{buf} {stripped[:-1]}".strip()
+            continue
+        line = f"{buf} {stripped}".strip() if buf else stripped
+        buf = ""
+        instructions.append(line)
+    if buf:
+        instructions.append(buf)
+
+    last_cmd_or_entry: Optional[str] = None
+    for inst in instructions:
+        if re.match(r"^EXPOSE\b", inst, re.I):
+            return False
+        m = re.match(r"^(?:CMD|ENTRYPOINT)\s+(.+)$", inst, re.I)
+        if m:
+            last_cmd_or_entry = m.group(1).strip()
+
+    if not last_cmd_or_entry:
+        return False
+
+    tokens: Optional[List[str]] = None
+    if last_cmd_or_entry.startswith("["):
+        try:
+            parsed = json.loads(last_cmd_or_entry)
+            if isinstance(parsed, list) and all(isinstance(x, str) for x in parsed):
+                tokens = parsed
+        except ValueError:
+            tokens = None
+    if tokens is None:
+        try:
+            tokens = shlex.split(last_cmd_or_entry)
+        except ValueError:
+            tokens = last_cmd_or_entry.split()
+
+    if not tokens or tokens[0].strip() not in _SHELL_ONLY_BINS:
+        return False
+    return all(
+        arg.startswith("-") and (arg.startswith("--") or "c" not in arg[1:])
+        for arg in tokens[1:]
+    )
+
+
+def _is_nonempty_scripts_expr(expr: ast.AST) -> bool:
+    if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        return len(expr.elts) > 0
+    if isinstance(expr, ast.ListComp) and expr.generators:
+        it = expr.generators[0].iter
+        if isinstance(it, (ast.List, ast.Tuple, ast.Set)):
+            return len(it.elts) > 0
+        return True
+    return False
+
+
+def _setup_py_has_scripts(repo_dir: Path) -> bool:
+    """Return True when setup.py defines a non-empty scripts=[...] list or assignment."""
+    setup_py = repo_dir / "setup.py"
+    if not setup_py.is_file():
+        return False
+    try:
+        tree = ast.parse(read_text_any(setup_py))
+    except (SyntaxError, ValueError, OSError):
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func_name = node.func.id if isinstance(node.func, ast.Name) else (
+                node.func.attr if isinstance(node.func, ast.Attribute) else None
+            )
+            if func_name == "setup":
+                for kw in node.keywords:
+                    if kw.arg == "scripts" and _is_nonempty_scripts_expr(kw.value):
+                        return True
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "scripts":
+                    if _is_nonempty_scripts_expr(node.value):
+                        return True
+    return False
 
 
 def _has_go_main(repo_dir: Path) -> bool:
@@ -208,7 +303,8 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
     @classmethod
     def _is_python_cli(cls, repo_dir: Path, info: StackInfo) -> bool:
         """Komut satiri araci (prtabs): console script tanimli, web catisi yok. --port verilip HTTP beklenmez."""
-        if (repo_dir / "Dockerfile").exists():
+        dockerfile = repo_dir / "Dockerfile"
+        if dockerfile.exists() and not _dockerfile_is_shell_only(dockerfile):
             return False
         if info.framework.startswith("generic_python"):
             deps = cls._python_deps_text(repo_dir)
@@ -217,8 +313,12 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             has_scripts = (
                 re.search(r"^\[(project\.scripts|tool\.poetry\.scripts)\]", raw_toml, re.M)
                 or "console_scripts" in deps
+                or _setup_py_has_scripts(repo_dir)
             )
-            return bool(has_scripts) and not any(re.search(rf"[\"'\s]{d}\b", deps) for d in cls.PY_WEB_DEPS)
+            has_web_dep = any(re.search(rf"[\"'\s]{d}\b", deps) for d in cls.PY_WEB_DEPS)
+            run_low = (info.run_command or "").lower()
+            has_web_entry = any(k in run_low for k in _WEB_ENTRY_CMDS)
+            return bool(has_scripts) and not has_web_dep and not has_web_entry
         if info.framework != "unknown":
             return False
         # Paket tanimi olmayan tek betik: argparse/click/typer kullaniyor, hicbir kok betik sunucu acmiyor.
@@ -237,6 +337,8 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
         if info.framework != "generic_python" or info.run_command or (repo_dir / "Dockerfile").exists():
             return False
         if not any((repo_dir / f).exists() for f in ("pyproject.toml", "setup.py", "setup.cfg")):
+            return False
+        if _setup_py_has_scripts(repo_dir):
             return False
         deps = cls._python_deps_text(repo_dir)
         return not any(re.search(rf"[\"'\s]{d}\b", deps) for d in cls.PY_WEB_DEPS)
