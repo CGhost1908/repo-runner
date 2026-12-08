@@ -585,6 +585,19 @@ def _cargo_run(repo_dir: Path) -> str:
     return f"cargo run -p {crate} --bin {binary}" if crate else f"cargo run --bin {binary}"
 
 
+def _has_gem(gemfile_text: str, *names: str) -> bool:
+    """Gemfile satirlarinda `#` yorumunu soyarak tam gem bildirimini esler (kismi ad/yorum haric)."""
+    if not gemfile_text or not names:
+        return False
+    targets = {n.lower() for n in names}
+    for raw_line in gemfile_text.splitlines():
+        code = raw_line.split("#", 1)[0]
+        m = re.match(r"""^\s*gem(?:\s+|\s*\(\s*)(['"])([^'"]+)\1""", code, re.IGNORECASE)
+        if m and m.group(2).lower() in targets:
+            return True
+    return False
+
+
 def _hugo_image(repo_dir: Path) -> str:
     """Themes break on newer Hugo (removed template APIs): use the Hugo of the commit's era."""
     from backend.services.env_manager import EnvManager
@@ -650,12 +663,13 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             else f"{gradle} run"
         return dict(framework="java_gradle", tool="gradle" if gradle == "gradle" else "java", image="gradle:8-jdk21",
                     install=f"{gradle} build -x test", run=run)
-    if has("Gemfile") and ("jekyll" in read("Gemfile") or "github-pages" in read("Gemfile")):
-        # shortcut: Jekyll < 4.3 on Ruby 3 lacks webrick; add `bundle add webrick` if such a site shows up
-        return dict(framework="jekyll", tool="bundle", image="ruby:3", install="bundle install",
-                    run=f"bundle exec jekyll serve --host 0.0.0.0 --port {port}")
     if has("Gemfile"):
-        rails = has("bin/rails") or "rails" in read("Gemfile")
+        gemfile = read("Gemfile")
+        if _has_gem(gemfile, "jekyll", "github-pages"):
+            # shortcut: Jekyll < 4.3 on Ruby 3 lacks webrick; add `bundle add webrick` if such a site shows up
+            return dict(framework="jekyll", tool="bundle", image="ruby:3", install="bundle install",
+                        run=f"bundle exec jekyll serve --host 0.0.0.0 --port {port}")
+        rails = _has_gem(gemfile, "rails") or (repo_dir / "bin" / "rails").exists()
         run = f"bundle exec rails server -b 0.0.0.0 -p {port}" if rails else f"bundle exec rackup -o 0.0.0.0 -p {port}"
         return dict(framework="ruby_rails" if rails else "ruby_rack", tool="bundle", image="ruby:3",
                     install="bundle install", run=run)

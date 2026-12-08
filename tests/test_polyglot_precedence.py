@@ -133,8 +133,7 @@ def test_precedence_rails_gemfile_beats_node_in_detector(tmp_path, monkeypatch, 
     assert "vite" not in (info.run_command or "")
 
 
-# (7a) Açık iş 24: "rails" alt dizesi (:658) sprockets-rails gem adına da eşleşir.
-@pytest.mark.xfail(strict=True, reason="Açık iş 24: polyglot.py:658 rails alt dize eşleşmesi")
+# (7a) Fix #89: tam gem bildirimi eşleştiği için sprockets-rails gem adına eşleşmez.
 def test_precedence_sinatra_with_sprockets_rails_is_rack(tmp_path, no_subprocess):
     files = {"Gemfile": "source 'https://rubygems.org'\ngem 'sinatra'\ngem 'sprockets-rails'\n"}
     plan = _plan(_write(tmp_path, files), PORT)
@@ -142,8 +141,7 @@ def test_precedence_sinatra_with_sprockets_rails_is_rack(tmp_path, no_subprocess
     assert plan["run"].startswith("bundle exec rackup")
 
 
-# (7b) Açık iş 24: yorumdaki "rails" kelimesi (:658) Rails seçtirir.
-@pytest.mark.xfail(strict=True, reason="Açık iş 24: polyglot.py:658 rails alt dize eşleşmesi")
+# (7b) Fix #89: yorumdaki "rails" kelimesi soyulduğu için Rails seçtirmez.
 def test_precedence_sinatra_with_rails_comment_is_rack(tmp_path, no_subprocess):
     files = {"Gemfile": "source 'https://rubygems.org'\n# rails yok\ngem 'sinatra'\n"}
     plan = _plan(_write(tmp_path, files), PORT)
@@ -151,8 +149,7 @@ def test_precedence_sinatra_with_rails_comment_is_rack(tmp_path, no_subprocess):
     assert plan["run"].startswith("bundle exec rackup")
 
 
-# (8) Açık iş 24: yorumdaki "jekyll" kelimesi (:653) Rails uygulamasını Jekyll'e çevirir.
-@pytest.mark.xfail(strict=True, reason="Açık iş 24: polyglot.py:653 jekyll alt dize eşleşmesi")
+# (8) Fix #89: yorumdaki "jekyll" kelimesi soyulduğu için Rails uygulamasını Jekyll'e çevirmez.
 def test_precedence_rails_with_jekyll_comment_is_rails(tmp_path, no_subprocess):
     files = {"Gemfile": "source 'https://rubygems.org'\n# jekyll değil\ngem 'rails'\n"}
     plan = _plan(_write(tmp_path, files), PORT)
