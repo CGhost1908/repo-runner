@@ -1,6 +1,7 @@
 """Node package-manager selection: honour the repo's lockfile / packageManager field instead of always npm."""
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -36,8 +37,10 @@ def adapt_commands(info: dict, pm: str) -> dict:
     def conv(cmd):
         if not cmd:
             return cmd
-        cmd = cmd.replace("npm install", f"{pm} install").replace("npm run ", f"{pm} run ").replace("npm start", f"{pm} start")
-        return cmd.replace(f"{pm} run dev -- ", f"{pm} run dev ").replace(f"{pm} run serve -- ", f"{pm} run serve ")
+        # Fix #103: only a real `npm` token (not the tail of pnpm/yarn paths, not npx); `npm ci` is kept as-is
+        cmd = re.sub(r"(?<![\w@/-])npm (install|start|run )", rf"{pm} \1", cmd)
+        # pnpm>=7 forwards a literal '--' to the script: drop it for every script, not only dev/serve
+        return re.sub(rf"(\b{re.escape(pm)} (?:run [\w:.-]+|start)) -- ", r"\1 ", cmd)
 
     return {**info, "install_command": conv(info.get("install_command")), "run_command": conv(info.get("run_command"))}
 
