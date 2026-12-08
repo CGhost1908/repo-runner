@@ -53,6 +53,55 @@ def _candidate_lines(text: str):
             yield raw.strip()
 
 
+# Fix #66: frugalos README'si sunucunun 3000'de dinledigini yalniz `curl http://localhost:3000/...` orneginde
+# gosteriyor (komutta port bayragi yok). Cit icindeki curl/wget/http satirlarindan tek, altyapi olmayan port cikarilir.
+_HEALTH_CMD = re.compile(r"^(?:curl|wget|http)\b", re.IGNORECASE)
+_LOCAL_URL_PORT = re.compile(r"\b(?:https?://)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d+)\b", re.IGNORECASE)
+_INFRA_PORTS = {3306, 5432, 6379, 9200, 27017, 11211, 5672}
+_HEALTH_PORT_NOTE = "README sağlık portu: {} (curl örneğinden)"
+
+
+def readme_health_port(readme_text: Optional[str]) -> Optional[int]:
+    """The single non-infra 1024-65535 port of localhost URLs in fenced curl/wget/http lines, else None."""
+    if not readme_text:
+        return None
+    ports, in_fence = set(), False
+    for raw in readme_text.splitlines():
+        if _FENCE.match(raw):
+            in_fence = not in_fence
+            continue
+        line = raw.strip()
+        if line.startswith("$ "):
+            line = line[2:].strip()
+        if not in_fence or not _HEALTH_CMD.match(line):
+            continue
+        for m in _LOCAL_URL_PORT.finditer(line):
+            p = int(m.group(1))
+            if 1024 <= p <= 65535 and p not in _INFRA_PORTS:
+                ports.add(p)
+    return ports.pop() if len(ports) == 1 else None
+
+
+def _has_port_flag(args: str) -> bool:
+    try:
+        tokens = shlex.split(args)
+    except ValueError:
+        return True  # unparsable: do not override
+    return any(t.partition("=")[0] in _PORT_FLAGS for t in tokens)
+
+
+def readme_plan_health_port(repo_dir: Path, readme_args: str) -> tuple:
+    """(port, note) when the README-derived command has no remappable port flag and a curl example names one."""
+    if not readme_args or _has_port_flag(readme_args):
+        return None, None
+    readme = next((Path(repo_dir) / n for n in ("README.md", "README", "readme.md", "README.txt")
+                   if (Path(repo_dir) / n).is_file()), None)
+    if not readme:
+        return None, None
+    port = readme_health_port(readme.read_text(encoding="utf-8", errors="ignore"))
+    return (port, _HEALTH_PORT_NOTE.format(port)) if port else (None, None)
+
+
 def _remap_port(tokens: list, port: int) -> list:
     out, i = [], 0
     while i < len(tokens):

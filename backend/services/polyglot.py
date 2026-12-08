@@ -371,18 +371,23 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         p = repo_dir / name
         return p.read_text(encoding="utf-8", errors="ignore").lower() if p.exists() else ""
 
+    def _health(extra: str) -> dict:  # Fix #66: README curl ornegindeki port (komutta port bayragi yoksa)
+        from backend.services.readme_args import readme_plan_health_port
+        hp, note = readme_plan_health_port(repo_dir, extra)
+        return dict(health_port=hp, health_note=note) if hp else {}
+
     if has("Cargo.toml"):
         from backend.services.readme_args import readme_cli_plan, binary_names
         extra, readme_note = readme_cli_plan(repo_dir, binary_names(repo_dir), port)
         run = _cargo_run(repo_dir) + (f" -- {extra}" if extra else "")
         return dict(framework="rust", tool="cargo", image="rust:1", install="cargo build", run=run,
-                    readme_note=readme_note)
+                    readme_note=readme_note, **_health(extra))
     if has("go.mod"):
         from backend.services.readme_args import readme_cli_plan, binary_names
         extra, readme_note = readme_cli_plan(repo_dir, binary_names(repo_dir), port)
         return dict(framework="go", tool="go", image="golang:1", install="go mod download",
                     run=f"{_go_run_prefix(repo_dir, '')} {_go_main_target(repo_dir)}" + (f" {extra}" if extra else ""),
-                    readme_note=readme_note)
+                    readme_note=readme_note, **_health(extra))
     if any(has(m) for m in PRE_MODULE_GO_MARKERS):
         from backend.services.readme_args import readme_cli_plan, binary_names
         extra, readme_note = readme_cli_plan(repo_dir, binary_names(repo_dir), port)
@@ -392,7 +397,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         return dict(framework="go", tool="go", image="golang:1",
                     install=f"go mod init {mod} && go mod tidy",
                     run=f"{_go_run_prefix(repo_dir, vendor_flag)} {_go_main_target(repo_dir)}" + (f" {extra}" if extra else ""),
-                    note="Go modül öncesi (dep) → go.mod üretilecek", readme_note=readme_note)
+                    note="Go modül öncesi (dep) → go.mod üretilecek", readme_note=readme_note, **_health(extra))
     if has("pom.xml"):
         mvn = "./mvnw" if has("mvnw") else "mvn"
         spring = "spring-boot" in read("pom.xml")
@@ -451,9 +456,10 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
 
 
 def _containerize(repo_dir: Path, port: int, image: str, install: Optional[str], run: str,
-                  extra_env: tuple = ()) -> str:
+                  extra_env: tuple = (), app_port: Optional[int] = None) -> str:
     # Commands that pass the port explicitly listen on it; otherwise guess the app's hardcoded port
-    app_port = port if str(port) in run else (infer_app_port(repo_dir) or port)
+    if app_port is None:
+        app_port = port if str(port) in run else (infer_app_port(repo_dir) or port)
     script = f"{install} && {run}" if install else run
     # The script is wrapped in sh -c "..."; nested double quotes (go -ldflags "...") would break it.
     # go_ldflags values only contain whitelisted characters, so single quotes are safe here.
@@ -539,7 +545,10 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         if plan["framework"] == "rust" and _needs_c_noerror(repo_dir):
             extra_env = C_NOERROR_ENV
             found_markers = list(found_markers) + [C_NOERROR_NOTE]
-        run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"], extra_env)
+        run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"], extra_env,
+                            app_port=plan.get("health_port"))
+        if plan.get("health_note"):  # Fix #66: container port from README curl example, health check on host port
+            found_markers = list(found_markers) + [plan["health_note"]]
     elif has_dockerfile and not prebuilt and shutil.which("docker"):
         framework = "dockerfile"
         install, run = _dockerfile_cmds(repo_dir, port)
