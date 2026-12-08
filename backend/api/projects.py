@@ -2,7 +2,6 @@
 import os
 import shutil
 import stat
-import subprocess
 import sys
 from pathlib import Path
 from typing import Optional
@@ -148,6 +147,45 @@ def publish_recipe(project_name: str):
         raise HTTPException(status_code=502, detail=str(exc))
 
 
+def _rmtree_readonly_safe(target: Path) -> None:
+    """Windows-uyumlu saf Python klasör temizleme; cmd/alt süreç çağırmaz."""
+    def _handle_readonly(func, path, exc_info):
+        try:
+            parent = os.path.dirname(path)
+            if parent:
+                os.chmod(parent, stat.S_IWRITE)
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        except Exception:
+            pass
+
+    try:
+        shutil.rmtree(target, onerror=_handle_readonly)
+    except Exception:
+        pass
+
+    if target.exists():
+        for root, dirs, files in os.walk(target, topdown=False):
+            for name in files:
+                try:
+                    os.chmod(os.path.join(root, name), stat.S_IWRITE)
+                except Exception:
+                    pass
+            for name in dirs:
+                try:
+                    os.chmod(os.path.join(root, name), stat.S_IWRITE)
+                except Exception:
+                    pass
+        try:
+            os.chmod(target, stat.S_IWRITE)
+        except Exception:
+            pass
+        try:
+            shutil.rmtree(target, onerror=_handle_readonly)
+        except Exception:
+            pass
+
+
 @router.delete("/projects/{project_name}")
 def delete_project(project_name: str):
     target = _project_dir(project_name)
@@ -161,25 +199,8 @@ def delete_project(project_name: str):
         except Exception:
             pass
 
-    # 2. Windows-safe deletion: Clear read-only flags (especially for .git files)
-    def _handle_readonly(func, path, exc_info):
-        try:
-            os.chmod(path, stat.S_IWRITE)
-            func(path)
-        except Exception:
-            pass
-
-    try:
-        shutil.rmtree(target, onerror=_handle_readonly)
-    except Exception:
-        pass
-
-    # 3. Fallback for Windows native force removal
-    if target.exists():
-        try:
-            subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", str(target)], check=False)
-        except Exception:
-            pass
+    # 2. Windows-safe deletion: Pure Python read-only flag clearing (no cmd/subprocess fallback)
+    _rmtree_readonly_safe(target)
 
     if target.exists():
         raise HTTPException(

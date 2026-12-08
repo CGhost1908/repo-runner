@@ -1,5 +1,10 @@
 import json
+import os
+import shutil
+import stat
+import subprocess
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -242,6 +247,101 @@ def test_delete_project_stops_only_matching_project_runs(isolated_workspace, mon
     assert stopped == ["run_a"]
     assert not proj_a.exists()
     assert proj_b.exists()
+
+
+def test_delete_project_removes_readonly_git_objects_without_subprocess(isolated_workspace, monkeypatch):
+    proj = _make_project(isolated_workspace, "ro_repo")
+    obj_dir = proj / ".git" / "objects" / "ab"
+    obj_dir.mkdir(parents=True)
+    obj_file = obj_dir / "cdef1234567890"
+    obj_file.write_text("blob", encoding="utf-8")
+    os.chmod(obj_file, stat.S_IREAD)
+    os.chmod(obj_dir, stat.S_IREAD)
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("subprocess.run must not be called"))
+
+    res = TestClient(app).delete("/api/projects/ro_repo")
+    assert res.status_code == 200
+    assert res.json() == {"status": "deleted", "project": "ro_repo"}
+    assert not proj.exists()
+
+
+@pytest.mark.parametrize("proj_name", ["demo&calc", "demo%TEMP%"])
+def test_delete_project_handles_cmd_metacharacters_in_name_without_subprocess(
+    isolated_workspace, monkeypatch, proj_name
+):
+    proj = _make_project(isolated_workspace, proj_name)
+    (proj / "app.py").write_text("print('ok')\n", encoding="utf-8")
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("subprocess.run must not be called"))
+
+    res = TestClient(app).delete(f"/api/projects/{quote(proj_name, safe='')}")
+    assert res.status_code == 200
+    assert res.json() == {"status": "deleted", "project": proj_name}
+    assert not proj.exists()
+
+
+def test_delete_project_returns_500_when_rmtree_fails_and_never_calls_subprocess(isolated_workspace, monkeypatch):
+    proj = _make_project(isolated_workspace, "locked_proj")
+
+    def _raise_perm(*args, **kwargs):
+        raise PermissionError("WinError 32: file in use")
+
+    monkeypatch.setattr(shutil, "rmtree", _raise_perm)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("subprocess.run must not be called"))
+
+    res = TestClient(app).delete("/api/projects/locked_proj")
+    assert res.status_code == 500
+    assert "Could not completely delete 'locked_proj'" in res.json()["detail"]
+    assert proj.exists()
+
+
+def test_projects_api_has_no_cmd_c_or_subprocess_run_static():
+    src = Path(projects.__file__).read_text(encoding="utf-8")
+    assert "subprocess.run" not in src
+    assert "import subprocess" not in src
+    assert "cmd" + "/c" not in src.replace(" ", "").replace("'", "").replace('"', "").replace(",", "")
+
+
+def test_rmtree_readonly_safe_retries_via_os_walk_when_first_rmtree_leaves_dir(tmp_path, monkeypatch):
+    target = tmp_path / "retry_target"
+    sub = target / "sub"
+    sub.mkdir(parents=True)
+    ro_file = sub / "ro.txt"
+    ro_file.write_text("locked", encoding="utf-8")
+    os.chmod(ro_file, stat.S_IREAD)
+
+    real_rmtree = shutil.rmtree
+    calls = []
+
+    def _flaky_rmtree(path, *args, **kwargs):
+        calls.append(Path(path))
+        if len(calls) == 1:
+            raise PermissionError("simulated first-pass failure")
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", _flaky_rmtree)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("subprocess.run must not be called"))
+
+    projects._rmtree_readonly_safe(target)
+    assert len(calls) == 2
+    assert not target.exists()
+
+
+def test_rmtree_readonly_safe_clears_nested_readonly_dirs_and_files(tmp_path, monkeypatch):
+    target = tmp_path / "nested_ro"
+    deep = target / "a" / "b"
+    deep.mkdir(parents=True)
+    f = deep / "pack.idx"
+    f.write_bytes(b"pack")
+    os.chmod(f, stat.S_IREAD)
+    os.chmod(deep, stat.S_IREAD)
+    os.chmod(target / "a", stat.S_IREAD)
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("subprocess.run must not be called"))
+
+    projects._rmtree_readonly_safe(target)
+    assert not target.exists()
 
 
 # 5. POST /api/recipes/publish/{name}
