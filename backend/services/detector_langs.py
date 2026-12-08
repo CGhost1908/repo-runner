@@ -606,7 +606,23 @@ class LanguageAnalyzeMixin:
             )
 
         # Fallback: Console / Worker .NET project
-        exe_candidates = [item for item in non_test_projs if item["is_exe"] or item["is_worker_sdk"]] or non_test_projs
+        exe_candidates = [item for item in non_test_projs if item["is_exe"] or item["is_worker_sdk"]]
+        if not exe_candidates:
+            # Fix #79: çalıştırılabilir (Web/Worker/Exe) proje yoksa tümü kütüphane/analyzerdır;
+            # bozuk/okunamayan .csproj (test_broken_csproj_alone_does_not_crash) eski yedeğe düşer.
+            if any("<project" in item["content_lower"] for item in non_test_projs):
+                note = "Fix #79: .NET çözümünde çalıştırılabilir (Web/Worker/Exe) proje yok; tümü kütüphane/analyzer (library)"
+                return StackInfo(
+                    framework="library",
+                    is_standard=False,
+                    install_command=None,
+                    run_command=None,
+                    has_dockerfile=has_dockerfile,
+                    detected_files=dotnet_markers + [note],
+                    services=[],
+                    env_vars=detected_env_vars,
+                )
+            exe_candidates = non_test_projs
         primary = exe_candidates[0]
         run_cmd = f'dotnet run --project "{primary["rel_posix"]}"'
         return StackInfo(
