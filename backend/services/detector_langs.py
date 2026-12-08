@@ -1,5 +1,6 @@
 """StackDetector parcasi: Python ve .NET projelerinin analizi."""
 import re
+import tomllib
 from pathlib import Path
 from typing import Optional, List
 
@@ -9,6 +10,75 @@ from backend.services.stack_info import (  # noqa: F401
 
 _FIX75_NOTE = "Fix #75: giriş dosyası yok ve Python CLI/paket betiği var; hayalet fastapi/flask komutu üretilmedi"
 _PY_CLI_SCRIPTS_RE = re.compile(r"^\s*\[(project\.scripts|tool\.poetry\.scripts)\]", re.MULTILINE)
+_PEP508_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+
+
+def _parse_pyproject_toml(repo_dir: Path) -> Optional[dict]:
+    """Read and parse pyproject.toml with tomllib; return None on missing, unreadable, or invalid TOML."""
+    pyproject = repo_dir / "pyproject.toml"
+    if not pyproject.is_file():
+        return None
+    try:
+        raw = pyproject.read_bytes()
+        data = tomllib.loads(raw.decode("utf-8", errors="replace"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _is_exact_django_dep(spec: str) -> bool:
+    """True when a PEP 508 dependency string names the exact `django` package (not django-foo)."""
+    m = _PEP508_NAME_RE.match(spec)
+    return bool(m and m.group(1).lower() == "django")
+
+
+def _has_pyproject_django(data: dict) -> bool:
+    """True when pyproject data declares `django` in [project].dependencies, [dependency-groups], or [tool.poetry.dependencies]."""
+    project = data.get("project")
+    if isinstance(project, dict):
+        deps = project.get("dependencies")
+        if isinstance(deps, list) and any(isinstance(d, str) and _is_exact_django_dep(d) for d in deps):
+            return True
+
+    dep_groups = data.get("dependency-groups")
+    if isinstance(dep_groups, dict):
+        for group in dep_groups.values():
+            if isinstance(group, list) and any(isinstance(d, str) and _is_exact_django_dep(d) for d in group):
+                return True
+
+    tool = data.get("tool")
+    if isinstance(tool, dict):
+        poetry = tool.get("poetry")
+        if isinstance(poetry, dict):
+            poetry_deps = poetry.get("dependencies")
+            if isinstance(poetry_deps, dict) and any(
+                isinstance(k, str) and k.lower() == "django" for k in poetry_deps
+            ):
+                return True
+
+    return False
+
+
+def _pyproject_console_scripts(data: dict) -> List[str]:
+    """Extract console script names from [project.scripts] and [tool.poetry.scripts] in order."""
+    names: List[str] = []
+    project = data.get("project")
+    if isinstance(project, dict):
+        scripts = project.get("scripts")
+        if isinstance(scripts, dict):
+            for k in scripts:
+                if isinstance(k, str) and k.strip() and k not in names:
+                    names.append(k)
+    tool = data.get("tool")
+    if isinstance(tool, dict):
+        poetry = tool.get("poetry")
+        if isinstance(poetry, dict):
+            scripts = poetry.get("scripts")
+            if isinstance(scripts, dict):
+                for k in scripts:
+                    if isinstance(k, str) and k.strip() and k not in names:
+                        names.append(k)
+    return names
 
 
 def _strip_req_comments(text: str) -> str:
@@ -110,6 +180,34 @@ class LanguageAnalyzeMixin:
                 entrypoint=django_entry,
                 detected_files=found_markers
             )
+
+        # Fix #76: manage.py yok ama pyproject.toml içinde gerçek django bağımlılığı + console script var (ör. kolibri)
+        pyproject_data = _parse_pyproject_toml(repo_dir)
+        if pyproject_data and _has_pyproject_django(pyproject_data):
+            script_names = _pyproject_console_scripts(pyproject_data)
+            if script_names:
+                from backend.services.readme_args import readme_cli_plan
+
+                script = script_names[0]
+                readme_args, readme_note = readme_cli_plan(repo_dir, script_names, port=port)
+                run_cmd = f"{script} {readme_args}" if readme_args else f"{script} start"
+                django_install = install_cmd if req_content else "pip install ."
+                fix76_note = (
+                    f"Fix #76: pyproject.toml django bağımlılığı ve console script ({script}) ile Django uygulaması tanındı"
+                )
+                if fix76_note not in found_markers:
+                    found_markers.append(fix76_note)
+                if readme_note and readme_note not in found_markers:
+                    found_markers.append(readme_note)
+                return StackInfo(
+                    framework="django",
+                    is_standard=True,
+                    install_command=django_install,
+                    run_command=run_cmd,
+                    has_dockerfile=has_dockerfile,
+                    entrypoint=script,
+                    detected_files=found_markers,
+                )
 
         # Detect PyWebView (Desktop Webview App)
         if "pywebview" in req_content or "import webview" in entry_content:
