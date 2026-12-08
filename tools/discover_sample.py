@@ -1,7 +1,8 @@
-"""Discover a sample of Rust repos with good-first-issues, shallow-clone and detect only.
+"""Discover a sample of repos with good-first-issues, shallow-clone and detect only.
 
-Usage: uv run python tools/discover_sample.py
+Usage: uv run python tools/discover_sample.py [--language rust] [--max-repos 5]
 """
+import argparse
 import json
 import os
 import subprocess
@@ -71,7 +72,9 @@ def _clone_repo(url: str, dest: Path, timeout_s: float) -> Optional[str]:
     return None
 
 
-def _run_detect_with_timeout(repo_dir: Path, timeout_s: float) -> tuple[Any, Any, Optional[str]]:
+def _run_detect_with_timeout(
+    repo_dir: Path, timeout_s: float, language: str = "rust"
+) -> tuple[Any, Any, Optional[str]]:
     result: dict[str, Any] = {}
     exc_box: list[BaseException] = []
 
@@ -79,7 +82,7 @@ def _run_detect_with_timeout(repo_dir: Path, timeout_s: float) -> tuple[Any, Any
         try:
             info = StackDetector().analyze(repo_dir, port=8000)
             poly = None
-            if info.framework not in ("rust", "rust_docker"):
+            if (info.framework or "") not in (language, f"{language}_docker"):
                 poly = analyze_polyglot(repo_dir, 8000, [], [])
             result["info"] = info
             result["poly"] = poly
@@ -96,8 +99,29 @@ def _run_detect_with_timeout(repo_dir: Path, timeout_s: float) -> tuple[Any, Any
     return result.get("info"), result.get("poly"), None
 
 
-def main() -> int:
+def _parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Discover a sample of repos with good-first-issues, shallow-clone and detect only."
+    )
+    parser.add_argument(
+        "--language",
+        default="rust",
+        help="GitHub language filter (default: rust)",
+    )
+    parser.add_argument(
+        "--max-repos",
+        type=int,
+        default=MAX_REPOS,
+        help=f"Maximum number of repos to sample (default: {MAX_REPOS})",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[list[str]] = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+    args = _parse_args(argv)
+    language = (args.language or "rust").strip().lower() or "rust"
+    max_repos = max(1, args.max_repos)
     t_start = time.monotonic()
 
     try:
@@ -105,7 +129,7 @@ def main() -> int:
         raw_repos = search_good_first_issues(
             settings.workspace_dir,
             label="good first issue",
-            language="rust",
+            language=language,
             text=None,
             page=1,
         )
@@ -122,10 +146,10 @@ def main() -> int:
             continue
         seen.add(key)
         repos.append(item)
-        if len(repos) >= MAX_REPOS:
+        if len(repos) >= max_repos:
             break
 
-    base_dir = Path(tempfile.gettempdir()) / "rr_trial" / "discover_rust"
+    base_dir = Path(tempfile.gettempdir()) / "rr_trial" / f"discover_{language}"
     base_dir.mkdir(parents=True, exist_ok=True)
 
     for item in repos:
@@ -168,7 +192,9 @@ def main() -> int:
             return 0
 
         info, poly, det_err = _run_detect_with_timeout(
-            dest, timeout_s=min(DETECT_TIMEOUT_S, max(1.0, remaining))
+            dest,
+            timeout_s=min(DETECT_TIMEOUT_S, max(1.0, remaining)),
+            language=language,
         )
         if det_err or info is None:
             _emit({
