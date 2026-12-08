@@ -3,6 +3,7 @@
 import re
 from typing import Optional, Sequence, Union
 
+from backend.services.env_classify import classify_disk
 from backend.services.readme_args import diagnose_early_exit
 
 _OOM_TEMPLATE = (
@@ -70,18 +71,27 @@ def classify_oom(
     return _OOM_TEMPLATE.format(pattern=pattern)
 
 
+def pick_install_hint(
+    lines: Union[Sequence[str], str],
+    exit_code: Optional[int] = None,
+) -> Optional[str]:
+    """Single environmental hint for install/exit failures: disk (Fix #84) before OOM (Fix #53)."""
+    return classify_disk(lines) or classify_oom(lines, exit_code)
+
+
 def pick_exit_hint(
     lines: Union[Sequence[str], str],
     exit_code: Optional[int] = None,
 ) -> Optional[str]:
-    """Select the exit hint with OOM taking precedence over CLI usage hints.
+    """Select a single exit hint: disk (Fix #84) -> OOM (Fix #53) -> CLI usage (Fix #34).
 
     OOM (environmental memory exhaustion) must be checked before Fix #34's
     `diagnose_early_exit` so that an OOM crash whose log tail happens to
     contain usage/flag text is still reported as an environmental memory issue.
+    A full disk is checked first: its write failures often surface as crashes/kills too.
     """
-    oom_hint = classify_oom(lines, exit_code)
-    if oom_hint:
-        return oom_hint
+    env_hint = pick_install_hint(lines, exit_code)
+    if env_hint:
+        return env_hint
     tail = lines if isinstance(lines, str) else "\n".join(str(line) for line in lines)
     return diagnose_early_exit(tail)

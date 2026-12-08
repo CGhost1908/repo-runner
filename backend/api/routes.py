@@ -616,7 +616,17 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     )
                     if not ok:
                         log(f"[ERROR] Dependency installation failed for {svc.name} ({svc.role.upper()})!")
+                        # Fix #84: single environmental hint (disk -> OOM) + FAILED record, as in single-service
+                        from backend.services.oom_classify import pick_install_hint
+                        _env_hint = pick_install_hint(active_runs[run_id]["logs"][-40:])
+                        if _env_hint:
+                            log(f"[HINT] {_env_hint}")
                         active_runs[run_id]["status"] = StatusEnum.FAILED
+                        ProjectMetaManager.record_run_result(
+                            repo_dir=target_dir,
+                            status="FAILED",
+                            repo_url=request.repo_url
+                        )
                         return
 
             if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
@@ -740,10 +750,11 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 return
             if not success:
                 log("[ERROR] Dependency installation failed!")
-                from backend.services.oom_classify import classify_oom
-                _oom_hint = classify_oom(active_runs[run_id]["logs"][-40:])
-                if _oom_hint:
-                    log(f"[HINT] {_oom_hint}")
+                # Fix #84: disk before OOM (Fix #53); a single [HINT]
+                from backend.services.oom_classify import pick_install_hint
+                _env_hint = pick_install_hint(active_runs[run_id]["logs"][-40:])
+                if _env_hint:
+                    log(f"[HINT] {_env_hint}")
                 active_runs[run_id]["status"] = StatusEnum.FAILED
                 ProjectMetaManager.record_run_result(
                     repo_dir=target_dir,
@@ -824,8 +835,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         elif proc.poll() is not None and proc.returncode != 0:
             active_runs[run_id]["status"] = StatusEnum.FAILED
             log(f"[ERROR] Application process exited unexpectedly (Exit code: {proc.returncode}).")
-            # Precedence (Fix #53 before Fix #34): check OOM first; if it matches,
-            # log the 'Ortamsal (bellek)' hint and skip diagnose_early_exit's usage hint.
+            # Precedence disk (Fix #84) -> OOM (Fix #53) -> usage (Fix #34): exactly one hint is logged.
             from backend.services.oom_classify import pick_exit_hint
             _hint = pick_exit_hint(active_runs[run_id]["logs"][-40:], proc.returncode)
             if _hint:

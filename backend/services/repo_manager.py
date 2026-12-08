@@ -7,6 +7,7 @@ from typing import Optional
 from backend.config import Settings
 from backend.models import RunRequest
 from backend.services.project_meta import ProjectMetaManager
+from backend.services.env_classify import DISK_MARKERS as _DISK_MARKERS
 
 # Fix #64: per-process, per-destination clone lock (RepoManager is created per request/thread)
 _GIT_CLONE_TIMEOUT = 600  # Fix #49 git clone timeout (s)
@@ -19,7 +20,6 @@ DISK_FULL_MESSAGE = (
     "Ortamsal: disk alanı yetersiz (No space left on device); "
     "çalışma klasörünün bulunduğu sürücüde yer açıp tekrar deneyin."
 )
-_DISK_MARKERS = ("no space left on device", "enospc", "there is not enough space on the disk", "disk full")
 _GIT_RESTORE_HINT = "git restore --source=head :/"
 
 
