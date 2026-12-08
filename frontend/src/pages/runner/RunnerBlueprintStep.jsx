@@ -3,14 +3,9 @@ import { RunnerAiRequirements } from "./RunnerAiRequirements.jsx";
 import { RunnerServiceTiers } from "./RunnerServiceTiers.jsx";
 import { RunnerEnvVars } from "./RunnerEnvVars.jsx";
 import { CommunityRecipeCard } from "./CommunityRecipeCard.jsx";
+import { isOutOfScopeFramework, outOfScopeMessage } from "./shared.js";
 
-// Kutuphane ve CLI araclari calistirilacak bir web uygulamasi degil: dogru cikti bunu soylemek.
-export const OUT_OF_SCOPE = {
-  gae_platform: "Platform requiring the Google App Engine SDK and dev_appserver; may also need extra services like Redis/Elasticsearch. Automatic start is not supported.",
-  library: "This repository is a library: it is meant to be imported by other code, not run as an app.",
-  cli: "This repository is a command-line tool: it runs in a terminal and does not serve a web page.",
-  browser_extension: "Bu depo bir tarayıcı eklentisidir: tarayıcıya yüklenir ve HTTP sunucusu açmaz."
-};
+export { OUT_OF_SCOPE } from "./shared.js";
 
 export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, blueprint, copiedCmdKey, enabledServices, envVars, execEnv, freeingPortNum, handleAddCustomEnvVar, handleAddServiceTier, handleCopyCommand, handleFreePort, handleRemoveCustomEnvVar, handleRemoveServiceTier, hasDuplicatePorts, isLaunchBlocked, occupiedServicePorts, portCounts, portInput, revealedSecrets, servicePortStatuses, services, setExecEnv, setShowDefaultEnvVars, setShowOptionalModels, setStep, showDefaultEnvVars, showOptionalModels, startExecution, toggleSecretVisibility, updateEnvVar, updateService }) {
   return (
@@ -117,10 +112,10 @@ export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, bluepri
               </div>
             )}
 
-            {OUT_OF_SCOPE[blueprint.framework] && (
+            {isOutOfScopeFramework(blueprint.framework) && (
               <div role="status" style={{ border: "1px solid var(--border-subtle)", borderRadius: "8px", padding: "12px 16px", fontSize: "0.85rem" }}>
                 <strong style={{ color: "#fff" }}>Nothing to launch. </strong>
-                {OUT_OF_SCOPE[blueprint.framework]} You can still add a service tier below with your own command.
+                {outOfScopeMessage(blueprint.framework)} You can still add a service tier below with your own command.
               </div>
             )}
 

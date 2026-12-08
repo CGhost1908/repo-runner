@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ROLE_STYLES, syncPortInCommand } from "./shared.js";
+import {
+  OUT_OF_SCOPE,
+  ROLE_STYLES,
+  isOutOfScopeFramework,
+  outOfScopeMessage,
+  syncPortInCommand
+} from "./shared.js";
 
 test("ROLE_STYLES defines backend, frontend, and worker metadata", () => {
   assert.deepEqual(Object.keys(ROLE_STYLES).sort(), ["backend", "frontend", "worker"]);
@@ -60,4 +66,62 @@ test("syncPortInCommand handles falsy cmdStr and trims whitespace around port", 
 test("syncPortInCommand handles null or undefined newPortRaw without throwing", () => {
   assert.equal(syncPortInCommand("node app.js --port=3000", null), "node app.js --port=");
   assert.equal(syncPortInCommand("node app.js --port 3000", undefined), "node app.js --port ");
+});
+
+const OUT_OF_SCOPE_FRAMEWORKS = ["gae_platform", "library", "cli", "browser_extension", "desktop"];
+const IN_SCOPE_FRAMEWORKS = ["fastapi", "flask", "django", "vite", "node", "dotnet", "go_docker", "rust_docker"];
+
+test("OUT_OF_SCOPE defines all backend out-of-scope framework keys", () => {
+  for (const fw of OUT_OF_SCOPE_FRAMEWORKS) {
+    assert.ok(Object.prototype.hasOwnProperty.call(OUT_OF_SCOPE, fw), `${fw} missing from OUT_OF_SCOPE`);
+  }
+});
+
+test("isOutOfScopeFramework returns true for every out-of-scope framework", () => {
+  for (const fw of OUT_OF_SCOPE_FRAMEWORKS) {
+    assert.equal(isOutOfScopeFramework(fw), true, `expected ${fw} to be out of scope`);
+  }
+});
+
+test("outOfScopeMessage returns a non-empty message for every out-of-scope framework", () => {
+  for (const fw of OUT_OF_SCOPE_FRAMEWORKS) {
+    const msg = outOfScopeMessage(fw);
+    assert.equal(typeof msg, "string");
+    assert.ok(msg.trim().length > 0, `expected non-empty message for ${fw}`);
+  }
+});
+
+test("outOfScopeMessage explains Electron desktop apps for desktop framework", () => {
+  const msg = outOfScopeMessage("desktop");
+  assert.match(msg, /Electron/i);
+  assert.match(msg, /desktop/i);
+});
+
+test("isOutOfScopeFramework and outOfScopeMessage reject in-scope app frameworks", () => {
+  for (const fw of IN_SCOPE_FRAMEWORKS) {
+    assert.equal(isOutOfScopeFramework(fw), false, `expected ${fw} to be in scope`);
+    assert.equal(outOfScopeMessage(fw), "");
+  }
+});
+
+test("isOutOfScopeFramework and outOfScopeMessage are case-insensitive and trim whitespace", () => {
+  assert.equal(isOutOfScopeFramework("DESKTOP"), true);
+  assert.equal(isOutOfScopeFramework("  Desktop  "), true);
+  assert.equal(isOutOfScopeFramework("Browser_Extension"), true);
+  assert.equal(outOfScopeMessage("CLI"), OUT_OF_SCOPE.cli);
+  assert.equal(outOfScopeMessage("  GAE_PLATFORM "), OUT_OF_SCOPE.gae_platform);
+});
+
+test("isOutOfScopeFramework and outOfScopeMessage safely handle null, undefined, empty, and non-string inputs", () => {
+  for (const bad of [null, undefined, "", "   ", 123, {}, []]) {
+    assert.equal(isOutOfScopeFramework(bad), false);
+    assert.equal(outOfScopeMessage(bad), "");
+  }
+});
+
+test("isOutOfScopeFramework and outOfScopeMessage ignore Object.prototype property names", () => {
+  for (const protoKey of ["toString", "constructor", "hasOwnProperty", "__proto__"]) {
+    assert.equal(isOutOfScopeFramework(protoKey), false);
+    assert.equal(outOfScopeMessage(protoKey), "");
+  }
 });

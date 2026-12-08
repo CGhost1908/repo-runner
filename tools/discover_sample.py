@@ -28,7 +28,7 @@ MAX_REPOS = 5
 CLONE_TIMEOUT_S = 120
 DETECT_TIMEOUT_S = 60
 OVERALL_CAP_S = 600
-SCOPE_CLASSES = {"library", "cli", "gae_platform", "browser_extension", "unknown"}
+SCOPE_CLASSES = {"library", "cli", "gae_platform", "browser_extension", "desktop", "unknown"}
 
 
 def _emit(payload: dict[str, Any]) -> None:

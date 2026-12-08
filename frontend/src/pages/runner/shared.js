@@ -1,3 +1,27 @@
+// Kutuphane, CLI, tarayici eklentisi, masaustu ve GAE araclari calistirilacak bir web uygulamasi degil: dogru cikti bunu soylemek.
+export const OUT_OF_SCOPE = {
+  gae_platform: "Platform requiring the Google App Engine SDK and dev_appserver; may also need extra services like Redis/Elasticsearch. Automatic start is not supported.",
+  library: "This repository is a library: it is meant to be imported by other code, not run as an app.",
+  cli: "This repository is a command-line tool: it runs in a terminal and does not serve a web page.",
+  browser_extension: "Bu depo bir tarayıcı eklentisidir: tarayıcıya yüklenir ve HTTP sunucusu açmaz.",
+  desktop: "This repository is an Electron desktop application: it runs as a native desktop window and does not serve a web page."
+};
+
+function normalizeFrameworkKey(framework) {
+  if (typeof framework !== "string") return "";
+  return framework.trim().toLowerCase();
+}
+
+export function isOutOfScopeFramework(framework) {
+  const key = normalizeFrameworkKey(framework);
+  return Boolean(key && Object.prototype.hasOwnProperty.call(OUT_OF_SCOPE, key));
+}
+
+export function outOfScopeMessage(framework) {
+  const key = normalizeFrameworkKey(framework);
+  return key && Object.prototype.hasOwnProperty.call(OUT_OF_SCOPE, key) ? OUT_OF_SCOPE[key] : "";
+}
+
 export const ROLE_STYLES = {
   backend: {
     label: "BACKEND",
