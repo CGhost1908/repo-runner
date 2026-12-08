@@ -15,6 +15,9 @@ from backend.services.process_runner import UnsafeShimArgsError, _shim_char_labe
 # Repos touched more recently than this already match today's package versions
 TEMPORAL_MIN_AGE_DAYS = 120
 
+DOCKER_MISSING_MSG = ("[ERROR] Ortamsal: Docker bulunamadı (docker komutu PATH'te yok); "
+                      "Docker Desktop kurulu ve çalışır olmalı.")
+
 
 class EnvManager:
     def __init__(self):
@@ -84,23 +87,28 @@ class EnvManager:
         """Containerized runs need the engine, not just the CLI: start Docker Desktop if it is down."""
         def _up() -> bool:
             return subprocess.run(["docker", "info"], capture_output=True, check=False).returncode == 0
-        if _up():
-            return True
-        desktop = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Docker" / "Docker" / "Docker Desktop.exe"
-        if os.name != "nt" or not desktop.exists():
-            if log_cb:
-                log_cb("[ERROR] Docker engine is not running. Start Docker and retry.")
-            return False
-        if log_cb:
-            log_cb("[DOCKER] Engine not running; starting Docker Desktop...")
-        subprocess.Popen([str(desktop)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        deadline = time.time() + wait_seconds
-        while time.time() < deadline:
-            time.sleep(3)
+        try:  # Fix #63: docker CLI / Docker Desktop yoksa (FileNotFoundError ⊂ OSError) çökme yerine False
             if _up():
-                if log_cb:
-                    log_cb("[DOCKER] Engine is up.")
                 return True
+            desktop = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Docker" / "Docker" / "Docker Desktop.exe"
+            if os.name != "nt" or not desktop.exists():
+                if log_cb:
+                    log_cb("[ERROR] Docker engine is not running. Start Docker and retry.")
+                return False
+            if log_cb:
+                log_cb("[DOCKER] Engine not running; starting Docker Desktop...")
+            subprocess.Popen([str(desktop)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deadline = time.time() + wait_seconds
+            while time.time() < deadline:
+                time.sleep(3)
+                if _up():
+                    if log_cb:
+                        log_cb("[DOCKER] Engine is up.")
+                    return True
+        except OSError:
+            if log_cb:
+                log_cb(DOCKER_MISSING_MSG)
+            return False
         if log_cb:
             log_cb(f"[ERROR] Docker engine did not start within {wait_seconds}s.")
         return False

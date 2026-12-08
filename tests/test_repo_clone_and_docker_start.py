@@ -306,10 +306,6 @@ def test_fix9_ensure_docker_daemon_returns_false_on_non_windows_when_down(monkey
     assert any("[ERROR]" in line for line in logs)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="EnvManager.ensure_docker_daemon does not catch FileNotFoundError when docker CLI is missing",
-)
 def test_fix9_ensure_docker_daemon_does_not_crash_when_docker_binary_missing(monkeypatch):
     logs = []
 
@@ -320,3 +316,139 @@ def test_fix9_ensure_docker_daemon_does_not_crash_when_docker_binary_missing(mon
 
     assert EnvManager.ensure_docker_daemon(log_cb=logs.append) is False
     assert any("[ERROR]" in line for line in logs)
+
+
+# ---------------------------------------------------------------------------
+# Fix #63: docker CLI yokken ensure_docker_daemon / sidecars._docker çökmez
+# ---------------------------------------------------------------------------
+
+DOCKER_MISSING_TR = (
+    "[ERROR] Ortamsal: Docker bulunamadı (docker komutu PATH'te yok); Docker Desktop kurulu ve çalışır olmalı."
+)
+
+
+def _missing(*args, **kwargs):
+    raise FileNotFoundError(2, "The system cannot find the file specified", "docker")
+
+
+def test_fix63_docker_cli_missing_returns_false_with_turkish_message(monkeypatch):
+    logs = []
+    monkeypatch.setattr(subprocess, "run", _missing)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("no Popen")))
+    monkeypatch.setattr(time, "sleep", lambda _s: (_ for _ in ()).throw(AssertionError("no sleep")))
+
+    assert EnvManager.ensure_docker_daemon(log_cb=logs.append) is False
+    assert logs == [DOCKER_MISSING_TR]
+    # log_cb olmadan da çökmez
+    assert EnvManager.ensure_docker_daemon() is False
+
+
+def test_fix63_desktop_start_oserror_returns_false_with_turkish_message(tmp_path, monkeypatch):
+    desktop = tmp_path / "Docker" / "Docker" / "Docker Desktop.exe"
+    desktop.parent.mkdir(parents=True)
+    desktop.write_bytes(b"")
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.setattr(os, "name", "nt")
+    logs = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1))
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: (_ for _ in ()).throw(OSError(193, "not a valid Win32 app")))
+
+    assert EnvManager.ensure_docker_daemon(log_cb=logs.append) is False
+    assert logs[-1] == DOCKER_MISSING_TR
+
+
+def test_fix63_daemon_running_behaviour_unchanged(monkeypatch):
+    calls, logs = [], []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("no Popen")))
+
+    assert EnvManager.ensure_docker_daemon(log_cb=logs.append) is True
+    assert calls == [["docker", "info"]]
+    assert logs == []
+
+
+def test_fix63_daemon_down_start_timeout_behaviour_unchanged(tmp_path, monkeypatch):
+    desktop = tmp_path / "Docker" / "Docker" / "Docker Desktop.exe"
+    desktop.parent.mkdir(parents=True)
+    desktop.write_bytes(b"")
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.setattr(os, "name", "nt")
+
+    now = [0.0]
+    sleeps, popens, logs = [], [], []
+
+    def fake_sleep(secs):
+        sleeps.append(secs)
+        now[0] += secs
+
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    monkeypatch.setattr(time, "sleep", fake_sleep)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1))
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: popens.append(cmd) or SimpleNamespace(pid=1))
+
+    assert EnvManager.ensure_docker_daemon(log_cb=logs.append, wait_seconds=9) is False
+    assert popens == [[str(desktop)]]
+    assert sleeps == [3, 3, 3]
+    assert logs == [
+        "[DOCKER] Engine not running; starting Docker Desktop...",
+        "[ERROR] Docker engine did not start within 9s.",
+    ]
+    assert DOCKER_MISSING_TR not in logs
+
+
+def test_fix63_sidecars_docker_helper_does_not_crash_when_cli_missing(monkeypatch):
+    from backend.services import sidecars
+
+    monkeypatch.setattr(sidecars.subprocess, "run", _missing)
+    res = sidecars._docker(["rm", "-f", "rr-pod"])
+    assert res.returncode == 127
+    assert "Docker bulunamadı" in res.stderr
+    assert res.args == ["docker", "rm", "-f", "rr-pod"]
+
+
+def test_fix63_run_api_docker_missing_ends_failed_with_turkish_error(client, tmp_path, monkeypatch,
+                                                                    fake_runner, pipeline_done):
+    """/api/run: docker gerektiren çalıştırma, docker CLI yokken 500 vermez; çalıştırma FAILED ve Türkçe hata."""
+    import backend.services.env_manager as env_mod
+    from backend.api import routes
+
+    # fake_env'in sahte ensure_docker_daemon'u yerine gerçek kod; yalnız subprocess sahte (docker yok)
+    monkeypatch.setattr(routes.env_manager, "ensure_docker_daemon", EnvManager.ensure_docker_daemon)
+    monkeypatch.setattr(env_mod, "subprocess", SimpleNamespace(run=_missing, Popen=_missing,
+                                                               PIPE=-1, STDOUT=-2, DEVNULL=-3))
+    repo = _fastapi_repo(tmp_path)
+    res = client.post("/api/run", json={
+        "local_path": str(repo), "port": 8791,
+        "custom_install_command": "",
+        "custom_run_command": "docker run --rm -p 8791:8000 example/app",
+    })
+    assert res.status_code == 200
+    run_id = res.json()["run_id"]
+    pipeline_done(run_id)
+
+    status = client.get(f"/api/status/{run_id}")
+    assert status.status_code == 200
+    data = status.json()
+    assert data["status"] == "failed"
+    assert DOCKER_MISSING_TR in data["logs"]
+    assert fake_runner.started == []
+
+
+# /api/run testi için test_routes_pipeline fikstürleri (sahte süreç, docker, meta, saat; ağ yok)
+from tests.test_routes_pipeline import (  # noqa: E402,F401
+    _fastapi_repo,
+    client,
+    fake_clock,
+    fake_env,
+    fake_meta,
+    fake_runner,
+    no_real_spawn,
+    pipeline_done,
+    quiet_detector,
+    registry,
+)

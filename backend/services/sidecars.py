@@ -113,6 +113,8 @@ def _docker(args: list[str], timeout: float = DOCKER_SHORT_S) -> subprocess.Comp
         return subprocess.run(["docker", *args], capture_output=True, text=True, check=False, timeout=timeout)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(["docker", *args], 124, "", f"timed out after {timeout:.0f}s")
+    except OSError as exc:  # Fix #63: docker CLI yok (FileNotFoundError) -> çökmeden başarısız sonuç
+        return subprocess.CompletedProcess(["docker", *args], 127, "", f"Docker bulunamadı (docker komutu PATH'te yok): {exc}")
 
 
 def _wait_port(port: int, deadline: float) -> bool:
