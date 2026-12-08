@@ -357,6 +357,19 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
         package_json = repo_dir / "package.json"
         if package_json.exists():
             pkg_info = self._inspect_package_json(package_json, port)
+            if pkg_info.get("framework") == "desktop":
+                notes = [pkg_info["note"]] if pkg_info.get("note") else []
+                return StackInfo(
+                    framework="desktop",
+                    is_standard=True,
+                    install_command=None,
+                    run_command=None,
+                    has_dockerfile=has_dockerfile,
+                    detected_files=found_markers + notes,
+                    services=[],
+                    env_vars=detected_env_vars,
+                    ai_requirements=detected_ai_reqs,
+                )
             run_cmd = pkg_info["run_command"]
             svc = {
                 "id": pkg_info["role"],
@@ -369,13 +382,16 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                 "port": port,
                 "enabled": True
             }
+            if pkg_info.get("note"):
+                svc["note"] = pkg_info["note"]
+            notes = [pkg_info["note"]] if pkg_info.get("note") else []
             return StackInfo(
                 framework="node",
                 is_standard=True,
                 install_command=pkg_info["install_command"],
                 run_command=run_cmd,
                 has_dockerfile=has_dockerfile,
-                detected_files=found_markers,
+                detected_files=found_markers + notes,
                 services=[svc],
                 env_vars=detected_env_vars,
                 ai_requirements=detected_ai_reqs

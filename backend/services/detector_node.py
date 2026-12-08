@@ -27,6 +27,168 @@ def _extract_script_port(script: str) -> Optional[int]:
 
 _JS_WRAPPER_RE = re.compile(r"(?:^|\s|/|\\)(?:concurrently|npm-run-all|run-p|run-s|turbo|nx)(?:\s|$)")
 _NON_DEV_SUBCMD_RE = re.compile(r"\b(?:build|preview|check|lint|test|typecheck|format)\b")
+_ELECTRON_DEPS = frozenset(("electron", "electron-vite", "electron-forge", "@electron-forge/cli"))
+_WEB_ALT_SCRIPTS = ("dev:web-stack", "dev:web", "dev:server", "dev:api")
+_SCRIPT_REDIRECT_RE = re.compile(
+    r"^(?:(?:pnpm|yarn)\s+(?:run\s+)?|npm\s+run\s+)([A-Za-z0-9:._-]+)\s*$"
+)
+_WORKSPACE_TARGET_PATTERNS = (
+    re.compile(r"(?:--filter|--workspace)(?:=|\s+)['\"]?([^'\"\s]+)['\"]?"),
+    re.compile(r"(?:^|\s)(?:-F|-w)\s+['\"]?([^'\"\s]+)['\"]?"),
+    re.compile(r"\byarn\s+workspace\s+['\"]?([^'\"\s]+)['\"]?"),
+    re.compile(r"(?:^|\s|['\"])((?:apps|packages)/[A-Za-z0-9_.-]+)(?:$|[\s/'\"])"),
+)
+
+
+def _follow_root_script(scripts: dict, start_key: str = "dev", max_hops: int = 2) -> str:
+    """Fix #78: kok scripts icinde en fazla max_hops kademe betik yonlendirmesini dongu korumali izler."""
+    cur_key = start_key
+    seen: set[str] = set()
+    last_cmd = ""
+    for _ in range(max_hops + 1):
+        if cur_key in seen:
+            break
+        seen.add(cur_key)
+        raw = scripts.get(cur_key)
+        if not isinstance(raw, str) or not raw.strip():
+            return last_cmd
+        last_cmd = raw.strip()
+        m = _SCRIPT_REDIRECT_RE.match(last_cmd)
+        if m and m.group(1) in scripts:
+            cur_key = m.group(1)
+            continue
+        return last_cmd
+    return last_cmd
+
+
+def _extract_workspace_targets(cmd: str) -> list[str]:
+    """Komut dizesinden --filter/-F/--workspace/-w veya apps/<ad> / packages/<ad> hedeflerini cikarir."""
+    if not cmd:
+        return []
+    targets: list[str] = []
+    for pat in _WORKSPACE_TARGET_PATTERNS:
+        for m in pat.finditer(cmd):
+            t = m.group(1).strip().rstrip(".")
+            if t.startswith("./"):
+                t = t[2:]
+            if t and t not in targets:
+                targets.append(t)
+    return targets
+
+
+def _workspace_package_jsons(repo_dir: Path) -> list[Path]:
+    """pnpm-workspace.yaml, package.json workspaces ve apps/*/packages/* altindaki package.json'lari toplar."""
+    patterns: list[str] = ["apps/*", "packages/*"]
+    ws_yaml = repo_dir / "pnpm-workspace.yaml"
+    if ws_yaml.is_file():
+        in_pkgs = False
+        for raw in read_text_any(ws_yaml).splitlines():
+            line = raw.split("#", 1)[0].rstrip()
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if re.match(r"^[A-Za-z_][\w-]*\s*:", stripped):
+                in_pkgs = stripped.startswith("packages:")
+                continue
+            if in_pkgs and stripped.startswith("-"):
+                pat = stripped[1:].strip().strip("'\"").rstrip("/")
+                if pat and not pat.startswith("!") and pat not in patterns:
+                    patterns.append(pat)
+    root_pkg = repo_dir / "package.json"
+    if root_pkg.is_file():
+        try:
+            root_data = json.loads(read_text_any(root_pkg))
+        except (OSError, ValueError, TypeError):
+            root_data = {}
+        if isinstance(root_data, dict):
+            ws = root_data.get("workspaces")
+            ws_list = ws if isinstance(ws, list) else (ws.get("packages") if isinstance(ws, dict) else None)
+            if isinstance(ws_list, list):
+                for item in ws_list:
+                    if isinstance(item, str):
+                        pat = item.strip().rstrip("/")
+                        if pat and not pat.startswith("!") and pat not in patterns:
+                            patterns.append(pat)
+    found: list[Path] = []
+    seen: set[Path] = set()
+    for pat in patterns:
+        for p in sorted(repo_dir.glob(f"{pat}/package.json")):
+            if p.is_file() and p not in seen:
+                seen.add(p)
+                found.append(p)
+    return found
+
+
+def _resolve_target_package_json(repo_dir: Path, target: str, candidates: list[Path]) -> Optional[Path]:
+    """Hedef paket adini veya goreli yolunu workspace package.json dosyasina cozer."""
+    direct = repo_dir / target / "package.json"
+    if direct.is_file():
+        return direct
+    for pkg_file in candidates:
+        try:
+            data = json.loads(read_text_any(pkg_file))
+        except (OSError, ValueError, TypeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if data.get("name") == target or pkg_file.parent.name == target:
+            return pkg_file
+    return None
+
+
+def _is_electron_package_json(pkg_path: Path) -> bool:
+    """Hedef package.json icinde electron / electron-vite / electron-forge bagimliligi veya betigi var mi?"""
+    try:
+        data = json.loads(read_text_any(pkg_path))
+    except (OSError, ValueError, TypeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    for section in ("dependencies", "devDependencies"):
+        deps = data.get(section)
+        if isinstance(deps, dict) and any(
+            isinstance(k, str) and (k.lower() in _ELECTRON_DEPS or k.lower().startswith("@electron-forge/"))
+            for k in deps
+        ):
+            return True
+    scripts = data.get("scripts")
+    if isinstance(scripts, dict):
+        if "electron" in scripts:
+            return True
+        if re.search(r"\belectron(?:-vite|-forge)?\b", str(scripts.get("dev") or "")):
+            return True
+    return False
+
+
+def _detect_electron_monorepo_target(repo_dir: Path, scripts: dict, candidates: list[Path]) -> Optional[str]:
+    """Fix #78: scripts.dev monorepo hedefi Electron masaustu uygulamasi ise hedef adini dondurur."""
+    resolved_cmd = _follow_root_script(scripts, "dev", max_hops=2)
+    targets = _extract_workspace_targets(resolved_cmd)
+    if not targets:
+        return None
+    for target in targets:
+        pkg = _resolve_target_package_json(repo_dir, target, candidates)
+        if pkg is not None and _is_electron_package_json(pkg):
+            return target
+    return None
+
+
+def _find_non_electron_web_script(repo_dir: Path, scripts: dict, candidates: list[Path]) -> Optional[str]:
+    """Fix #78: kok scripts icinde Electron olmayan web gelistirme betigini (dev:web-stack vb.) secer."""
+    for key in _WEB_ALT_SCRIPTS:
+        val = scripts.get(key)
+        if not isinstance(val, str) or not val.strip():
+            continue
+        resolved_cmd = _follow_root_script(scripts, key, max_hops=2)
+        targets = _extract_workspace_targets(resolved_cmd)
+        if any(
+            (pkg := _resolve_target_package_json(repo_dir, t, candidates)) is not None
+            and _is_electron_package_json(pkg)
+            for t in targets
+        ):
+            continue
+        return key
+    return None
 
 
 def _calls_tool_directly(script: str, tool: str) -> bool:
@@ -165,6 +327,31 @@ class NodeInspectMixin:
         dev_script = str(scripts.get("dev") or "")
         start_script = str(scripts.get("start") or "")
         serve_script = str(scripts.get("serve") or "")
+
+        if isinstance(scripts, dict) and isinstance(scripts.get("dev"), str):
+            candidates = _workspace_package_jsons(pkg_path.parent)
+            electron_target = _detect_electron_monorepo_target(pkg_path.parent, scripts, candidates)
+            if electron_target is not None:
+                alt_script = _find_non_electron_web_script(pkg_path.parent, scripts, candidates)
+                if alt_script:
+                    return {
+                        "role": "backend" if alt_script in ("dev:server", "dev:api") else "frontend",
+                        "name": "Web App (Monorepo)",
+                        "framework": "node",
+                        "install_command": "npm install",
+                        "run_command": f"npm run {alt_script}",
+                        "port": default_port,
+                        "note": f"Fix #78: root dev targets Electron ({electron_target}); selected '{alt_script}'.",
+                    }
+                return {
+                    "role": "desktop",
+                    "name": "Desktop App (Electron)",
+                    "framework": "desktop",
+                    "install_command": None,
+                    "run_command": None,
+                    "port": None,
+                    "note": f"Fix #78: root dev targets Electron ({electron_target}) with no web alternative.",
+                }
 
         is_vite = "vite" in dep_keys or "vite" in dev_script
         is_next = "next" in dep_keys or "next" in dev_script
