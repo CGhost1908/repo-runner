@@ -663,7 +663,8 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
                        if re.search(r"require\s+['\"]sinatra", f.read_text(encoding="utf-8", errors="ignore"))), None)
     if sinatra_rb or has("config.ru"):
         # Gemfile-less Ruby: install the web stack ad hoc
-        run = f"ruby -I . {sinatra_rb} -o 0.0.0.0 -p {port}"  # Ruby>=1.9 dropped "." from $LOAD_PATH if sinatra_rb else f"rackup -o 0.0.0.0 -p {port}"
+        # Ruby>=1.9 dropped "." from $LOAD_PATH, hence -I .
+        run = (f"ruby -I . {sinatra_rb} -o 0.0.0.0 -p {port}" if sinatra_rb else f"rackup -o 0.0.0.0 -p {port}")
         return dict(framework="ruby_rack", tool="ruby", image="ruby:3",
                     install="gem install sinatra puma rackup", run=run)
     hugo_cfg = any(has(f) for f in ("hugo.toml", "hugo.yaml", "hugo.json", "config.toml", "config.yaml", "config.json"))
