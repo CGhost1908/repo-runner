@@ -15,6 +15,11 @@ router = APIRouter(prefix="/api/contribute")
 _NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 
 
+def _is_valid_name(value: str) -> bool:
+    """Return True if value is a valid GitHub owner/repo name and not a dot traversal."""
+    return bool(_NAME_RE.match(value)) and value not in {".", ".."}
+
+
 class StartBody(BaseModel):
     owner: str
     repo: str
@@ -42,7 +47,7 @@ def _http(e: ContributionError) -> HTTPException:
 
 @router.post("/start")
 async def start(body: StartBody):
-    if not _NAME_RE.match(body.owner) or not _NAME_RE.match(body.repo):
+    if not _is_valid_name(body.owner) or not _is_valid_name(body.repo):
         raise HTTPException(status_code=400, detail="Geçersiz owner ya da repo adı")
     try:
         return await run_in_threadpool(start_contribution, body.owner, body.repo,

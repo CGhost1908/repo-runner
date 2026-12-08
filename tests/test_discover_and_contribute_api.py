@@ -171,11 +171,10 @@ def test_contribute_start_rejects_invalid_owner_or_repo(
     assert called is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Açık iş 26: backend/api/contribute.py:15 _NAME_RE '..' ve '.' adlarını 400 ile reddetmiyor",
+@pytest.mark.parametrize(
+    "field,bad_value",
+    [("owner", "."), ("owner", ".."), ("repo", "."), ("repo", "..")],
 )
-@pytest.mark.parametrize("field,bad_value", [("owner", ".."), ("repo", ".")])
 def test_contribute_start_rejects_dot_traversal_names(
     isolated_workspace, monkeypatch, field, bad_value
 ):
@@ -192,6 +191,40 @@ def test_contribute_start_rejects_dot_traversal_names(
 
     assert res.status_code == 400
     assert called is False
+
+
+@pytest.mark.parametrize(
+    "field,valid_value",
+    [
+        ("owner", ".github"),
+        ("repo", ".github"),
+        ("repo", "next.js"),
+        ("repo", "my_repo-1.0"),
+    ],
+)
+def test_contribute_start_accepts_valid_dotted_names(
+    isolated_workspace, monkeypatch, field, valid_value
+):
+    captured = {}
+
+    def fake_start(owner, repo, issue_number, issue_title, workspace_dir):
+        captured["args"] = (owner, repo, issue_number, issue_title, workspace_dir)
+        return {"id": "c-valid", "status": "prepared"}
+
+    monkeypatch.setattr(contribute_api, "start_contribution", fake_start)
+
+    payload = {**VALID_START, field: valid_value}
+    res = client.post("/api/contribute/start", json=payload)
+
+    assert res.status_code == 200
+    assert res.json()["id"] == "c-valid"
+    assert captured["args"] == (
+        payload["owner"],
+        payload["repo"],
+        VALID_START["issue_number"],
+        VALID_START["issue_title"],
+        isolated_workspace,
+    )
 
 
 @pytest.mark.parametrize(
