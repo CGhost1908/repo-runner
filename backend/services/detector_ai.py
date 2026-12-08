@@ -169,7 +169,8 @@ class AiScanMixin:
             if not name or len(name) < 2 or len(name) > 95:
                 return None
             low = name.lower()
-            if low in INVALID_MODEL_TOKENS:
+            base_low = low.split(":", 1)[0]
+            if low in INVALID_MODEL_TOKENS or base_low in INVALID_MODEL_TOKENS:
                 return None
             if any(low.startswith(p) for p in CLOUD_MODEL_PREFIXES):
                 return None

@@ -484,10 +484,6 @@ def test_litellm_config_yaml_ollama_chat_phi4_is_non_primary(tmp_path):
     assert models["phi4"]["pull_command"] == "ollama pull phi4"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Acik is 28: docker-compose.yml 'image: ollama/ollama:latest' satiri sahte 'ollama:latest' modeli uretiyor",
-)
 def test_docker_compose_ollama_image_does_not_produce_fake_model(tmp_path):
     (tmp_path / "docker-compose.yml").write_text(
         "services:\n"
@@ -500,7 +496,9 @@ def test_docker_compose_ollama_image_does_not_produce_fake_model(tmp_path):
 
     res = StackDetector().scan_ai_requirements(tmp_path)
 
+    assert res["uses_ollama"] is True
     assert res["ollama_models"] == []
+    assert res["combined_pull_command"] is None
 
 
 def test_model_validation_accepts_hf_co_quantized_model(tmp_path):
@@ -629,3 +627,82 @@ def test_missing_pull_command_ignores_uninstalled_secondary_when_primary_install
     assert models["phi4"]["is_primary"] is False
     assert res["combined_pull_command"] == "ollama pull llama3.2"
     assert res["missing_pull_command"] is None
+
+
+def test_docker_compose_ollama_version_tag_does_not_produce_fake_model(tmp_path):
+    (tmp_path / "docker-compose.yml").write_text(
+        "services:\n"
+        "  ollama:\n"
+        "    image: ollama/ollama:0.5.4\n",
+        encoding="utf-8",
+    )
+
+    res = StackDetector().scan_ai_requirements(tmp_path)
+
+    assert res["uses_ollama"] is True
+    assert res["ollama_models"] == []
+    assert res["combined_pull_command"] is None
+
+
+def test_docker_compose_ollama_rocm_tag_does_not_produce_fake_model(tmp_path):
+    (tmp_path / "docker-compose.yml").write_text(
+        "services:\n"
+        "  ollama:\n"
+        "    image: ollama/ollama:rocm\n",
+        encoding="utf-8",
+    )
+
+    res = StackDetector().scan_ai_requirements(tmp_path)
+
+    assert res["uses_ollama"] is True
+    assert res["ollama_models"] == []
+    assert res["combined_pull_command"] is None
+
+
+def test_docker_compose_ollama_latest_with_readme_pull_keeps_only_real_model(tmp_path):
+    (tmp_path / "docker-compose.yml").write_text(
+        "services:\n"
+        "  ollama:\n"
+        "    image: ollama/ollama:latest\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "README.md").write_text(
+        "Run `ollama pull llama3.2:latest` before starting.\n",
+        encoding="utf-8",
+    )
+
+    res = StackDetector().scan_ai_requirements(tmp_path)
+
+    assert res["uses_ollama"] is True
+    assert [m["name"] for m in res["ollama_models"]] == ["llama3.2:latest"]
+    assert res["combined_pull_command"] == "ollama pull llama3.2:latest"
+
+
+def test_model_validation_rejects_tagged_invalid_tokens(tmp_path):
+    (tmp_path / ".env.example").write_text(
+        "OLLAMA_MODEL=model:latest\n"
+        "OLLAMA_CHAT_MODEL=default:v1\n",
+        encoding="utf-8",
+    )
+
+    res = StackDetector().scan_ai_requirements(tmp_path)
+
+    assert res["ollama_models"] == []
+    assert res["combined_pull_command"] is None
+
+
+def test_litellm_config_still_accepts_tagged_ollama_chat_model(tmp_path):
+    (tmp_path / "litellm_config.yaml").write_text(
+        "model_list:\n"
+        "  - model_name: local-phi4\n"
+        "    litellm_params:\n"
+        "      model: ollama_chat/phi4:14b\n",
+        encoding="utf-8",
+    )
+
+    res = StackDetector().scan_ai_requirements(tmp_path)
+
+    models = {m["name"]: m for m in res["ollama_models"]}
+    assert "phi4:14b" in models
+    assert models["phi4:14b"]["is_primary"] is False
+    assert models["phi4:14b"]["pull_command"] == "ollama pull phi4:14b"
