@@ -11,6 +11,69 @@ from backend.services.stack_info import (  # noqa: F401
     PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, read_text_any,
 )
 
+# Fix #105: YAML taramasi sinirli ve dizin duzeyinde budamali (Acik is 31).
+MAX_YAML_FILES = 60
+MAX_YAML_BYTES = 256 * 1024
+YAML_SKIP_DIRS = frozenset({
+    ".venv", "venv", "env", "node_modules", "__pycache__", ".git", "dist", "build", "tests",
+    "vendor", "bin", "obj", "target", ".tox", ".mypy_cache", ".idea", ".vs",
+})
+_YAML_EXTS = (".yaml", ".yml")
+_YAML_PRIORITY_PREFIXES = ("docker-compose", "compose", "litellm", "config")
+
+
+def _is_yaml_name(name: str) -> bool:
+    return name.lower().endswith(_YAML_EXTS)
+
+
+def _yaml_priority_candidates(repo_dir: Path) -> List[Path]:
+    """Kokteki ve bir alt duzeydeki bilinen YAML adlari (compose/litellm/config, .github disi *ollama*)."""
+    out: List[Path] = []
+
+    def _files_in(d: Path, under_github: bool) -> None:
+        try:
+            names = sorted(e.name for e in os.scandir(d) if e.is_file())
+        except OSError:
+            return
+        for n in names:
+            if not _is_yaml_name(n):
+                continue
+            low = n.lower()
+            if low.startswith(_YAML_PRIORITY_PREFIXES) or ("ollama" in low and not under_github):
+                out.append(d / n)
+
+    _files_in(repo_dir, False)
+    try:
+        subdirs = sorted(e.name for e in os.scandir(repo_dir) if e.is_dir())
+    except OSError:
+        subdirs = []
+    for sd in subdirs:
+        if sd.lower() in YAML_SKIP_DIRS:
+            continue
+        _files_in(repo_dir / sd, sd.lower() == ".github")
+    return out
+
+
+def _iter_yaml_files(repo_dir: Path):
+    """Oncelikli adaylar, ardindan YAML_SKIP_DIRS'i dizin duzeyinde budayan os.walk."""
+    seen: set[str] = set()
+    for p in _yaml_priority_candidates(repo_dir):
+        key = os.path.normcase(str(p))
+        if key not in seen:
+            seen.add(key)
+            yield p
+    for dirpath, dirnames, filenames in os.walk(repo_dir):
+        dirnames[:] = sorted(d for d in dirnames if d.lower() not in YAML_SKIP_DIRS)
+        for n in sorted(filenames):
+            if not _is_yaml_name(n):
+                continue
+            p = Path(dirpath) / n
+            key = os.path.normcase(str(p))
+            if key in seen:
+                continue
+            seen.add(key)
+            yield p
+
 
 class AiScanMixin:
     def _get_local_ollama_state(self) -> tuple[bool, bool, set[str]]:
@@ -352,20 +415,26 @@ class AiScanMixin:
 
         # 5. Scan YAML / LiteLLM / Docker Compose files for `ollama_chat/<model>` or `ollama/<model>` or `ollama pull`
         yaml_ollama_model_re = re.compile(r"""['"]?ollama(?:_chat)?/([a-zA-Z0-9_.\-:\/]+)['"]?""")
+        # Fix #105: en cok MAX_YAML_FILES dosya, dosya basina en cok MAX_YAML_BYTES okunur.
+        yaml_reads = 0
         try:
-            for yml_ext in ("*.yaml", "*.yml"):
-                for yml_file in repo_dir.rglob(yml_ext):
-                    if _rel_parts_lower(yml_file) & SKIP_DIRS:
-                        continue
-                    rel_path = yml_file.relative_to(repo_dir).as_posix()
-                    txt = yml_file.read_text(encoding="utf-8", errors="ignore")
-                    if "ollama" in txt.lower():
-                        uses_ollama = True
-                    is_litellm_catalog = "litellm" in yml_file.name.lower()
-                    for m in yaml_ollama_model_re.finditer(txt):
-                        _add_model(m.group(1), rel_path, is_primary=not is_litellm_catalog)
-                    for m in ollama_cli_re.finditer(txt):
-                        _add_model(m.group(1), rel_path, is_primary=True)
+            for yml_file in _iter_yaml_files(repo_dir):
+                if yaml_reads >= MAX_YAML_FILES:
+                    break
+                yaml_reads += 1
+                try:
+                    with open(yml_file, encoding="utf-8", errors="ignore") as fh:
+                        txt = fh.read(MAX_YAML_BYTES)
+                except (OSError, PermissionError):
+                    continue
+                rel_path = yml_file.relative_to(repo_dir).as_posix()
+                if "ollama" in txt.lower():
+                    uses_ollama = True
+                is_litellm_catalog = "litellm" in yml_file.name.lower()
+                for m in yaml_ollama_model_re.finditer(txt):
+                    _add_model(m.group(1), rel_path, is_primary=not is_litellm_catalog)
+                for m in ollama_cli_re.finditer(txt):
+                    _add_model(m.group(1), rel_path, is_primary=True)
         except Exception:
             pass
 
