@@ -129,10 +129,6 @@ def test_fix3_different_repos_clone_concurrently_without_blocking_each_other(tmp
     assert results["repo-beta"] == tmp_path / "repo-beta"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RepoManager._clone_repo lacks a per-repo lock or atomic staging for concurrent clones of the same repo",
-)
 def test_fix3_concurrent_same_repo_clones_do_not_collide(tmp_path, monkeypatch):
     clone_started = threading.Event()
     allow_finish = threading.Event()
@@ -184,6 +180,170 @@ def test_fix3_concurrent_same_repo_clones_do_not_collide(tmp_path, monkeypatch):
     assert not errors
     assert clone_count == 1
     assert len(results) == 2
+
+
+# ---------------------------------------------------------------------------
+# Fix #64: per-destination clone lock
+# ---------------------------------------------------------------------------
+
+
+def _join_all(threads, timeout=10.0):
+    for t in threads:
+        t.join(timeout=timeout)
+        assert not t.is_alive(), "clone thread hung"
+
+
+def test_fix64_three_threads_same_repo_clone_once_same_path(tmp_path, monkeypatch):
+    in_clone = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        dest = Path(cmd[-1])
+        (dest / "partial.txt").write_text("in-flight", encoding="utf-8")
+        in_clone.set()
+        release.wait(timeout=5.0)
+        (dest / ".git").mkdir(parents=True, exist_ok=True)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    results, errors = [], []
+
+    def worker():
+        try:
+            results.append(RepoManager(Settings(workspace_dir=tmp_path))._clone_repo("https://github.com/org/tri-repo"))
+        except Exception as exc:
+            errors.append(exc)
+
+    first = threading.Thread(target=worker)
+    first.start()
+    assert in_clone.wait(timeout=5.0)
+    others = [threading.Thread(target=worker) for _ in range(2)]
+    for t in others:
+        t.start()
+    time.sleep(0.05)
+    release.set()
+    _join_all([first, *others])
+
+    assert not errors
+    assert len(calls) == 1
+    assert results == [tmp_path / "tri-repo"] * 3
+
+
+def test_fix64_different_repos_still_run_in_parallel(tmp_path, monkeypatch):
+    barrier = threading.Barrier(2, timeout=5.0)
+
+    def fake_run(cmd, **kwargs):
+        barrier.wait()  # both clones must be inside git at the same time
+        (Path(cmd[-1]) / ".git").mkdir(parents=True, exist_ok=True)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    results, errors = {}, []
+
+    def worker(name):
+        try:
+            results[name] = RepoManager(Settings(workspace_dir=tmp_path))._clone_repo(f"https://github.com/org/{name}")
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(n,)) for n in ("par-a", "par-b")]
+    for t in threads:
+        t.start()
+    _join_all(threads)
+
+    assert not errors
+    assert results == {"par-a": tmp_path / "par-a", "par-b": tmp_path / "par-b"}
+
+
+def test_fix64_failed_first_clone_releases_lock_and_waiter_retries(tmp_path, monkeypatch):
+    in_clone = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if len(calls) == 1:
+            in_clone.set()
+            release.wait(timeout=5.0)
+            return SimpleNamespace(returncode=128, stdout="", stderr="fatal: repository not found")
+        (Path(cmd[-1]) / ".git").mkdir(parents=True, exist_ok=True)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    results, errors = [], []
+
+    def worker():
+        try:
+            results.append(RepoManager(Settings(workspace_dir=tmp_path))._clone_repo("https://github.com/org/flaky-repo"))
+        except Exception as exc:
+            errors.append(exc)
+
+    t1 = threading.Thread(target=worker)
+    t1.start()
+    assert in_clone.wait(timeout=5.0)
+    t2 = threading.Thread(target=worker)
+    t2.start()
+    time.sleep(0.05)
+    release.set()
+    _join_all([t1, t2])
+
+    assert len(errors) == 1 and isinstance(errors[0], RuntimeError)
+    assert "Git clone failed" in str(errors[0])
+    assert results == [tmp_path / "flaky-repo"]
+    # A third call takes the lock immediately and reuses the finished clone
+    t3 = threading.Thread(target=worker)
+    t3.start()
+    _join_all([t3])
+    assert len(calls) == 2
+    assert results == [tmp_path / "flaky-repo"] * 2
+
+
+def test_fix64_exception_in_run_releases_lock(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if len(calls) == 1:
+            raise OSError("git exploded")
+        (Path(cmd[-1]) / ".git").mkdir(parents=True, exist_ok=True)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    mgr = RepoManager(Settings(workspace_dir=tmp_path))
+    with pytest.raises(OSError):
+        mgr._clone_repo("https://github.com/org/boom-repo")
+
+    results = []
+    t = threading.Thread(target=lambda: results.append(mgr._clone_repo("https://github.com/org/boom-repo")))
+    t.start()
+    _join_all([t])
+    assert results == [tmp_path / "boom-repo"]
+    assert len(calls) == 2
+
+
+def test_fix64_lock_timeout_gives_turkish_error_without_hanging(tmp_path, monkeypatch):
+    import backend.services.repo_manager as rm
+
+    def fail_run(*args, **kwargs):
+        raise AssertionError("must not clone while another clone holds the lock")
+
+    monkeypatch.setattr(subprocess, "run", fail_run)
+    monkeypatch.setattr(rm, "_CLONE_LOCK_TIMEOUT", 0.1)
+    lock = rm.clone_lock_for(tmp_path / "busy-repo")
+    assert lock.acquire(timeout=1.0)
+    try:
+        with pytest.raises(RuntimeError, match="Ortamsal: aynı repo için başka bir klonlama sürüyor"):
+            RepoManager(Settings(workspace_dir=tmp_path))._clone_repo("https://github.com/org/busy-repo")
+    finally:
+        lock.release()
+
+
+def test_fix64_lock_timeout_not_shorter_than_git_timeout():
+    import backend.services.repo_manager as rm
+
+    assert rm._CLONE_LOCK_TIMEOUT >= rm._GIT_CLONE_TIMEOUT == 600
 
 
 # ---------------------------------------------------------------------------

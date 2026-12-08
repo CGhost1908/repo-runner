@@ -1,9 +1,24 @@
+import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from backend.config import Settings
 from backend.models import RunRequest
 from backend.services.project_meta import ProjectMetaManager
+
+# Fix #64: per-process, per-destination clone lock (RepoManager is created per request/thread)
+_GIT_CLONE_TIMEOUT = 600  # Fix #49 git clone timeout (s)
+_CLONE_LOCK_TIMEOUT = _GIT_CLONE_TIMEOUT  # must be >= the git timeout
+_CLONE_LOCKS: dict[str, threading.Lock] = {}
+_CLONE_LOCKS_GUARD = threading.Lock()
+
+
+def clone_lock_for(path) -> threading.Lock:
+    key = os.path.normcase(os.path.abspath(str(path)))
+    with _CLONE_LOCKS_GUARD:
+        return _CLONE_LOCKS.setdefault(key, threading.Lock())
+
 
 class RepoManager:
     def __init__(self, settings: Settings):
@@ -56,6 +71,17 @@ class RepoManager:
 
         # 2. Name cleanly by project name (e.g. "iso-cartoon-talker")
         target_dir = self.settings.workspace_dir / repo_name
+        # Fix #64: serialize clones of the same destination; a waiter reuses the finished clone below
+        lock = clone_lock_for(target_dir)
+        if not lock.acquire(timeout=_CLONE_LOCK_TIMEOUT):
+            raise RuntimeError(
+                f"Ortamsal: aynı repo için başka bir klonlama sürüyor ({target_dir}, {_CLONE_LOCK_TIMEOUT} sn)")
+        try:
+            return self._clone_locked(repo_url, repo_name, repo_owner, clean_url, target_dir)
+        finally:
+            lock.release()
+
+    def _clone_locked(self, repo_url: str, repo_name: str, repo_owner: str, clean_url: str, target_dir: Path) -> Path:
         if target_dir.exists():
             existing_meta = ProjectMetaManager.get_meta(target_dir)
             # If same repo or empty, use it
@@ -77,9 +103,9 @@ class RepoManager:
         # Hugo themes, vendored libs etc. often live in submodules
         cmd = ["git", "clone", "--depth", "1", "--recurse-submodules", "--shallow-submodules", repo_url, str(target_dir)]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=600, stdin=subprocess.DEVNULL)
+            result = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_GIT_CLONE_TIMEOUT, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
-            raise RuntimeError("Git clone timed out after 600s") from None
+            raise RuntimeError(f"Git clone timed out after {_GIT_CLONE_TIMEOUT}s") from None
         if result.returncode != 0:
             raise RuntimeError(f"Git clone failed: {result.stderr.strip()}")
 
