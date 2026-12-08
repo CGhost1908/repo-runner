@@ -81,12 +81,12 @@ def test_frugalos_like_run_command_uses_start(tmp_path, monkeypatch):
 
 
 def test_real_frugalos_start_with_ampersand_is_filtered(tmp_path):
-    # The real frugalos README has `frugalos start ... &`; the Fix #34 filter (unchanged) drops it, so only
-    # `create` survives -> no run args + note instead of the old one-shot `create` command.
+    # The real frugalos README has `frugalos start ... &`; Fix #65 strips the single trailing background `&`,
+    # so `start` is picked and `create` goes into the Fix #52 init note (was: no args + setup-only note).
     _readme(tmp_path, "```\n$ frugalos create --id example --data-dir example/\n"
                       "$ frugalos start --data-dir example/ &\n```\n")
     args, note = readme_cli_plan(tmp_path, ["frugalos"])
-    assert args == "" and "(create)" in note
+    assert args == "start --data-dir example/" and "frugalos create" in note
 
 
 def test_frugalos_like_setup_only_note_in_detected_files(tmp_path, monkeypatch):

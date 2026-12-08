@@ -5,6 +5,9 @@ from pathlib import Path
 from typing import Optional
 
 _DANGEROUS = re.compile(r"[;|&><`]|\$\(|<[A-Za-z_][^<>\s]*>")
+# Fix #65: README'deki `cmd ... &` (frugalos `start --data-dir example/ &`) sondaki tek `&` arka plan isareti;
+# yalniz o soyulur, kalan satir yine _DANGEROUS'tan gecer. `&&` sonu eslesmez (onceki karakter `&` olamaz).
+_TRAILING_BG_AMP = re.compile(r"(?:\s+|(?<=[^&\s]))&\s*$")
 _FENCE = re.compile(r"^\s*```")
 _PORT_FLAGS = ("-listen", "--listen", "-addr", "--addr", "-port", "--port", "-p")
 
@@ -144,6 +147,7 @@ def _readme_invocations(repo_dir: Path, binary_names: list):
     for line in _candidate_lines(text):
         if line.startswith("$ "):
             line = line[2:].strip()
+        line = _TRAILING_BG_AMP.sub("", line)  # Fix #65
         if _DANGEROUS.search(line):
             continue
         try:
