@@ -1,6 +1,8 @@
 import os
 import shutil
+import stat
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Optional
@@ -54,6 +56,61 @@ def _disk_error_detail(stderr: str, limit: int = 200) -> str:
     return pick[:limit]
 
 
+# Fix #101: mark incomplete clones (e.g. checkout failed or timeout) so they are not reused
+INCOMPLETE_CLONE_MARKER = ".repo-runner-clone-incomplete"
+
+
+def _is_usable_clone(d: Path) -> bool:
+    """Return True only when d has a .git entry and no incomplete-clone marker."""
+    return (d / ".git").exists() and not (d / INCOMPLETE_CLONE_MARKER).exists()
+
+
+def _mark_incomplete_clone(target_dir: Path) -> None:
+    if not target_dir.exists():
+        return
+    try:
+        (target_dir / INCOMPLETE_CLONE_MARKER).write_bytes(b"")
+    except OSError:
+        pass
+
+
+def _handle_readonly(func, path, _exc_info) -> None:
+    try:
+        parent = os.path.dirname(path)
+        if parent:
+            os.chmod(parent, stat.S_IWRITE)
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    except OSError:
+        pass
+
+
+def _rmtree_readonly_safe(target: Path) -> None:
+    """Remove target recursively in pure Python, clearing read-only flags if needed."""
+    if not target.exists():
+        return
+    kw = {"onexc": _handle_readonly} if sys.version_info >= (3, 12) else {"onerror": _handle_readonly}
+    try:
+        shutil.rmtree(target, **kw)
+    except OSError:
+        for root, dirs, files in os.walk(target, topdown=False):
+            for name in files:
+                try:
+                    os.chmod(os.path.join(root, name), stat.S_IWRITE)
+                except OSError:
+                    pass
+            for name in dirs:
+                try:
+                    os.chmod(os.path.join(root, name), stat.S_IWRITE)
+                except OSError:
+                    pass
+        try:
+            os.chmod(target, stat.S_IWRITE)
+        except OSError:
+            pass
+        shutil.rmtree(target, ignore_errors=True)
+
+
 def clone_lock_for(path) -> threading.Lock:
     key = os.path.normcase(os.path.abspath(str(path)))
     with _CLONE_LOCKS_GUARD:
@@ -87,14 +144,14 @@ class RepoManager:
             candidates = []
             for d in self.settings.workspace_dir.iterdir():
                 # Skip before get_meta(): it writes a meta file, which would break an in-flight clone into d
-                if not d.is_dir() or d.name.startswith("det_") or not (d / ".git").exists():
+                if not d.is_dir() or d.name.startswith("det_") or not _is_usable_clone(d):
                     continue
                 meta = ProjectMetaManager.get_meta(d)
                 # Check url match or clean name match
                 if (meta.get("repo_url") and meta.get("repo_url").lower() == clean_url.lower()) or \
                    (meta.get("repo_name") == repo_name and (meta.get("repo_owner") == repo_owner or repo_owner == "Local")) or \
                    (d.name == repo_name or d.name.endswith(f"_{repo_name}")):
-                    if (d / ".git").exists():
+                    if _is_usable_clone(d):
                         candidates.append((d, meta))
 
             # Prefer candidates that already have .venv or successful recipe
@@ -141,12 +198,16 @@ class RepoManager:
                 # Name collision with different owner: disambiguate cleanly
                 target_dir = self.settings.workspace_dir / f"{repo_owner}_{repo_name}"
 
-        if target_dir.exists() and (target_dir / ".git").exists():
+        if target_dir.exists() and _is_usable_clone(target_dir):
             ProjectMetaManager.get_meta(target_dir)
             return target_dir
 
         # Fix #83: do not start a clone that will fail half-way on a nearly full drive
         self._check_free_space()
+
+        # Fix #101: clean up any leftover incomplete clone (including read-only .git files) before retrying
+        if (target_dir / INCOMPLETE_CLONE_MARKER).exists():
+            _rmtree_readonly_safe(target_dir)
 
         # A dir without .git is a leftover of an interrupted clone (or got a stray meta file): reset it
         if target_dir.exists() and {p.name for p in target_dir.iterdir()} <= {".repo-runner-meta.json"}:
@@ -158,8 +219,10 @@ class RepoManager:
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_GIT_CLONE_TIMEOUT, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
+            _mark_incomplete_clone(target_dir)
             raise RuntimeError(f"Git clone timed out after {_GIT_CLONE_TIMEOUT}s") from None
         if result.returncode != 0:
+            _mark_incomplete_clone(target_dir)
             stderr = result.stderr or ""
             if classify_disk_error(stderr):
                 raise RuntimeError(f"{DISK_FULL_MESSAGE} ({_disk_error_detail(stderr)})")
