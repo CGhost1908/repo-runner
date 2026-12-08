@@ -94,6 +94,19 @@ class ProcessRunner:
         self._containers.setdefault(run_id, [])
         self._containers[run_id] = [n for n in self._containers[run_id] if n not in names] + list(names)
 
+    @staticmethod
+    def _docker_container_name(cmd: list[str]) -> Optional[str]:
+        """`docker ... --name X` / `--name=X` -> X; eksik/bos deger ya da docker disi komut -> None (Fix #102)."""
+        if not cmd or cmd[0] != "docker":
+            return None
+        for i, arg in enumerate(cmd):
+            if arg == "--name":
+                value = cmd[i + 1] if i + 1 < len(cmd) else ""
+                return value or None
+            if arg.startswith("--name="):
+                return arg[len("--name="):] or None
+        return None
+
     def _remove_container(self, name: str) -> None:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
 
@@ -339,9 +352,9 @@ class ProcessRunner:
                 f"Güvenlik: .cmd kabuğuna giden argümanda izin verilmeyen karakter ({chars}). Komut çalıştırılmadı."
             )
 
-        if actual_cmd and actual_cmd[0] == "docker" and "--name" in actual_cmd:
+        name = self._docker_container_name(actual_cmd)
+        if name:
             # Killing the docker CLI leaves the container running: track it, and clear a stale one first
-            name = actual_cmd[actual_cmd.index("--name") + 1]
             self._remove_container(name)
             self.track_containers(run_id, [name])
 
@@ -375,7 +388,12 @@ class ProcessRunner:
             k for k in list(self._processes.keys())
             if k == run_id or k.startswith(f"{run_id}:")
         ]
-        if not keys_to_stop:
+        # Fix #102: surec kaydi olmayan (sidecar-only) anahtarlarin konteynerleri de temizlenir
+        container_keys = [
+            k for k in list(self._containers.keys())
+            if (k == run_id or k.startswith(f"{run_id}:")) and k not in keys_to_stop
+        ]
+        if not keys_to_stop and not container_keys:
             return False
 
         for key in keys_to_stop:
@@ -402,6 +420,9 @@ class ProcessRunner:
                 self._processes.pop(key, None)
                 for container in self._containers.pop(key, []):
                     self._remove_container(container)
+        for key in container_keys:
+            for container in self._containers.pop(key, []):
+                self._remove_container(container)
         return True
 
     def get_process(self, run_id: str) -> Optional[subprocess.Popen]:

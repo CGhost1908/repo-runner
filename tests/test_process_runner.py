@@ -114,7 +114,6 @@ def test_start_docker_name_flag_removes_stale_and_tracks_container(fake_popen, m
     assert runner._containers["dk1"] == ["app-1"]
 
 
-@pytest.mark.xfail(strict=True, reason="Açık iş 29: start() yalnızca '--name' ayrı argümanını tanır, '--name=app-2' biçimini izlemez")
 def test_start_docker_name_equals_syntax_tracks_container(fake_popen, monkeypatch, tmp_path):
     rm_calls: list[list[str]] = []
     monkeypatch.setattr(
@@ -128,7 +127,6 @@ def test_start_docker_name_equals_syntax_tracks_container(fake_popen, monkeypatc
     assert runner._containers.get("dk2") == ["app-2"]
 
 
-@pytest.mark.xfail(strict=True, reason="Açık iş 29: start() sonda değeri eksik '--name' bayrağında IndexError fırlatır")
 def test_start_docker_trailing_name_without_value_does_not_crash(fake_popen, monkeypatch, tmp_path):
     monkeypatch.setattr(pr_module.subprocess, "run", lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, 0, "", ""))
     runner = ProcessRunner()
@@ -190,7 +188,6 @@ def test_stop_unknown_run_id_returns_false():
     assert runner.stop("does-not-exist") is False
 
 
-@pytest.mark.xfail(strict=True, reason="Açık iş 29: _processes boşken _containers[run_id] içindeki sidecar konteynerler stop() ile temizlenmez")
 def test_stop_cleans_sidecar_containers_even_without_active_process(monkeypatch):
     rm_calls: list[list[str]] = []
     monkeypatch.setattr(
@@ -203,6 +200,86 @@ def test_stop_cleans_sidecar_containers_even_without_active_process(monkeypatch)
     assert runner.stop("sidecar-only") is True
     assert rm_calls == [["docker", "rm", "-f", "rr_pod_app"]]
     assert "sidecar-only" not in runner._containers
+
+
+# --- Fix #102: _docker_container_name ve surecsiz konteyner temizligi ---
+
+@pytest.mark.parametrize(
+    "cmd, expected",
+    [
+        (["docker", "run", "--name", "a", "alpine"], "a"),
+        (["docker", "run", "--name=a", "alpine"], "a"),
+        (["docker", "run", "alpine", "--name"], None),
+        (["docker", "run", "--name=", "alpine"], None),
+        (["docker", "run", "--name", "", "alpine"], None),
+        (["podman", "run", "--name", "a", "alpine"], None),
+        (["docker", "run", "alpine"], None),
+        ([], None),
+    ],
+    ids=["space", "equals", "trailing", "empty-equals", "empty-space", "not-docker", "no-name", "empty-cmd"],
+)
+def test_docker_container_name(cmd, expected):
+    assert ProcessRunner._docker_container_name(cmd) == expected
+
+
+def _record_run(monkeypatch, calls):
+    monkeypatch.setattr(pr_module.os, "name", "nt")
+    monkeypatch.setattr(
+        pr_module.subprocess,
+        "run",
+        lambda cmd, *a, **k: calls.append(list(cmd)) or subprocess.CompletedProcess(cmd, 0, "", ""),
+    )
+
+
+def test_stop_run1_does_not_touch_run10_containers(fake_popen, monkeypatch, tmp_path):
+    calls: list[list[str]] = []
+    _record_run(monkeypatch, calls)
+    runner = ProcessRunner()
+    p10 = runner.start("run10", ["python", "x.py"], tmp_path)
+    runner.track_containers("run1", ["c_run1"])
+    runner.track_containers("run10", ["c_run10"])
+    runner.track_containers("run10:backend", ["c_run10_be"])
+
+    assert runner.stop("run1") is True
+    assert [c for c in calls if c[:3] == ["docker", "rm", "-f"]] == [["docker", "rm", "-f", "c_run1"]]
+    assert not [c for c in calls if c[0] == "taskkill"]
+    assert runner._containers["run10"] == ["c_run10"]
+    assert runner._containers["run10:backend"] == ["c_run10_be"]
+    assert runner.get_process("run10") is p10
+
+
+def test_stop_cleans_subkey_container_without_process(monkeypatch):
+    calls: list[list[str]] = []
+    _record_run(monkeypatch, calls)
+    runner = ProcessRunner()
+    runner.track_containers("run1:backend", ["rr_be_only"])
+    assert runner.stop("run1") is True
+    assert calls == [["docker", "rm", "-f", "rr_be_only"]]
+    assert runner._containers == {}
+
+
+def test_stop_without_any_record_returns_false_and_runs_nothing(monkeypatch):
+    calls: list[list[str]] = []
+    _record_run(monkeypatch, calls)
+    runner = ProcessRunner()
+    runner.track_containers("run10", ["c_run10"])
+    assert runner.stop("run1") is False
+    assert calls == []
+    assert runner._containers == {"run10": ["c_run10"]}
+
+
+def test_start_stop_name_equals_removes_container(fake_popen, monkeypatch, tmp_path):
+    calls: list[list[str]] = []
+    _record_run(monkeypatch, calls)
+    runner = ProcessRunner()
+    proc = runner.start("dk4", ["docker", "run", "--name=app-2", "alpine"], tmp_path)
+    calls.clear()
+    assert runner.stop("dk4") is True
+    assert calls == [
+        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+        ["docker", "rm", "-f", "app-2"],
+    ]
+    assert "dk4" not in runner._containers
 
 
 def test_track_containers_deduplicates_and_preserves_order():
