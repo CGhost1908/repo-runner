@@ -152,6 +152,21 @@ class ProjectMetaManager:
         cls.save_meta(repo_dir, meta)
         return meta
 
+    @staticmethod
+    def _normalize_repo_url(url: str) -> str:
+        """Normalizes a git/HTTP repo URL for exact cache equality comparison."""
+        u = (url or "").strip().lower().rstrip("/")
+        if not u:
+            return ""
+        if u.endswith(".git"):
+            u = u[:-4].rstrip("/")
+        ssh_match = re.match(r"^git@([^:]+):(.+)$", u)
+        if ssh_match:
+            u = f"https://{ssh_match.group(1)}/{ssh_match.group(2).lstrip('/')}"
+        elif u.startswith("http://"):
+            u = "https://" + u[len("http://"):]
+        return u
+
     @classmethod
     def find_cached_recipe(cls, repo_url_or_path: str, workspace_dir: Path) -> Optional[Tuple[Path, Dict[str, Any], Dict[str, Any]]]:
         """
@@ -180,6 +195,9 @@ class ProjectMetaManager:
         # 2. If it's a repo URL or name, find matching workspace directory
         target_name, target_owner, _ = cls.parse_repo_info(clean_input)
         target_name_lower = target_name.lower()
+        target_owner_lower = (target_owner or "").lower()
+        target_owner_known = bool(target_owner_lower and target_owner_lower != "local")
+        norm_input = cls._normalize_repo_url(clean_input)
 
         candidates = []
         for d in workspace_dir.iterdir():
@@ -189,11 +207,15 @@ class ProjectMetaManager:
             meta = cls.get_meta(d)
             meta_name = (meta.get("repo_name") or d.name).lower()
             meta_owner = (meta.get("repo_owner") or "").lower()
-            meta_url = (meta.get("repo_url") or "").lower()
+            meta_owner_known = bool(meta_owner and meta_owner != "local")
+            if target_owner_known and meta_owner_known and meta_owner != target_owner_lower:
+                continue
 
-            # Exact match by URL, or name + owner, or name
+            norm_meta_url = cls._normalize_repo_url(meta.get("repo_url") or "")
+
+            # Exact match by normalized URL, or name (with owner verified above)
             is_match = False
-            if clean_input.lower() in meta_url or (meta_url and meta_url in clean_input.lower()):
+            if norm_input and norm_meta_url and norm_input == norm_meta_url:
                 is_match = True
             elif target_name_lower and (meta_name == target_name_lower or d.name.lower().endswith(f"_{target_name_lower}")):
                 is_match = True

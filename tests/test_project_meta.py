@@ -411,10 +411,6 @@ def test_find_cached_recipe_picks_most_recent_last_run_at(tmp_path):
     assert recipe["framework"] == "fastapi"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Açık iş 25: find_cached_recipe yalnız repo_name eşleştirmesiyle farklı sahibi (alice/demo vs bob/demo) döndürüyor",
-)
 def test_find_cached_recipe_does_not_collide_different_owners(tmp_path):
     _seed_cached_repo(
         tmp_path,
@@ -427,10 +423,6 @@ def test_find_cached_recipe_does_not_collide_different_owners(tmp_path):
     assert ProjectMetaManager.find_cached_recipe("https://github.com/bob/demo", tmp_path) is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Açık iş 25: find_cached_recipe alt-dize URL eşleştirmesiyle foo/bar isteğine foo/bar-v2 önbelleğini döndürüyor",
-)
 def test_find_cached_recipe_does_not_collide_url_prefix(tmp_path):
     _seed_cached_repo(
         tmp_path,
@@ -441,3 +433,124 @@ def test_find_cached_recipe_does_not_collide_url_prefix(tmp_path):
     )
 
     assert ProjectMetaManager.find_cached_recipe("https://github.com/foo/bar", tmp_path) is None
+
+
+def test_find_cached_recipe_normalizes_git_suffix_and_trailing_slash(tmp_path):
+    repo_dir = _seed_cached_repo(
+        tmp_path,
+        "demo",
+        repo_url="https://github.com/alice/demo.git/",
+        framework="flask",
+        last_run_at=200.0,
+    )
+
+    cached = ProjectMetaManager.find_cached_recipe("https://github.com/alice/demo", tmp_path)
+    assert cached is not None
+    assert cached[0] == repo_dir
+
+    cached_slash = ProjectMetaManager.find_cached_recipe("https://github.com/alice/demo/", tmp_path)
+    assert cached_slash is not None
+    assert cached_slash[0] == repo_dir
+
+
+def test_find_cached_recipe_matches_ssh_and_https_urls(tmp_path):
+    repo_dir = _seed_cached_repo(
+        tmp_path,
+        "demo",
+        repo_url="git@github.com:alice/demo.git",
+        framework="fastapi",
+        last_run_at=200.0,
+    )
+
+    cached = ProjectMetaManager.find_cached_recipe("https://github.com/alice/demo", tmp_path)
+    assert cached is not None
+    assert cached[0] == repo_dir
+
+
+def test_find_cached_recipe_https_cached_matches_ssh_query(tmp_path):
+    repo_dir = _seed_cached_repo(
+        tmp_path,
+        "demo",
+        repo_url="https://github.com/alice/demo",
+        framework="fastapi",
+        last_run_at=200.0,
+    )
+
+    cached = ProjectMetaManager.find_cached_recipe("git@github.com:alice/demo.git", tmp_path)
+    assert cached is not None
+    assert cached[0] == repo_dir
+
+
+def test_find_cached_recipe_does_not_collide_url_prefix_reverse(tmp_path):
+    _seed_cached_repo(
+        tmp_path,
+        "bar",
+        repo_url="https://github.com/foo/bar",
+        framework="fastapi",
+        last_run_at=200.0,
+    )
+
+    assert ProjectMetaManager.find_cached_recipe("https://github.com/foo/bar-v2", tmp_path) is None
+
+
+def test_find_cached_recipe_selects_matching_owner_when_both_cached(tmp_path):
+    _seed_cached_repo(
+        tmp_path,
+        "alice_demo",
+        repo_url="https://github.com/alice/demo",
+        framework="flask",
+        last_run_at=999.0,
+    )
+    bob_dir = _seed_cached_repo(
+        tmp_path,
+        "bob_demo",
+        repo_url="https://github.com/bob/demo",
+        framework="fastapi",
+        last_run_at=100.0,
+    )
+
+    cached = ProjectMetaManager.find_cached_recipe("https://github.com/bob/demo", tmp_path)
+    assert cached is not None
+    assert cached[0] == bob_dir
+    assert cached[1]["framework"] == "fastapi"
+
+
+def test_find_cached_recipe_matches_plain_repo_name_without_owner(tmp_path):
+    repo_dir = _seed_cached_repo(
+        tmp_path,
+        "demo",
+        repo_url="https://github.com/alice/demo",
+        framework="django",
+        last_run_at=200.0,
+    )
+
+    cached = ProjectMetaManager.find_cached_recipe("demo", tmp_path)
+    assert cached is not None
+    assert cached[0] == repo_dir
+    assert cached[1]["framework"] == "django"
+
+
+def test_find_cached_recipe_case_insensitive_owner_and_repo(tmp_path):
+    repo_dir = _seed_cached_repo(
+        tmp_path,
+        "demo",
+        repo_url="https://github.com/alice/demo",
+        framework="fastapi",
+        last_run_at=200.0,
+    )
+
+    cached = ProjectMetaManager.find_cached_recipe("https://github.com/Alice/Demo", tmp_path)
+    assert cached is not None
+    assert cached[0] == repo_dir
+
+
+def test_find_cached_recipe_hashed_folder_respects_owner(tmp_path):
+    _seed_cached_repo(
+        tmp_path,
+        "62481d6f_demo",
+        repo_url="https://github.com/alice/demo",
+        framework="fastapi",
+        last_run_at=200.0,
+    )
+
+    assert ProjectMetaManager.find_cached_recipe("https://github.com/bob/demo", tmp_path) is None
