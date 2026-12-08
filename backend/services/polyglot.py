@@ -67,28 +67,38 @@ def _is_go_non_server(low: str) -> bool:
     return any(h in low for h in _GO_NON_SERVER) or any(h in low for h in NON_SERVER_HINTS)
 
 
-def _go_module_short_name(repo_dir: Path) -> str:
-    """Fix #72: go.mod module yolunun son parcasini (/vN soneki haric) veya repo klasor adini kucuk harfle dondurur."""
+def _go_module_path(repo_dir: Path) -> str:
+    """go.mod icindeki module yolunu (veya bos dize) dondurur."""
     gomod = repo_dir / "go.mod"
     if gomod.is_file():
         try:
             mod_text = gomod.read_text(encoding="utf-8", errors="ignore")[:50_000]
         except OSError:
-            mod_text = ""
+            return ""
         m = re.search(r"^\s*module\s+(.+)$", mod_text, re.M)
         if m:
             mod = m.group(1).split("//", 1)[0].strip().strip('"\'')
-            parts = [p for p in mod.rstrip("/").split("/") if p]
-            if parts and re.fullmatch(r"v\d+", parts[-1], re.I):
-                parts.pop()
-            if parts and not any(c.isspace() for c in parts[-1]):
-                return parts[-1].lower()
+            if mod and not any(c.isspace() for c in mod):
+                return mod.rstrip("/")
+    return ""
+
+
+def _go_module_short_name(repo_dir: Path) -> str:
+    """Fix #72: go.mod module yolunun son parcasini (/vN soneki haric) veya repo klasor adini kucuk harfle dondurur."""
+    mod = _go_module_path(repo_dir)
+    if mod:
+        parts = [p for p in mod.split("/") if p]
+        if parts and re.fullmatch(r"v\d+", parts[-1], re.I):
+            parts.pop()
+        if parts:
+            return parts[-1].lower()
     return repo_dir.name.lower()
 
 
 def _go_main_target(repo_dir: Path) -> str:
     if (repo_dir / "main.go").exists():
         return "."
+    mod_path = _go_module_path(repo_dir)
     mod_name = _go_module_short_name(repo_dir)
     for pattern in ("cmd/*/main.go", "cmd/main.go", "*/main.go"):
         hits = sorted(repo_dir.glob(pattern))
@@ -97,7 +107,7 @@ def _go_main_target(repo_dir: Path) -> str:
                 def _key(h: Path) -> tuple[int, int, str]:
                     low = h.parent.name.lower()
                     mod_tie = 0 if (mod_name and low == mod_name and not _is_go_non_server(low)) else 1
-                    return (-_go_pkg_score(h.parent), mod_tie, h.parent.name)
+                    return (-_go_pkg_score(h.parent, mod_path), mod_tie, h.parent.name)
 
                 hits = sorted(hits, key=_key)
             return "./" + hits[0].parent.relative_to(repo_dir).as_posix()
@@ -157,9 +167,43 @@ def _go_cli_reason(repo_dir: Path) -> Optional[str]:
     return f"Go CLI aracı ({cli_match.group(0)}); HTTP/gRPC sunucu sinyali yok"
 
 
-def _go_pkg_score(pkg_dir: Path) -> int:
-    """Go main paketinin sunucu olasiligi: kod isaretleri (+4), sunucu adi (+2), CLI/arac adi (-3)."""
+_GO_LOCAL_SERVER_SEGMENTS = frozenset({
+    "server",
+    "servers",
+    "webhook",
+    "webhooks",
+    "httpserver",
+    "apiserver",
+    "grpcserver",
+})
+
+
+def _has_local_server_import(text: str, module_path: str) -> bool:
+    """Fix #73: Yorumlar haric import bloklarinda ayni modul altinda sunucu/webhook paketi var mi."""
+    cleaned = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    cleaned = re.sub(r"//[^\n]*", "", cleaned)
+    imports: list[str] = []
+    for m in re.finditer(r'^\s*import\s+(?:[.\w]+\s+)?"([^"]+)"', cleaned, re.M):
+        imports.append(m.group(1))
+    for m in re.finditer(r"^\s*import\s*\((.*?)\)", cleaned, re.M | re.S):
+        imports.extend(re.findall(r'"([^"]+)"', m.group(1)))
+    mod_prefix = f"{module_path}/" if module_path else ""
+    for imp in imports:
+        if mod_prefix and imp.startswith(mod_prefix):
+            rel = imp[len(mod_prefix):]
+        elif not mod_prefix and imp.startswith(("pkg/", "internal/", "cmd/internal/", "./", "../")):
+            rel = imp
+        else:
+            continue
+        if any(seg.lower() in _GO_LOCAL_SERVER_SEGMENTS for seg in rel.split("/") if seg):
+            return True
+    return False
+
+
+def _go_pkg_score(pkg_dir: Path, module_path: str = "") -> int:
+    """Go main paketinin sunucu olasiligi: kod/yerel import isaretleri (+4, tek kez), sunucu adi (+2), CLI/arac adi (-3)."""
     score = 0
+    has_server_signal = False
     read = 0
     for f in sorted(pkg_dir.glob("*.go")):
         if f.name.endswith("_test.go") or read >= 20:
@@ -170,9 +214,11 @@ def _go_pkg_score(pkg_dir: Path) -> int:
                 text = fh.read(100_000)
         except OSError:
             continue
-        if _GO_SERVER_CODE.search(text):
-            score += 4
+        if _GO_SERVER_CODE.search(text) or _has_local_server_import(text, module_path):
+            has_server_signal = True
             break
+    if has_server_signal:
+        score += 4
     low = pkg_dir.name.lower()
     if _GO_NAME_SERVER.search(low):
         score += 2
