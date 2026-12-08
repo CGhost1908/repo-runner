@@ -11,6 +11,17 @@ from backend.services.stack_info import (  # noqa: F401
 _FIX75_NOTE = "Fix #75: giriş dosyası yok ve Python CLI/paket betiği var; hayalet fastapi/flask komutu üretilmedi"
 _PY_CLI_SCRIPTS_RE = re.compile(r"^\s*\[(project\.scripts|tool\.poetry\.scripts)\]", re.MULTILINE)
 _PEP508_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+_DOTNET_DEVTOOL_TOKENS = ("remotecontrol", "hotreload", "devserver")
+
+
+def _is_dotnet_devtool_host(stem_lower: str) -> bool:
+    """Return True if a .NET project stem names an internal IDE/devtool host."""
+    if not stem_lower:
+        return False
+    parts = [p for p in re.split(r"[._-]+", stem_lower) if p]
+    if any(tok in parts for tok in _DOTNET_DEVTOOL_TOKENS):
+        return True
+    return any(tok in stem_lower for tok in _DOTNET_DEVTOOL_TOKENS)
 
 
 def _parse_pyproject_toml(repo_dir: Path) -> Optional[dict]:
@@ -537,6 +548,40 @@ class LanguageAnalyzeMixin:
                 is_hosted = any(wasm_fname in wc for wc in web_host_contents)
                 if not is_hosted:
                     web_candidates.append(item)
+
+        # Fix #81: büyük .NET kütüphane/SDK monoreposunda iç IDE/geliştirici aracı web hostlarını
+        # (RemoteControl, HotReload, DevServer) ana web uygulaması sanma.
+        if web_candidates:
+            normal_web = [item for item in web_candidates if not _is_dotnet_devtool_host(item["stem_lower"])]
+            devtool_web = [item for item in web_candidates if _is_dotnet_devtool_host(item["stem_lower"])]
+            if normal_web:
+                web_candidates = normal_web
+            elif devtool_web:
+                library_count = sum(
+                    1
+                    for item in non_test_projs
+                    if not item["is_web_host"]
+                    and not item["is_blazor_wasm"]
+                    and not item["is_exe"]
+                    and not item["is_worker_sdk"]
+                )
+                if library_count >= 5:
+                    host_names = ", ".join(item["name"] for item in devtool_web[:2])
+                    note = (
+                        f"Fix #81: büyük .NET kütüphane monoreposundaki iç geliştirici host "
+                        f"({host_names}) ana web uygulaması sayılmadı"
+                    )
+                    dotnet_markers.append(note)
+                    return StackInfo(
+                        framework="library",
+                        is_standard=False,
+                        install_command=None,
+                        run_command=None,
+                        has_dockerfile=has_dockerfile,
+                        detected_files=dotnet_markers,
+                        services=[],
+                        env_vars=detected_env_vars,
+                    )
 
         # Sort web candidates: UI web apps (especially named 'Web') first, then APIs
         def _web_sort_key(item: dict):
