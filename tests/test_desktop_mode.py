@@ -238,12 +238,45 @@ def test_routes_desktop_builds_launches_checks_health_and_stops(
     assert data["is_desktop"] is True
     assert data["is_healthy"] is True
     assert data["desktop_window_found"] is True
+    assert data["executable"] == "TaskbarVitals.exe"
+    assert data["pid"] is not None
     assert fake_env["install"] and fake_env["install"][0][1] == "cmd /c build.bat"
     assert fake_runner.started and fake_runner.started[0]["cmd"] == [str(built_exe)]
 
     stop_res = client.post(f"/api/stop/{run_id}")
     assert stop_res.status_code == 200
     assert run_id in fake_runner.stopped
+
+
+def test_routes_desktop_empty_custom_install_still_validates_toolchain(
+    client, tmp_path, monkeypatch, fake_runner, fake_meta, pipeline_done
+):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.cpp").write_text("#include <windows.h>\nint WINAPI wWinMain() { return 0; }", encoding="utf-8")
+    (tmp_path / "build.bat").write_text("windres a.rc\ng++ -mwindows src/main.cpp -o App.exe\n", encoding="utf-8")
+    monkeypatch.setattr(routes.desktop_runner, "resolve_toolchain", lambda: ToolchainInfo())
+
+    res = client.post("/api/run", json={"local_path": str(tmp_path), "port": 8813, "custom_install_command": ""})
+    assert res.status_code == 200
+    run_id = res.json()["run_id"]
+    pipeline_done(run_id)
+
+    data = client.get(f"/api/status/{run_id}").json()
+    assert data["status"] == "failed"
+    assert "BrechtSanders.WinLibs.POSIX.UCRT" in data["error"]
+    assert fake_runner.started == []
+
+
+def test_env_manager_install_dependencies_preserves_quoted_windows_exe_path(tmp_path, monkeypatch):
+    from backend.services.env_manager import EnvManager
+
+    captured = []
+    mgr = EnvManager()
+    monkeypatch.setattr(mgr, "_run_pip_cmd", lambda cmd, cwd, log_cb=None, run_id="": (captured.append(cmd) or 0))
+
+    ok = mgr.install_dependencies(tmp_path, r'"C:\Program Files\CMake\bin\cmake.EXE" -B build')
+    assert ok is True
+    assert captured == [[r"C:\Program Files\CMake\bin\cmake.EXE", "-B", "build"]]
 
 
 def test_routes_desktop_fix57_refuses_shell_metachars(

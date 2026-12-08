@@ -1,5 +1,6 @@
 import os
 import re
+import shlex
 import sys
 import time
 import threading
@@ -266,7 +267,14 @@ class EnvManager:
         log_cb: Optional[Callable[[str], None]] = None,
         run_id: str = ""
     ) -> bool:
-        tokens = install_command.strip().split()
+        raw_install = install_command.strip()
+        if '"' in raw_install:
+            try:
+                tokens = [t.strip('"') for t in shlex.split(raw_install, posix=False)]
+            except ValueError:
+                tokens = raw_install.split()
+        else:
+            tokens = raw_install.split()
         if not tokens:
             return True
 

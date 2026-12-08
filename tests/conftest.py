@@ -23,3 +23,9 @@ def _no_network(monkeypatch):
 def _testclient_host(monkeypatch):
     """TestClient varsayilan Host'u `testserver`; uretim izin listesine eklenmez, yalniz testte env ile (Fix #45)."""
     monkeypatch.setenv("REPO_RUNNER_ALLOWED_HOSTS", "testserver")
+
+
+@pytest.fixture(autouse=True)
+def _min_free_space_zero(monkeypatch):
+    """Birim testler gercek surucu bos alanina takilmasin; disk kontrolu testleri kendi esigini monkeypatch'ler."""
+    monkeypatch.setenv("REPO_RUNNER_MIN_FREE_MB", "0")

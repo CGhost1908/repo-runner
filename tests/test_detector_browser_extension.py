@@ -137,7 +137,9 @@ def test_frontend_out_of_scope_sync():
     m = re.search(r"export const OUT_OF_SCOPE\s*=\s*\{(.*?)\};", shared_text, re.S)
     assert m, "OUT_OF_SCOPE object not found in shared.js"
     body = m.group(1)
-    for key in ("gae_platform", "library", "cli", "browser_extension", "desktop"):
+    for key in ("gae_platform", "library", "cli", "browser_extension"):
         assert re.search(rf"\b{key}\s*:", body), f"{key} missing from OUT_OF_SCOPE"
+    assert not re.search(r"\bdesktop\s*:", body), "desktop is now supported via desktop mode, not OUT_OF_SCOPE"
+    assert "export function isDesktopFramework" in shared_text
     step_text = (runner_dir / "RunnerBlueprintStep.jsx").read_text(encoding="utf-8")
     assert re.search(r'export\s*\{\s*OUT_OF_SCOPE\s*\}\s*from\s*["\']\./shared\.js["\']', step_text)

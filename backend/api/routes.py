@@ -502,18 +502,25 @@ async def _run_desktop_pipeline(
     active_runs[run_id]["is_desktop"] = True
     active_runs[run_id]["desktop_window_found"] = False
 
+    custom_install = (request.custom_install_command or "").strip()
+    custom_run = (request.custom_run_command or "").strip()
+
     # Fix #57: derleme ve calistirma komutlarinda kabuk metakarakterlerine izin verilmez
     plan_cmds: list[str] = []
-    if plan and request.custom_install_command is None:
+    if custom_install:
+        plan_cmds.append(custom_install)
+    elif plan:
         plan_cmds.extend(" ".join(c) for c in plan.build_commands)
-    if plan and plan.run_command and not request.custom_run_command:
+    if custom_run:
+        plan_cmds.append(custom_run)
+    elif plan and plan.run_command:
         plan_cmds.append(" ".join(plan.run_command))
     bad = next((b for b in map(shell_metachars, plan_cmds) if b), None)
     if bad:
         _refuse_unsafe_command(run_id, shell_refusal_message(bad), target_dir, request, log)
         return True
 
-    if plan and request.custom_install_command is None:
+    if plan and not custom_install:
         tc_ok, tc_hint = await asyncio.to_thread(desktop_runner.validate_plan_toolchain, plan)
         if not tc_ok:
             msg = tc_hint or "Eksik masaüstü derleme araç zinciri."
@@ -525,8 +532,12 @@ async def _run_desktop_pipeline(
 
     build_started_ts = time.time()
     build_cmds: list[list[str]] = []
-    if request.custom_install_command:
-        build_cmds = [request.custom_install_command.strip().split()]
+    if custom_install:
+        build_cmds = [
+            [t.strip('"') for t in shlex.split(custom_install, posix=False)]
+            if '"' in custom_install
+            else custom_install.split()
+        ]
     elif plan:
         build_cmds = desktop_runner.prepare_build_commands(plan)
 
@@ -537,7 +548,7 @@ async def _run_desktop_pipeline(
         for bcmd in build_cmds:
             if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
                 return True
-            cmd_str = " ".join(bcmd)
+            cmd_str = " ".join(f'"{t}"' if " " in t else t for t in bcmd)
             log(f"$ {cmd_str}")
             ok = await asyncio.to_thread(env_manager.install_dependencies, work_dir, cmd_str, log, run_id)
             if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
@@ -584,6 +595,8 @@ async def _run_desktop_pipeline(
     injected_env = _sync_env_vars_to_files([target_dir, work_dir], request.env_vars or {}, log_cb=log, repo_root=target_dir)
     log(f"$ {' '.join(launch_cmd)}")
     proc = process_runner.start(run_id, launch_cmd, work_dir, log_cb=log, extra_env=injected_env)
+    active_runs[run_id]["pid"] = proc.pid
+    active_runs[run_id]["executable"] = Path(launch_cmd[0]).name if launch_cmd else None
 
     log("--> Performing desktop process health check...")
     healthy, window_found = await desktop_runner.check_desktop_health(
