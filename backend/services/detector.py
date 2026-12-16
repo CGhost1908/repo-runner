@@ -119,6 +119,27 @@ def _has_go_main(repo_dir: Path) -> bool:
     return any(p.name == "main.go" for p in iter_repo_files(repo_dir, (".go",), max_files=200))
 
 
+_EXT_NAME = re.compile(r"^(flask|django|djangorestframework|drf|fastapi|starlette|streamlit|gradio|sanic|pyramid"
+                       r"|tornado|quart|litestar|wagtail)[-_.]", re.IGNORECASE)
+
+
+def _python_framework_extension(repo_dir: Path) -> bool:
+    """Fix #127: paket adi bir web catisi eklentisi gibi (Flask-Security, django-*, streamlit-*) ya da PyPI
+    siniflandiricisi 'Topic :: Software Development :: Libraries' ise depo bir kutuphanedir."""
+    for name in ("pyproject.toml", "setup.cfg", "setup.py"):
+        f = repo_dir / name
+        if not f.is_file():
+            continue
+        text = read_text_any(f)
+        if "Topic :: Software Development :: Libraries" in text:
+            return True
+        m = re.search(r"""^\s*name\s*[=:]\s*["']?([\w.-]+)""", text, re.MULTILINE) or \
+            re.search(r"""\bname\s*=\s*["']([\w.-]+)["']""", text)
+        if m and _EXT_NAME.match(m.group(1)):
+            return True
+    return False
+
+
 class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyzeMixin):
     def _find_entrypoint(self, repo_dir: Path, candidates: List[str]) -> Optional[str]:
         # 1. Check root directory first
@@ -427,6 +448,8 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             return False
         if _setup_py_has_scripts(repo_dir):
             return False
+        if _python_framework_extension(repo_dir):  # Fix #127: Flask/Django/Streamlit eklentisi web catisina bagimlidir
+            return True
         deps = cls._python_deps_text(repo_dir)
         return not any(re.search(rf"[\"'\s]{d}\b", deps) for d in cls.PY_WEB_DEPS)
 

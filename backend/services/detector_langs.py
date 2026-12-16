@@ -173,6 +173,10 @@ class LanguageAnalyzeMixin:
         req_name = find_requirements(repo_dir)
         if req_name:
             req_content = _strip_req_comments(read_text_any(repo_dir / req_name)).lower()
+        elif (repo_dir / "pyproject.toml").is_file():
+            # Fix #127: requirements dosyasi yoksa bagimliliklar pyproject.toml'dan okunur (andfanilo/streamlit-echarts:
+            # dependencies = ["streamlit >= 1.53"], kokte demo_app.py; once generic_python/belirsiz kaliyordu).
+            req_content = self._pyproject_deps_text(repo_dir / "pyproject.toml")
 
         install_cmd = f"pip install -r {req_name}" if req_name else "pip install ."
 
@@ -188,6 +192,8 @@ class LanguageAnalyzeMixin:
             if fastapi_entry is None and _has_python_cli_scripts(repo_dir):
                 if _FIX75_NOTE not in found_markers:
                     found_markers.append(_FIX75_NOTE)
+            elif fastapi_entry is None and not req_name and _fastapi_app_target(repo_dir, None) is None:
+                pass  # Fix #127: bagimlilik yalniz pyproject'ten geldi, FastAPI nesnesi yok -> hayalet main:app yok
             else:
                 found = _fastapi_app_target(repo_dir, fastapi_entry)
                 if found:
@@ -217,6 +223,8 @@ class LanguageAnalyzeMixin:
             if flask_entry is None and _has_python_cli_scripts(repo_dir):
                 if _FIX75_NOTE not in found_markers:
                     found_markers.append(_FIX75_NOTE)
+            elif flask_entry is None and not req_name:
+                pass  # Fix #127: bagimlilik yalniz pyproject'ten geldi ve giris dosyasi yok -> hayalet app.py uretilmez
             else:
                 flask_entry = flask_entry or "app.py"
                 run_cmd = f"flask --app {flask_entry} run --host=0.0.0.0 --port={port}"
