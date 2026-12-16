@@ -15,6 +15,7 @@ from backend.models import (
     CommandsAssessRequest,
 )
 from backend.services import command_risk, path_guard, recipes
+from backend.services.config_templates import provision_config_templates
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -173,6 +174,7 @@ def _sync_env_vars_to_files(dirs: list[Path], user_env: dict[str, str], log_cb=N
     for d in dict.fromkeys(dirs):
         if not d or not d.exists() or _outside(d):
             continue
+        provision_config_templates(d, log_cb)  # Fix #129: configs/*.yaml.sample -> configs/*.yaml
         env_path = d / ".env"
         if _outside(env_path):
             continue
