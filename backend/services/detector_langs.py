@@ -9,6 +9,8 @@ from backend.services.stack_info import (  # noqa: F401
     find_python_service_dir, find_requirements, iter_repo_files, read_text_any,
 )
 
+_FIX119_NOTE = ("Fix #119: Streamlit/Gradio'yu içe aktaran kök/src/app dosyası yok; hayalet app.py komutu üretilmedi "
+                "(uygulama bir paketin içinden ya da CLI ile açılıyor olabilir)")
 _FIX75_NOTE = "Fix #75: giriş dosyası yok ve Python CLI/paket betiği var; hayalet fastapi/flask komutu üretilmedi"
 _PY_CLI_SCRIPTS_RE = re.compile(r"^\s*\[(project\.scripts|tool\.poetry\.scripts)\]", re.MULTILINE)
 _PEP508_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
@@ -287,12 +289,15 @@ class LanguageAnalyzeMixin:
         if "streamlit" in req_content or "import streamlit" in entry_content:
             target_entry = self._find_importing_file(
                 repo_dir, ("import streamlit", "from streamlit"), ["streamlit_app.py", "app.py", "main.py", "Home.py"]
-            ) or entry or "app.py"
+            ) or entry
+            if target_entry is None and _FIX119_NOTE not in found_markers:
+                found_markers.append(_FIX119_NOTE)
             return StackInfo(
                 framework="streamlit",
                 is_standard=True,
                 install_command=install_cmd,
-                run_command=f"python -m streamlit run {target_entry} --server.port {port} --server.headless true",
+                run_command=(f"python -m streamlit run {target_entry} --server.port {port} --server.headless true"
+                             if target_entry else None),
                 has_dockerfile=has_dockerfile,
                 entrypoint=target_entry,
                 detected_files=found_markers
@@ -302,12 +307,14 @@ class LanguageAnalyzeMixin:
         if "gradio" in req_content or "import gradio" in entry_content:
             target_entry = self._find_importing_file(
                 repo_dir, ("import gradio", "from gradio"), ["app.py", "main.py", "demo.py"]
-            ) or entry or "app.py"
+            ) or entry
+            if target_entry is None and _FIX119_NOTE not in found_markers:
+                found_markers.append(_FIX119_NOTE)
             return StackInfo(
                 framework="gradio",
                 is_standard=True,
                 install_command=install_cmd,
-                run_command=f"python {target_entry}",
+                run_command=f"python {target_entry}" if target_entry else None,
                 has_dockerfile=has_dockerfile,
                 entrypoint=target_entry,
                 detected_files=found_markers
