@@ -28,9 +28,11 @@ def load(path: Path) -> list[dict]:
     recs = []
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
-            recs.append(json.loads(line))
+            rec = json.loads(line)
         except ValueError:
             continue
+        rec["repo"] = rec["repo"].lstrip("\ufeff")  # 2026-12-17 00:16 BOM'lu kuyruk satiri (duzeltildi)
+        recs.append(rec)
     for r in recs:
         if r.get("verdict") == "fail" and r.get("log_tail") is not None:
             r["stage"] = stage_of(r.get("statuses") or [], bool(r.get("timed_out")), r["log_tail"])
