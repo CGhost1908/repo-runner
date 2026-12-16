@@ -216,6 +216,9 @@ def _readme_invocations(repo_dir: Path, binary_names: list):
             continue
         if head not in binary_names:
             continue
+        # Fix #125: `rovo = { version = "0.4.21" }` (Cargo.toml bagimlilik ornegi) ya da `name: value` komut degildir
+        if len(tokens) > 1 and (tokens[1][:1] in ("=", ":", "{") or head.endswith(":")):
+            continue
         yield head, tokens[1:]
 
 

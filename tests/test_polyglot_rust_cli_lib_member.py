@@ -89,7 +89,7 @@ def test_single_package_clap_plus_axum_stays_rust(tmp_path, monkeypatch):
     _cargo(monkeypatch)
     repo = _mk(tmp_path, {
         "Cargo.toml": '[package]\nname = "hy"\nversion = "0.1.0"\n\n[dependencies]\nclap = "4"\naxum = "0.8"\n',
-        "src/lib.rs": "pub fn f() {}\n"})
+        "src/lib.rs": "pub fn f() {}\n", "src/main.rs": "fn main() {}\n"})  # Fix #125: binary hedefi
     assert _rust_cli_reason(repo) is None
     info = analyze_polyglot(repo, 8000, ["Cargo.toml"], [])
     assert info is not None and info.framework == "rust"

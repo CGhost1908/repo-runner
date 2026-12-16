@@ -557,7 +557,8 @@ def _cargo_run(repo_dir: Path) -> str:
             # paket adiyla ayni ad). Uye default-run'i yalniz kendi binary'leri arasinda secer; workspace'te
             # uyeyi one cikarmaz (olo-toolgate: istemci uyesinde default-run var, sunucu gateway kalmali, Fix #31).
             candidates.append(((is_default, score, default_run == b, b == name), name or "", b))
-    if len(candidates) <= 1 and pkg:
+    root_has_bin = bool(pkg) and bool(_crate_bins(repo_dir, root))
+    if len(candidates) <= 1 and pkg and root_has_bin:  # Fix #125: kok paket yalniz kutuphaneyse -p ile uye secilir
         return "cargo run"
     if not candidates:
         return "cargo run"
@@ -870,6 +871,44 @@ _GO_NON_APP_DIRS = {"example", "examples", "_examples", "test", "tests", "testda
 _GO_MAX_FILES = 3000
 
 
+def _rust_library_reason(repo_dir: Path) -> Optional[str]:
+    """Fix #125: kok [package] binary uretmiyor (yalniz src/lib.rs) ve hicbir uye binary'si web catisina bagli
+    degilse repo bir Rust kutuphanesidir (Arthurdw/rovo: axum eklentisi; tek binary rovo-lsp editor sunucusu).
+    """
+    root = _toml(repo_dir / "Cargo.toml")
+    pkg = root.get("package") if root else None
+    if not pkg:
+        return None
+    has_lib = isinstance(root.get("lib"), dict) or (repo_dir / "src" / "lib.rs").is_file()
+    if not has_lib:  # olumlu kanit: kutuphane hedefi gorulmeden karar verilmez
+        return None
+    try:
+        if _crate_bins(repo_dir, root):
+            return None
+    except (OSError, TypeError, AttributeError):
+        return None
+    for pattern in (root.get("workspace") or {}).get("members") or []:
+        if not isinstance(pattern, str):
+            continue
+        try:
+            dirs = sorted(repo_dir.glob(pattern))
+        except ValueError:
+            continue
+        for d in dirs:
+            m = _toml(d / "Cargo.toml") if (d / "Cargo.toml").is_file() else None
+            if not m:
+                continue
+            deps = " ".join((m.get("dependencies") or {}).keys())
+            web = any(re.search(rf"(^|\s){re.escape(w)}(\s|$)", deps) for w in RUST_WEB_DEPS)
+            try:
+                if web and _crate_bins(d, m):
+                    return None
+            except (OSError, TypeError, AttributeError):
+                continue
+    name = pkg.get("name") or repo_dir.name
+    return f"Fix #125: Rust kütüphanesi ({name}: kök paket binary üretmiyor, web sunucusu binary'si yok)"
+
+
 def _go_library_reason(repo_dir: Path) -> Optional[str]:
     """Fix #118: ornek/test/dokuman klasorleri disinda hic `package main` yoksa repo bir Go kutuphanesi/SDK'sidir.
 
@@ -901,8 +940,8 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
     if plan is None and (not has_dockerfile or prebuilt):
         return None
 
-    if plan and plan["framework"] == "go" and not has_dockerfile:
-        lib_reason = _go_library_reason(repo_dir)
+    if plan and plan["framework"] in ("go", "rust") and not has_dockerfile:
+        lib_reason = _go_library_reason(repo_dir) if plan["framework"] == "go" else _rust_library_reason(repo_dir)
         if lib_reason:
             return StackInfo(
                 framework="library", is_standard=True, install_command=None, run_command=None,

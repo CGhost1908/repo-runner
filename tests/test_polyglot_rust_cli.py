@@ -116,7 +116,8 @@ def test_pure_library_not_misclassified_as_cli(tmp_path, monkeypatch):
     assert _rust_cli_reason(repo) is None
     info = analyze_polyglot(repo, 8000, ["Cargo.toml"], [])
     assert info is not None
-    assert info.framework == "rust"
+    # Fix #125: binary hedefi olmayan crate'te `cargo run` her zaman duser; CLI degil, kutuphane sinifi
+    assert info.framework == "library"
 
 
 def test_empty_or_malformed_cargo_toml_safe(tmp_path, monkeypatch):
