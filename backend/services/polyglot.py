@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Optional
 
 from backend.services.detector import StackInfo
-from backend.services.stack_info import REPO_SKIP_DIRS, iter_repo_files
+from backend.services.stack_info import REPO_SKIP_DIRS, iter_repo_files, read_text_any
 
 SOURCE_EXTS = {".go", ".rs", ".java", ".kt", ".rb", ".php", ".ts", ".js", ".py", ".yml", ".yaml", ".toml", ".properties", ".env"}
 SKIP_DIRS = REPO_SKIP_DIRS | {"test"}
@@ -657,6 +657,22 @@ def _java_image(repo_dir: Path, tool: str) -> str:
     return f"gradle:jdk{_jdk_tag(version)}" if version else "gradle:8-jdk21"
 
 
+_BUNDLED_WITH = re.compile(r"^BUNDLED WITH\s*\n\s+(\d+)\.(\d+)\.(\d+)", re.MULTILINE)
+
+
+def _bundle_install(repo_dir: Path, image: str) -> str:
+    """Fix #120: Ruby < 2.7 imajlari Bundler 1.x ile gelir; Gemfile.lock 'BUNDLED WITH 2.x' ise o surum once kurulur.
+
+    Aksi halde 'You must use Bundler 2 or greater with this lockfile' hatasi alinir. Komut konteyner icinde calisir.
+    """
+    lock = repo_dir / "Gemfile.lock"
+    m = _BUNDLED_WITH.search(read_text_any(lock)) if lock.is_file() else None
+    ver = re.match(r"ruby:(\d+)\.(\d+)", image)
+    if not m or int(m.group(1)) < 2 or not ver or (int(ver.group(1)), int(ver.group(2))) >= (2, 7):
+        return "bundle install"
+    return f"gem install bundler -v {m.group(1)}.{m.group(2)}.{m.group(3)} --no-document && bundle install"
+
+
 def _plan(repo_dir: Path, port: int) -> Optional[dict]:
     """(framework, tool, image, install, run) for the first ecosystem marker found at repo root."""
     def has(name: str) -> bool:
@@ -721,8 +737,9 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
                         run=f"bundle exec jekyll serve --host 0.0.0.0 --port {port}")
         rails = _has_gem(gemfile, "rails") or (repo_dir / "bin" / "rails").exists()
         run = f"bundle exec rails server -b 0.0.0.0 -p {port}" if rails else f"bundle exec rackup -o 0.0.0.0 -p {port}"
-        return dict(framework="ruby_rails" if rails else "ruby_rack", tool="bundle", image=_ruby_image(repo_dir),
-                    install="bundle install", run=run)
+        image = _ruby_image(repo_dir)
+        return dict(framework="ruby_rails" if rails else "ruby_rack", tool="bundle", image=image,
+                    install=_bundle_install(repo_dir, image), run=run)
     sinatra_rb = next((f.name for f in sorted(repo_dir.glob("*.rb"))
                        if re.search(r"require\s+['\"]sinatra", f.read_text(encoding="utf-8", errors="ignore"))), None)
     if sinatra_rb or has("config.ru"):
