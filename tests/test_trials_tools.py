@@ -149,3 +149,20 @@ def test_report_latest_vs_first_and_classes(tmp_path):
     text = report.render(recs)
     assert "50.0% (1/2)" in text  # ilk deneme
     assert "| c2 | 1 | 1 | 100.0% |" in text
+
+
+def test_disk_gate_removes_idle_clones_and_blocks_when_still_low(tmp_path, monkeypatch):
+    ws = tmp_path / "trial-ws"
+    for name in ("busyrepo", "old1", "old2"):
+        (ws / name).mkdir(parents=True)
+    monkeypatch.setattr(loop, "WORKSPACE", ws)
+    monkeypatch.setattr(loop, "log", lambda msg: None)
+    monkeypatch.setattr(loop, "free_ram_gb", lambda: 8.0)
+    lp = loop.Loop.__new__(loop.Loop)
+    lp.failed_clones, lp.low_since, lp.disk_low_logged = [], None, None
+    lp._remove = lambda d: __import__("shutil").rmtree(d)
+    monkeypatch.setattr(loop, "free_disk_gb", lambda: 2.0)
+    assert lp.gates({"owner/BusyRepo"}) is False
+    assert sorted(d.name for d in ws.iterdir()) == ["busyrepo"]
+    monkeypatch.setattr(loop, "free_disk_gb", lambda: 50.0)
+    assert lp.gates(set()) is True

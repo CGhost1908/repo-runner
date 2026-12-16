@@ -311,6 +311,7 @@ class Trial:
 class Loop:
     def __init__(self, workers: int, sample: Path, results: Path, queue: Path) -> None:
         self.workers = workers
+        self.disk_low_logged: Optional[float] = None
         self.sample = [json.loads(ln) for ln in sample.read_text(encoding="utf-8").splitlines() if ln.strip()]
         self.by_name = {r["full_name"].lower(): r for r in self.sample}
         self.results = results
@@ -352,16 +353,27 @@ class Loop:
         except OSError as exc:
             log(f"silinemedi {path}: {exc}")
 
-    def gates(self) -> bool:
-        """Yeni deneme baslatilabilir mi? Disk azsa eski klonlar silinir; bellek azsa beklenir.
+    def gates(self, busy: Optional[set[str]] = None) -> bool:
+        """Yeni deneme baslatilabilir mi? Disk azsa klonlar silinir, yine azsa beklenir; bellek azsa beklenir.
 
         Bellek azken surmekte olan denemeler oldurulmez: yeni deneme baslatilmaz, bitenler beklenir.
         WSL/Docker bellegi gec geri verdigi icin esik altinda uzun sure kalmak normaldir.
+        Disk temizligi bellekteki listeye degil diske bakar: dongu yeniden baslayinca liste bos kalir
+        ama onceki calismanin klonlari diskte durur (2026-12-17 02:25, bos alan 4 GB'a dustu).
         """
         if free_disk_gb() < MIN_FREE_DISK_GB:
-            log(f"disk az ({free_disk_gb():.1f} GB): basarisiz klonlar siliniyor")
-            while self.failed_clones:
-                self._remove(self.failed_clones.pop(0))
+            busy_dirs = {n.split("/")[-1].lower() for n in (busy or set())}
+            stale = sorted((d for d in WORKSPACE.iterdir() if d.is_dir() and d.name.lower() not in busy_dirs),
+                           key=lambda d: d.stat().st_mtime) if WORKSPACE.is_dir() else []
+            log(f"disk az ({free_disk_gb():.1f} GB): {len(stale)} klon siliniyor")
+            self.failed_clones.clear()
+            for d in stale:
+                self._remove(d)
+            if free_disk_gb() < MIN_FREE_DISK_GB:
+                if self.disk_low_logged is None or time.monotonic() - self.disk_low_logged > 600:
+                    log(f"disk hala az ({free_disk_gb():.1f} GB): yeni deneme baslatilmiyor")
+                    self.disk_low_logged = time.monotonic()
+                return False
         ram = free_ram_gb()
         if ram >= MIN_FREE_RAM_GB:
             self.low_since = None
@@ -391,7 +403,7 @@ class Loop:
                 log("backend yeniden baslatiliyor")
                 self.backend.start()
             if len(running) < self.workers:
-                if not self.gates():
+                if not self.gates({name for name, _ in running.values()}):
                     if running:
                         self._collect(wait(running, return_when=FIRST_COMPLETED).done, running, free_ports)
                     else:
