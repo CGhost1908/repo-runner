@@ -112,7 +112,7 @@ def done_keys(results_path: Path) -> set[str]:
 def pop_queue(queue_path: Path) -> Optional[str]:
     if not queue_path.exists():
         return None
-    lines = [ln.strip() for ln in queue_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    lines = [ln.strip() for ln in queue_path.read_text(encoding="utf-8-sig").splitlines() if ln.strip()]
     if not lines:
         return None
     queue_path.write_text("\n".join(lines[1:]) + ("\n" if lines[1:] else ""), encoding="utf-8")

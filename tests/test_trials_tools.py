@@ -88,6 +88,8 @@ def test_pop_queue_fifo(tmp_path):
     assert loop.pop_queue(q) == "c/d"
     assert loop.pop_queue(q) is None
     assert loop.pop_queue(tmp_path / "none.txt") is None
+    q.write_bytes("\ufeffx/y\n".encode("utf-8"))  # PowerShell utf8 BOM
+    assert loop.pop_queue(q) == "x/y"
 
 
 def _recs():
