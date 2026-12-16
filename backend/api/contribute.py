@@ -8,7 +8,8 @@ from pydantic import BaseModel
 from backend.config import get_settings
 from backend.services.contribution import (
     ContributionAuthError, ContributionError, ContributionNotFound, ContributionValidationError,
-    build_pr_preview, start_contribution, submit_pull_request,
+    build_pr_preview, list_contributions, open_contribution_folder, start_contribution,
+    submit_pull_request,
 )
 
 router = APIRouter(prefix="/api/contribute")
@@ -31,6 +32,7 @@ class PrBody(BaseModel):
     title: str
     body: str = ""
     confirmed: bool = False
+    confirmed_unverified: bool = False
 
 
 def _http(e: ContributionError) -> HTTPException:
@@ -43,6 +45,12 @@ def _http(e: ContributionError) -> HTTPException:
     else:
         code = 502
     return HTTPException(status_code=code, detail=str(e))
+
+
+@router.get("")
+async def contributions():
+    """Kayitli katkilar: sayfa yenilense ya da sunucu yeniden baslasa da arayuz kaldigi adimi bulur."""
+    return await run_in_threadpool(list_contributions)
 
 
 @router.post("/start")
@@ -69,6 +77,14 @@ async def preview(id: str):
 async def open_pr(id: str, body: PrBody):
     try:
         return await run_in_threadpool(submit_pull_request, id, body.title, body.body,
-                                       body.confirmed)
+                                       body.confirmed, confirmed_unverified=body.confirmed_unverified)
+    except ContributionError as e:
+        raise _http(e)
+
+
+@router.post("/{id}/open")
+async def open_folder(id: str):
+    try:
+        return await run_in_threadpool(open_contribution_folder, id, get_settings().workspace_dir)
     except ContributionError as e:
         raise _http(e)

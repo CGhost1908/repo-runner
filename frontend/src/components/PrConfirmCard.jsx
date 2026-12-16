@@ -1,81 +1,123 @@
 import React, { useEffect, useState } from "react";
 import { getPreview, openPullRequest } from "../api/contribute";
+import { formatContributeError, verificationNotice } from "../pages/contributeHelpers";
 
-export function PrConfirmCard({ contributionId, onClose }) {
+// Step 3 of the contribution flow: review the local changes and open the pull request.
+export function PrConfirmCard({ contributionId, onOpened, onClose, onRun }) {
   const [preview, setPreview] = useState(null);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [confirmed, setConfirmed] = useState(false);
+  const [acceptUnverified, setAcceptUnverified] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [prUrl, setPrUrl] = useState("");
 
-  useEffect(() => {
+  const load = () => {
     let active = true;
+    setLoading(true);
+    setError("");
     getPreview(contributionId)
       .then((p) => {
         if (!active) return;
         setPreview(p);
-        setTitle(p.title || "");
-        setBody(p.body || "");
+        setTitle((t) => t || p.title || "");
+        setBody((b) => b || p.body || "");
       })
-      .catch((err) => active && setError(err.detail || err.message))
+      .catch((err) => active && setError(formatContributeError(err)))
       .finally(() => active && setLoading(false));
     return () => { active = false; };
-  }, [contributionId]);
+  };
+
+  useEffect(load, [contributionId]);
 
   const files = preview ? preview.changed_files || [] : [];
-  const canSubmit = confirmed && files.length > 0 && !submitting && !prUrl;
+  const notice = verificationNotice(preview?.verification);
+  const canSubmit = confirmed && (notice.ok || acceptUnverified) && files.length > 0 && title.trim() && !submitting;
 
   const submit = async () => {
     setSubmitting(true);
     setError("");
     try {
-      const res = await openPullRequest(contributionId, { title, body, confirmed: true });
-      setPrUrl(res.pr_url);
+      const record = await openPullRequest(contributionId, {
+        title, body, confirmed: true, confirmed_unverified: !notice.ok && acceptUnverified,
+      });
+      onOpened?.(record);
     } catch (err) {
-      setError(err.detail || err.message);
+      setError(formatContributeError(err));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="project-card" style={{ marginTop: "8px", fontSize: "0.82rem" }}>
-      {loading && <p>Önizleme yükleniyor…</p>}
+    <div className="contrib-review">
+      {loading && <p className="contrib-hint">Reading your changes…</p>}
       {preview && (
-        <div style={{ display: "grid", gap: "8px" }}>
-          <div style={{ color: "var(--text-muted)" }}>{preview.base} ← {preview.branch}</div>
-          <input type="text" className="repos-search-input" value={title} aria-label="PR başlığı"
-                 onChange={(e) => setTitle(e.target.value)} />
-          <textarea className="repos-search-input" rows={4} value={body} aria-label="PR açıklaması"
-                    onChange={(e) => setBody(e.target.value)} />
+        <>
+          <div className="contrib-branch-line">
+            <span className="contrib-mono">{preview.base}</span>
+            <span className="contrib-arrow">←</span>
+            <span className="contrib-mono">{preview.branch}</span>
+          </div>
+
           {files.length === 0 ? (
-            <p style={{ color: "var(--text-dim)" }}>Henüz değişiklik yok</p>
+            <div className="contrib-empty">
+              No changes yet. Edit the files in the folder above, save them, then refresh.
+              <button className="btn-secondary-sm" onClick={load}>Refresh</button>
+            </div>
           ) : (
-            <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
-              {files.map((f) => (
-                <li key={f.path}><span className="status-tag">{f.status}</span> {f.path}</li>
-              ))}
-            </ul>
+            <>
+              <ul className="contrib-files">
+                {files.map((f) => (
+                  <li key={f.path}><span className="contrib-file-status">{f.status}</span>{f.path}</li>
+                ))}
+              </ul>
+              {preview.diff_summary && <pre className="contrib-diff">{preview.diff_summary}</pre>}
+            </>
           )}
-          <pre style={{ maxHeight: "200px", overflow: "auto", margin: 0 }}>{preview.diff_summary}</pre>
-          <label>
-            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />{" "}
-            Bu PR'ı kendi hesabımla açmayı onaylıyorum
+
+          {files.length > 0 && (
+            <div className={`contrib-verify ${notice.ok ? "is-ok" : "is-warn"}`}>
+              <span>{notice.ok ? "✓ " : "! "}{notice.text}</span>
+              {!notice.ok && (
+                <div className="contrib-actions">
+                  <button className="btn-secondary-sm" onClick={onRun}>Run this fork</button>
+                  <button className="btn-secondary-sm" onClick={load}>Check again</button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <label className="contrib-field">
+            <span>Pull request title</span>
+            <input type="text" className="repos-search-input" value={title}
+                   onChange={(e) => setTitle(e.target.value)} />
           </label>
-        </div>
+          <label className="contrib-field">
+            <span>Description</span>
+            <textarea className="repos-search-input" rows={4} value={body}
+                      onChange={(e) => setBody(e.target.value)} />
+          </label>
+          <label className="contrib-confirm">
+            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+            I want to open this pull request from my GitHub account
+          </label>
+          {files.length > 0 && !notice.ok && (
+            <label className="contrib-confirm">
+              <input type="checkbox" checked={acceptUnverified}
+                     onChange={(e) => setAcceptUnverified(e.target.checked)} />
+              Send it without a successful run
+            </label>
+          )}
+        </>
       )}
-      {error && <p style={{ color: "var(--text-muted)" }}>{error}</p>}
-      {prUrl && (
-        <p><a href={prUrl} target="_blank" rel="noopener noreferrer">{prUrl}</a></p>
-      )}
-      <div className="project-card-actions" style={{ marginTop: "8px" }}>
+      {error && <p className="contrib-error">{error}</p>}
+      <div className="contrib-actions">
         <button className="btn btn-primary btn-sm" disabled={!canSubmit} onClick={submit}>
-          {submitting ? "Açılıyor…" : "PR aç"}
+          {submitting ? "Opening…" : "Open pull request"}
         </button>
-        <button className="btn btn-sm" onClick={onClose}>Vazgeç</button>
+        <button className="btn-secondary-sm" onClick={onClose}>Back</button>
       </div>
     </div>
   );

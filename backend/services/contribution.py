@@ -112,6 +112,7 @@ import os  # noqa: E402
 import re  # noqa: E402
 import subprocess  # noqa: E402
 import unicodedata  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 _TR_MAP = str.maketrans({
     "ç": "c", "ğ": "g", "ı": "i", "İ": "i", "ö": "o", "ş": "s", "ü": "u",
@@ -148,6 +149,26 @@ def branch_name(issue_number, title) -> str:
     return f"issue-{issue_number}-{slug}" if slug else f"issue-{issue_number}"
 
 
+# Katki klasoru Runner'da calistirilinca olusan dosyalar: git bunlari gormez, PR'a girmez (.env sir tasir).
+RUNNER_ARTIFACTS = (".repo-runner-meta.json", ".repo-runner-meta.json.tmp", ".venv/", "node_modules/", ".env")
+
+
+def _exclude_runner_artifacts(dest: str) -> None:
+    """Yalniz bu klonun .git/info/exclude dosyasina yazar; reponun kendi .gitignore'una dokunmaz."""
+    exclude = Path(dest) / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        current = exclude.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        current = []
+    missing = [p for p in RUNNER_ARTIFACTS if p not in current]
+    if missing:
+        block = "\n".join(["# repo-runner", *missing]) + "\n"
+        prefix = "" if not current or current[-1] == "" else "\n"
+        with exclude.open("a", encoding="utf-8") as f:
+            f.write(prefix + block)
+
+
 def prepare_workspace(fork_clone_url, upstream_url, default_branch, issue_number, title,
                       dest_dir, runner=subprocess.run) -> dict:
     dest = str(dest_dir)
@@ -161,6 +182,7 @@ def prepare_workspace(fork_clone_url, upstream_url, default_branch, issue_number
     else:
         _git(["remote", "add", "upstream", upstream_url], dest, runner)
     _git(["fetch", "upstream"], dest, runner)
+    _exclude_runner_artifacts(dest)
     branch = branch_name(issue_number, title)
     if _git(["branch", "--list", branch], dest, runner).strip():
         _git(["checkout", branch], dest, runner)
@@ -169,8 +191,12 @@ def prepare_workspace(fork_clone_url, upstream_url, default_branch, issue_number
     return {"path": dest, "branch": branch}
 
 
+# Repo Runner'in kendi onbellek dosyasi baskasinin reposuna, PR'a girmemeli.
+_OWN_FILES_PATHSPEC = [".", ":(exclude).repo-runner-meta.json"]
+
+
 def changed_files(path, runner=subprocess.run) -> list:
-    out = _git(["status", "--porcelain", "-uall"], str(path), runner)
+    out = _git(["status", "--porcelain", "-uall", "--", *_OWN_FILES_PATHSPEC], str(path), runner)
     files = []
     for line in out.splitlines():
         if len(line) < 4:
@@ -183,13 +209,15 @@ def changed_files(path, runner=subprocess.run) -> list:
 
 
 def diff_summary(path, runner=subprocess.run) -> str:
-    return _git(["diff", "HEAD", "--stat"], str(path), runner)
+    return _git(["diff", "HEAD", "--stat", "--", *_OWN_FILES_PATHSPEC], str(path), runner)
 
 
 def commit_changes(path, message, runner=subprocess.run) -> str:
     cwd = str(path)
     _git(["add", "-A"], cwd, runner)
-    if not _git(["status", "--porcelain"], cwd, runner).strip():
+    # info/exclude'u olmayan eski klonlar icin: Runner dosyalari sahnelendiyse geri al
+    _git(["reset", "-q", "--", *[a.rstrip("/") for a in RUNNER_ARTIFACTS]], cwd, runner)
+    if not _git(["diff", "--cached", "--name-only"], cwd, runner).strip():
         raise ContributionError("Commit edilecek değişiklik yok")
     _git(["commit", "-m", message], cwd, runner)
     return _git(["rev-parse", "HEAD"], cwd, runner).strip()
@@ -227,7 +255,73 @@ class ContributionValidationError(ContributionError):
     """Request is invalid for the current state (confirmation missing, nothing changed)."""
 
 
+import json  # noqa: E402
+import logging  # noqa: E402
+import sys  # noqa: E402
+import threading  # noqa: E402
+
+from backend.services.path_guard import is_inside  # noqa: E402
+
+_logger = logging.getLogger(__name__)
+
+# Bellek onbellegi; asil kaynak diskteki contributions.json (sunucu yeniden baslarsa kayit kaybolmasin).
 _REGISTRY: dict = {}
+_STORE_LOCK = threading.Lock()
+_STORE_NAME = "contributions.json"
+
+
+def _store_file() -> Path:
+    from backend.config import get_settings
+    return get_settings().workspace_dir / _STORE_NAME
+
+
+def _read_store() -> list:
+    """Kayitli katkilari okur; bozuk ya da beklenmedik icerik bos liste sayilir (uygulama cokmesin)."""
+    path = _store_file()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as exc:
+        _logger.warning("Katkı kayıtları okunamadı (%s): %s", path, exc)
+        return []
+    if not isinstance(data, list):
+        return []
+    return [r for r in data if isinstance(r, dict) and isinstance(r.get("id"), str)]
+
+
+def _write_store(records: list) -> None:
+    path = _store_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _load_into_registry() -> None:
+    for rec in _read_store():
+        _REGISTRY.setdefault(rec["id"], rec)
+
+
+def _save(record: dict) -> None:
+    """Kaydi bellege ve diske yazar (ayni id varsa yerine koyar)."""
+    with _STORE_LOCK:
+        _REGISTRY[record["id"]] = record
+        others = [r for r in _read_store() if r["id"] != record["id"]]
+        _write_store([*others, record])
+
+
+def list_contributions() -> list:
+    with _STORE_LOCK:
+        _load_into_registry()
+        return list(_REGISTRY.values())
+
+
+def _find_existing(owner, repo, issue_number) -> Optional[dict]:
+    for rec in list_contributions():
+        if (rec.get("owner"), rec.get("repo"), rec.get("issue_number")) == (owner, repo, issue_number):
+            return rec
+    return None
 
 
 def start_contribution(owner, repo, issue_number, issue_title, workspace_dir) -> dict:
@@ -236,49 +330,120 @@ def start_contribution(owner, repo, issue_number, issue_title, workspace_dir) ->
                            fork["default_branch"], issue_number, issue_title,
                            Path(workspace_dir) / f"contrib-{owner}-{repo}-{issue_number}")
     ws = ws if isinstance(ws, dict) else {}
-    cid = uuid.uuid4().hex
+    existing = _find_existing(owner, repo, issue_number) or {}
     record = {
-        "id": cid, "owner": owner, "repo": repo,
+        "id": existing.get("id") or uuid.uuid4().hex, "owner": owner, "repo": repo,
         "issue_number": issue_number, "issue_title": issue_title,
         "fork_full_name": fork["full_name"], "base": fork["default_branch"],
         "path": ws.get("path"),
         "branch": ws.get("branch") or branch_name(issue_number, issue_title),
-        "status": "prepared", "pr_url": None,
+        "status": existing.get("status") or "prepared", "pr_url": existing.get("pr_url"),
     }
-    _REGISTRY[cid] = record
+    _save(record)
     return record
 
 
 def get_contribution(id) -> dict:
+    with _STORE_LOCK:
+        if id not in _REGISTRY:
+            _load_into_registry()
+        rec = _REGISTRY.get(id)
+    if rec is None:
+        raise ContributionNotFound(f"Katkı kaydı bulunamadı: {id}")
+    return rec
+
+
+def _default_opener(path: str) -> None:
+    """Klasoru isletim sisteminin dosya yoneticisinde acar (kabuk yok)."""
+    if hasattr(os, "startfile"):
+        os.startfile(path)  # noqa: S606 - yol calisma alani icinde dogrulandi
+        return
+    subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", path],
+                   check=False, timeout=10)
+
+
+def open_contribution_folder(id, workspace_dir, opener: Callable[[str], None] = _default_opener) -> dict:
+    rec = get_contribution(id)
+    path = rec.get("path") or ""
+    if not path or not is_inside(Path(workspace_dir), Path(path)):
+        raise ContributionValidationError("Güvenlik: katkı klasörü çalışma alanı dışında")
+    if not os.path.isdir(path):
+        raise ContributionNotFound(f"Katkı klasörü bulunamadı: {path}")
+    opener(path)
+    return {"path": path}
+
+
+def _real_meta(path) -> dict:
+    """Yalniz diskteki gercek calistirma kaydi; get_meta'nin .venv'den uydurdugu SUCCESS sayilmaz."""
+    from backend.services.project_meta import META_FILENAME
     try:
-        return _REGISTRY[id]
-    except KeyError:
-        raise ContributionNotFound(f"Katkı kaydı bulunamadı: {id}") from None
+        data = json.loads((Path(path) / META_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _latest_change_time(path, changed: list) -> float:
+    latest = 0.0
+    for f in changed:
+        target = Path(path) / f["path"]
+        try:
+            latest = max(latest, target.stat().st_mtime)
+        except OSError:
+            latest = max(latest, time.time())  # silinen dosya: degisiklik simdi sayilir
+    return latest
+
+
+def run_verification(path, changed: list) -> dict:
+    """Proje son degisiklikten sonra Repo Runner'da saglik kontrolunu gecti mi?
+
+    passed: son basarili calistirma son degisiklikten sonra · stale: basari var ama sonra degisiklik
+    yapildi · failed: son calistirma basarisiz · never: hic calistirilmadi.
+    """
+    meta = _real_meta(path)
+    last_success = float(meta.get("last_success_at") or 0)
+    last_run = float(meta.get("last_run_at") or 0)
+    status = meta.get("last_run_status")
+    if status == "FAILED" and last_run >= last_success:
+        verdict = "failed"
+    elif not last_success:
+        verdict = "never"
+    elif last_success >= _latest_change_time(path, changed):
+        verdict = "passed"
+    else:
+        verdict = "stale"
+    return {"status": verdict, "last_success_at": last_success or None}
 
 
 def build_pr_preview(id) -> dict:
     rec = get_contribution(id)
+    files = changed_files(rec["path"])
     return {
         "title": rec["issue_title"],
         "body": f"Fixes {rec['owner']}/{rec['repo']}#{rec['issue_number']}\n",
-        "changed_files": changed_files(rec["path"]),
+        "changed_files": files,
+        "verification": run_verification(rec["path"], files),
         "diff_summary": diff_summary(rec["path"]),
         "branch": rec["branch"],
         "base": rec["base"],
     }
 
 
-def submit_pull_request(id, title, body, confirmed) -> dict:
+def submit_pull_request(id, title, body, confirmed, confirmed_unverified=False) -> dict:
     rec = get_contribution(id)
     if confirmed is not True:
         raise ContributionValidationError("Onay gerekli")
-    if not changed_files(rec["path"]):
+    files = changed_files(rec["path"])
+    if not files:
         raise ContributionValidationError("Gönderilecek değişiklik yok")
+    if run_verification(rec["path"], files)["status"] != "passed" and confirmed_unverified is not True:
+        raise ContributionValidationError(
+            "Proje son değişiklikten sonra çalıştırılmadı; yine de göndermek için ayrıca onaylayın")
     commit_changes(rec["path"], title)
     push_branch(rec["path"], rec["branch"], token=discovery._token())
     fork_login = rec["fork_full_name"].split("/")[0]
     pr = create_pull_request(rec["owner"], rec["repo"], head=f"{fork_login}:{rec['branch']}",
                              base=rec["base"], title=title, body=body)
-    rec["status"] = "pr_opened"
-    rec["pr_url"] = pr["html_url"]
-    return rec
+    updated = {**rec, "status": "pr_opened", "pr_url": pr["html_url"]}
+    _save(updated)
+    return updated

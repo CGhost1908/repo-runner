@@ -135,3 +135,54 @@ def test_push_error_masks_token(env):
     with pytest.raises(c.ContributionError) as ei:
         c.push_branch(env.dest, "b", token=token, runner=r)
     assert token not in str(ei.value) and b64 not in str(ei.value)
+
+
+# --- Repo Runner'in kendi dosyalari katkiya (PR'a) girmez ---------------------------------
+
+def test_meta_file_not_listed_as_change(env):
+    prep(env)
+    (env.dest / ".repo-runner-meta.json").write_text("{}")
+    assert c.changed_files(env.dest) == []
+
+
+def test_meta_file_alone_is_not_committable(env):
+    prep(env)
+    (env.dest / ".repo-runner-meta.json").write_text("{}")
+    with pytest.raises(c.ContributionError):
+        c.commit_changes(env.dest, "nothing real")
+
+
+def test_commit_excludes_meta_file(env):
+    prep(env)
+    (env.dest / ".repo-runner-meta.json").write_text("{}")
+    (env.dest / "a.txt").write_text("a")
+    c.commit_changes(env.dest, "add a")
+    committed = run(["show", "--name-only", "--format=", "HEAD"], str(env.dest)).split()
+    assert committed == ["a.txt"]
+
+
+def test_meta_file_excluded_in_existing_clone(env):
+    """Bu duzeltmeden once hazirlanmis klonlarda da (info/exclude yok) dosya disarida kalir."""
+    prep(env)
+    exclude = env.dest / ".git" / "info" / "exclude"
+    exclude.write_text("")
+    (env.dest / ".repo-runner-meta.json").write_text("{}")
+    assert c.changed_files(env.dest) == []
+
+
+def test_runner_artifacts_ignored_in_contribution_clone(env):
+    """Katki klasoru Runner'da calistirilinca olusan .venv, node_modules ve .env PR'a girmez."""
+    prep(env)
+    (env.dest / ".venv").mkdir()
+    (env.dest / ".venv" / "pyvenv.cfg").write_text("x")
+    (env.dest / "node_modules").mkdir()
+    (env.dest / "node_modules" / "m.js").write_text("x")
+    (env.dest / ".env").write_text("API_KEY=secret")
+    assert c.changed_files(env.dest) == []
+
+
+def test_exclude_entries_written_once(env):
+    prep(env)
+    prep(env)
+    lines = (env.dest / ".git" / "info" / "exclude").read_text().splitlines()
+    assert lines.count(".venv/") == 1 and lines.count(".env") == 1

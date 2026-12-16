@@ -28,3 +28,8 @@ export const getPreview = (id) => request(`/api/contribute/${encodeURIComponent(
 
 export const openPullRequest = (id, { title, body, confirmed }) =>
   postJson(`/api/contribute/${encodeURIComponent(id)}/pr`, { title, body, confirmed });
+
+export const listContributions = () => request("/api/contribute");
+
+export const openContributionFolder = (id) =>
+  postJson(`/api/contribute/${encodeURIComponent(id)}/open`, {});

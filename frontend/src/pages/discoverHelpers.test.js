@@ -14,6 +14,9 @@ import {
   parseDiscoverResponseError,
   safeHttpUrl,
   splitRepoFullName,
+  canLoadMore,
+  MAX_DISCOVER_PAGE,
+  mergeRepoPages,
 } from "./discoverHelpers.js";
 
 test("normalizeFilterText trims and collapses internal whitespace and handles non-strings", () => {
@@ -114,7 +117,7 @@ test("parseDiscoverResponseError handles 403 rate limits vs ordinary 403 errors"
     data: null,
   });
   assert.equal(rate403.retryAfter, 20);
-  assert.match(rate403.message, /hız sınırı/i);
+  assert.match(rate403.message, /rate limit/i);
 
   const auth403 = parseDiscoverResponseError({
     status: 403,
@@ -134,7 +137,7 @@ test("parseDiscoverResponseError formats non-JSON HTML and plain-text error resp
     rawText: "<!DOCTYPE html><html><body>502 Bad Gateway</body></html>",
   });
   assert.equal(htmlErr.retryAfter, 0);
-  assert.match(htmlErr.message, /JSON dışı yanıt.*HTTP 502/);
+  assert.match(htmlErr.message, /non-JSON response.*HTTP 502/);
 
   const textErr = parseDiscoverResponseError({
     status: 500,
@@ -156,9 +159,9 @@ test("parseDiscoverResponseError formats 422 detail arrays and HTTP status fallb
 });
 
 test("formatDiscoverNetworkError handles TypeError/Failed to fetch, SyntaxError, and AbortError", () => {
-  assert.equal(formatDiscoverNetworkError(new TypeError("Failed to fetch")), "Sunucuya bağlanılamadı (ağ hatası veya backend çalışmıyor)");
-  assert.equal(formatDiscoverNetworkError(new Error("NetworkError when attempting to fetch resource.")), "Sunucuya bağlanılamadı (ağ hatası veya backend çalışmıyor)");
-  assert.equal(formatDiscoverNetworkError(new SyntaxError("Unexpected token '<'")), "Sunucudan geçersiz (JSON dışı) yanıt alındı");
+  assert.equal(formatDiscoverNetworkError(new TypeError("Failed to fetch")), "Could not reach the server (network error or backend not running)");
+  assert.equal(formatDiscoverNetworkError(new Error("NetworkError when attempting to fetch resource.")), "Could not reach the server (network error or backend not running)");
+  assert.equal(formatDiscoverNetworkError(new SyntaxError("Unexpected token '<'")), "The server sent an invalid (non-JSON) response");
 
   const abortErr = new Error("Aborted");
   abortErr.name = "AbortError";
@@ -223,8 +226,45 @@ test("normalizeRepo and normalizeRepoList guard against missing/null fields and 
   });
   assert.deepEqual(repos[0].issues[1], {
     number: 9,
-    title: "(Başlıksız issue)",
+    title: "(Untitled issue)",
     url: "",
     comments: 4,
   });
+});
+
+test("normalizeRepo keeps repo size and a valid runnability check", () => {
+  const repo = normalizeRepo({
+    full_name: "o/r", size_kb: 2048, check: { verdict: "runnable", framework: "fastapi" },
+  });
+  assert.equal(repo.size_kb, 2048);
+  assert.deepEqual(repo.check, { verdict: "runnable", framework: "fastapi" });
+});
+
+test("normalizeRepo drops malformed size and check", () => {
+  const repo = normalizeRepo({ full_name: "o/r", size_kb: "big", check: "yes" });
+  assert.equal(repo.size_kb, 0);
+  assert.equal(repo.check, null);
+  assert.equal(normalizeRepo({ full_name: "o/r", check: { framework: "x" } }).check, null);
+});
+
+test("buildDiscoverUrl adds page only after the first page", () => {
+  assert.equal(buildDiscoverUrl({ label: "beginner" }), "/api/discover/issues?label=beginner");
+  assert.equal(buildDiscoverUrl({ label: "beginner", page: 1 }), "/api/discover/issues?label=beginner");
+  assert.equal(buildDiscoverUrl({ label: "beginner", page: 3 }), "/api/discover/issues?label=beginner&page=3");
+  assert.equal(buildDiscoverUrl({ label: "beginner", page: "x" }), "/api/discover/issues?label=beginner");
+});
+
+test("mergeRepoPages appends new repos and merges issues of repeated repos", () => {
+  const a = [{ full_name: "o/a", issues: [{ number: 1 }] }, { full_name: "o/b", issues: [{ number: 5 }] }];
+  const b = [{ full_name: "o/b", issues: [{ number: 5 }, { number: 6 }] }, { full_name: "o/c", issues: [] }];
+  const merged = mergeRepoPages(a, b);
+  assert.deepEqual(merged.map((r) => r.full_name), ["o/a", "o/b", "o/c"]);
+  assert.deepEqual(merged[1].issues.map((i) => i.number), [5, 6]);
+  assert.deepEqual(a[1].issues.map((i) => i.number), [5]); // inputs untouched
+});
+
+test("canLoadMore stops at GitHub's last search page or an empty page", () => {
+  assert.equal(canLoadMore(1, 20), true);
+  assert.equal(canLoadMore(3, 0), false);
+  assert.equal(canLoadMore(MAX_DISCOVER_PAGE, 20), false);
 });

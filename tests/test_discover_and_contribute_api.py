@@ -291,7 +291,7 @@ def test_contribute_preview_error_mapping(monkeypatch, exc, expected_code):
 def test_contribute_pr_default_confirmed_false(monkeypatch):
     captured = {}
 
-    def fake_submit(contrib_id, title, body, confirmed):
+    def fake_submit(contrib_id, title, body, confirmed, confirmed_unverified=False):
         captured["args"] = (contrib_id, title, body, confirmed)
         return {"id": contrib_id, "status": "needs_confirmation"}
 
@@ -310,7 +310,7 @@ def test_contribute_pr_default_confirmed_false(monkeypatch):
 def test_contribute_pr_confirmed_true(monkeypatch):
     captured = {}
 
-    def fake_submit(contrib_id, title, body, confirmed):
+    def fake_submit(contrib_id, title, body, confirmed, confirmed_unverified=False):
         captured["args"] = (contrib_id, title, body, confirmed)
         return {"id": contrib_id, "status": "pr_opened", "pr_url": "https://github.com/o/r/pull/1"}
 
@@ -345,3 +345,25 @@ def test_contribute_pr_error_mapping(monkeypatch, exc, expected_code):
 
     assert res.status_code == expected_code
     assert res.json()["detail"] == str(exc)
+
+
+# --- POST /api/discover/check ---------------------------------------------------------------
+
+def test_check_endpoint_runs_check(monkeypatch):
+    from backend.api import discover as discover_api
+    seen = []
+    monkeypatch.setattr(discover_api, "check_repo",
+                        lambda ws, name, pushed, size: seen.append((name, pushed, size)) or {"verdict": "runnable"})
+    res = client.post("/api/discover/check", json={"full_name": "o/r", "pushed_at": "p", "size_kb": 10})
+    assert res.status_code == 200 and res.json() == {"verdict": "runnable"}
+    assert seen == [("o/r", "p", 10)]
+
+
+def test_check_endpoint_rejects_bad_name(monkeypatch):
+    from backend.api import discover as discover_api
+
+    def bad(*a):
+        raise ValueError("Geçersiz repo adı")
+    monkeypatch.setattr(discover_api, "check_repo", bad)
+    res = client.post("/api/discover/check", json={"full_name": "../x", "pushed_at": "p", "size_kb": 1})
+    assert res.status_code == 400

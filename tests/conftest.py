@@ -26,6 +26,17 @@ def _testclient_host(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_contribution_store(monkeypatch, tmp_path):
+    """Katki kayitlari gercek ~/.repo-runner'a yazilmasin; her test bos bellek ve bos dosyayla baslar."""
+    from backend.services import contribution
+
+    monkeypatch.setattr(contribution, "_store_file", lambda: tmp_path / "contributions.json")
+    contribution._REGISTRY.clear()
+    yield
+    contribution._REGISTRY.clear()
+
+
+@pytest.fixture(autouse=True)
 def _min_free_space_zero(monkeypatch):
     """Birim testler gercek surucu bos alanina takilmasin; disk kontrolu testleri kendi esigini monkeypatch'ler."""
     monkeypatch.setenv("REPO_RUNNER_MIN_FREE_MB", "0")

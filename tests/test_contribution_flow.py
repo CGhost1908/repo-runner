@@ -21,6 +21,8 @@ def fake(monkeypatch, tmp_path):
     monkeypatch.setattr(c, "create_pull_request",
                         lambda *a, **k: calls["pr"].append(k) or {"html_url": "https://gh/pr/1", "number": 1})
     monkeypatch.setattr(discovery, "_token", lambda: "tok")
+    # Dogrulama ayri dosyada test edilir; burada proje calistirilmis kabul edilir.
+    monkeypatch.setattr(c, "run_verification", lambda p, ch: {"status": "passed", "last_success_at": 1})
     calls["ws"] = tmp_path
     return calls
 

@@ -2,6 +2,8 @@ export const LANGUAGES = ["", "Python", "JavaScript", "TypeScript", "Go", "Rust"
 export const LABELS = ["good first issue", "help wanted", "first-timers-only", "beginner"];
 export const MAX_ISSUES_SHOWN = 4;
 export const DEBOUNCE_MS = 600;
+// GitHub search returns at most 1000 results: 10 pages of 100 issues.
+export const MAX_DISCOVER_PAGE = 10;
 
 /**
  * Trim and collapse internal whitespace for filter inputs.
@@ -15,7 +17,7 @@ export function normalizeFilterText(value) {
 
 /**
  * Build URLSearchParams for /api/discover/issues from UI filters.
- * @param {{ label?: unknown, language?: unknown, query?: unknown }} [filters]
+ * @param {{ label?: unknown, language?: unknown, query?: unknown, page?: unknown }} [filters]
  * @returns {URLSearchParams}
  */
 export function buildDiscoverParams(filters = {}) {
@@ -27,6 +29,8 @@ export function buildDiscoverParams(filters = {}) {
   const params = new URLSearchParams({ label });
   if (language) params.append("language", language);
   if (query) params.append("q", query);
+  const page = Number(safe.page);
+  if (Number.isInteger(page) && page > 1) params.append("page", String(Math.min(page, MAX_DISCOVER_PAGE)));
   return params;
 }
 
@@ -167,19 +171,19 @@ export function parseDiscoverResponseError(res = {}) {
       return { message: baseMsg, retryAfter };
     }
     const suffix = retryAfter > 0 ? `${retryAfter} sn sonra tekrar deneyin` : `HTTP ${status}`;
-    return { message: `GitHub hız sınırı aşıldı (${suffix})`, retryAfter };
+    return { message: `GitHub rate limit reached (${suffix})`, retryAfter };
   }
 
   if (!baseMsg && rawText && (!data || typeof data !== "object")) {
     const looksHtml = /^<!doctype|^<html/i.test(rawText);
-    const code = status ? `HTTP ${status}` : "HTTP hatası";
+    const code = status ? `HTTP ${status}` : "HTTP error";
     const message = looksHtml
-      ? `Sunucu JSON dışı yanıt döndürdü (${code})`
-      : `Sunucu JSON dışı yanıt döndürdü (${code}): ${rawText.slice(0, 120)}`;
+      ? `Server returned a non-JSON response (${code})`
+      : `Server returned a non-JSON response (${code}): ${rawText.slice(0, 120)}`;
     return { message, retryAfter: 0 };
   }
 
-  const fallback = statusText || (status ? `HTTP ${status}` : "HTTP hatası");
+  const fallback = statusText || (status ? `HTTP ${status}` : "HTTP error");
   return { message: baseMsg || fallback, retryAfter: 0 };
 }
 
@@ -190,7 +194,7 @@ export function parseDiscoverResponseError(res = {}) {
  * @returns {string}
  */
 export function formatDiscoverNetworkError(err) {
-  if (!err) return "Bilinmeyen ağ hatası";
+  if (!err) return "Unknown network error";
   if (typeof err === "object" && err.name === "AbortError") return "";
   const rawMsg =
     typeof err === "string"
@@ -203,15 +207,15 @@ export function formatDiscoverNetworkError(err) {
     (typeof err === "object" && err instanceof TypeError) ||
     /failed to fetch|networkerror|load failed|fetch failed|econnrefused|network request failed/i.test(rawMsg)
   ) {
-    return "Sunucuya bağlanılamadı (ağ hatası veya backend çalışmıyor)";
+    return "Could not reach the server (network error or backend not running)";
   }
   if (
     (typeof err === "object" && err instanceof SyntaxError) ||
-    /unexpected token|json dışı|not valid json/i.test(rawMsg)
+    /unexpected token|json dışı|non-json|not valid json/i.test(rawMsg)
   ) {
-    return "Sunucudan geçersiz (JSON dışı) yanıt alındı";
+    return "The server sent an invalid (non-JSON) response";
   }
-  return rawMsg || "Beklenmeyen bir hata oluştu";
+  return rawMsg || "Something went wrong";
 }
 
 /**
@@ -263,7 +267,7 @@ export function normalizeIssue(raw) {
   if (!raw || typeof raw !== "object") return null;
   const num = Number(raw.number);
   const number = Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
-  const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : "(Başlıksız issue)";
+  const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : "(Untitled issue)";
   const url = safeHttpUrl(raw.url);
   const commentsNum = Number(raw.comments);
   const comments = Number.isFinite(commentsNum) && commentsNum >= 0 ? Math.floor(commentsNum) : 0;
@@ -293,6 +297,11 @@ export function normalizeRepo(raw) {
   const stars = Number.isFinite(starsNum) && starsNum >= 0 ? Math.floor(starsNum) : null;
   const pushed_at = typeof raw.pushed_at === "string" && raw.pushed_at.trim() ? raw.pushed_at.trim() : null;
   const has_recipe = Boolean(raw.has_recipe);
+  const sizeNum = Number(raw.size_kb);
+  const size_kb = Number.isFinite(sizeNum) && sizeNum >= 0 ? Math.floor(sizeNum) : 0;
+  const check = raw.check && typeof raw.check === "object" && typeof raw.check.verdict === "string"
+    ? raw.check
+    : null;
   const issues = Array.isArray(raw.issues)
     ? raw.issues.map(normalizeIssue).filter(Boolean)
     : [];
@@ -307,6 +316,8 @@ export function normalizeRepo(raw) {
     stars,
     pushed_at,
     has_recipe,
+    size_kb,
+    check,
     issues,
   };
 }
@@ -319,4 +330,31 @@ export function normalizeRepo(raw) {
 export function normalizeRepoList(data) {
   if (!Array.isArray(data)) return [];
   return data.map(normalizeRepo).filter(Boolean);
+}
+
+/**
+ * Append a further result page: new repos go to the end, a repo seen again gains its new issues.
+ * @param {Array<{ full_name: string, issues: Array<{ number: number }> }>} current
+ * @param {Array<{ full_name: string, issues: Array<{ number: number }> }>} next
+ * @returns {Array<object>}
+ */
+export function mergeRepoPages(current, next) {
+  const incoming = new Map(next.map((r) => [r.full_name, r]));
+  const updated = current.map((repo) => {
+    const again = incoming.get(repo.full_name);
+    if (!again) return repo;
+    const known = new Set(repo.issues.map((i) => i.number));
+    return { ...repo, issues: [...repo.issues, ...again.issues.filter((i) => !known.has(i.number))] };
+  });
+  const listed = new Set(current.map((r) => r.full_name));
+  return [...updated, ...next.filter((r) => !listed.has(r.full_name))];
+}
+
+/**
+ * @param {number} page the page just loaded
+ * @param {number} reposOnPage repos that page returned
+ * @returns {boolean}
+ */
+export function canLoadMore(page, reposOnPage) {
+  return reposOnPage > 0 && page < MAX_DISCOVER_PAGE;
 }
