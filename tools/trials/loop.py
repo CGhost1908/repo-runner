@@ -143,8 +143,12 @@ def free_disk_gb() -> float:
 
 
 def git_head() -> str:
-    out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True,
-                         stdin=subprocess.DEVNULL, check=False)
+    """backend/ klasorune dokunan son commit: denemeyi etkileyen kod surumu.
+
+    Veri/gunluk commit'leri backend'i yeniden baslatmaz (yeniden baslatma suren denemelerin bitmesini bekler).
+    """
+    out = subprocess.run(["git", "log", "-1", "--format=%h", "--", "backend"], cwd=ROOT, capture_output=True,
+                         text=True, stdin=subprocess.DEVNULL, check=False)
     return out.stdout.strip() or "unknown"
 
 
