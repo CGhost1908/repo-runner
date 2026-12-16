@@ -4,10 +4,11 @@ import { RunnerServiceTiers } from "./RunnerServiceTiers.jsx";
 import { RunnerEnvVars } from "./RunnerEnvVars.jsx";
 import { CommunityRecipeCard } from "./CommunityRecipeCard.jsx";
 import { isDesktopFramework, isOutOfScopeFramework, outOfScopeMessage } from "./shared.js";
+import { RiskyCommandCard } from "./RiskyCommandCard";
 
 export { OUT_OF_SCOPE } from "./shared.js";
 
-export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, blueprint, copiedCmdKey, enabledServices, envVars, execEnv, freeingPortNum, handleAddCustomEnvVar, handleAddServiceTier, handleCopyCommand, handleFreePort, handleRemoveCustomEnvVar, handleRemoveServiceTier, hasDuplicatePorts, isLaunchBlocked, occupiedServicePorts, portCounts, portInput, revealedSecrets, servicePortStatuses, services, setExecEnv, setShowDefaultEnvVars, setShowOptionalModels, setStep, showDefaultEnvVars, showOptionalModels, startExecution, toggleSecretVisibility, updateEnvVar, updateService }) {
+export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, riskInfo, riskApproved, setRiskApproved, blueprint, copiedCmdKey, enabledServices, envVars, execEnv, freeingPortNum, handleAddCustomEnvVar, handleAddServiceTier, handleCopyCommand, handleFreePort, handleRemoveCustomEnvVar, handleRemoveServiceTier, hasDuplicatePorts, isLaunchBlocked, occupiedServicePorts, portCounts, portInput, revealedSecrets, servicePortStatuses, services, setExecEnv, setShowDefaultEnvVars, setShowOptionalModels, setStep, showDefaultEnvVars, showOptionalModels, startExecution, toggleSecretVisibility, updateEnvVar, updateService }) {
   const isDesktop = isDesktopFramework(blueprint?.framework);
   return (
     <>
@@ -159,6 +160,8 @@ export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, bluepri
 
             <CommunityRecipeCard recipe={blueprint.community_recipe} approved={recipeApproved} setApproved={setRecipeApproved} />
 
+            <RiskyCommandCard info={riskInfo} approved={riskApproved} setApproved={setRiskApproved} />
+
             {/* Clean Step 2 Footer Actions */}
             <div
               style={{
@@ -176,7 +179,7 @@ export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, bluepri
               <button
                 type="button"
                 className="btn btn-primary btn-lg"
-                disabled={isLaunchBlocked || enabledServices.length === 0 || (blueprint.community_recipe && !recipeApproved)}
+                disabled={isLaunchBlocked || enabledServices.length === 0 || (blueprint.community_recipe && !recipeApproved) || (riskInfo && !riskApproved)}
                 title={
                   isLaunchBlocked
                     ? isDesktop
@@ -184,6 +187,8 @@ export function RunnerBlueprintStep({ recipeApproved, setRecipeApproved, bluepri
                       : "Resolve occupied or duplicate service ports above before launching."
                     : blueprint.community_recipe && !recipeApproved
                     ? "Review and approve the community recipe commands above first."
+                    : riskInfo && !riskApproved
+                    ? "Review and approve the risky commands above first."
                     : isDesktop
                     ? "Build and launch desktop application"
                     : "Launch all enabled service tiers"

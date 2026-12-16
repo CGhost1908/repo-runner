@@ -11,9 +11,10 @@ from typing import Callable, Optional
 from fastapi import APIRouter, WebSocket, HTTPException
 from backend.models import (
     RunRequest, StatusEnum, ExecutionMode, OpenBrowserRequest,
-    DetectRequest, DetectResponse, SavedRecipe, ServiceConfig, EnvVarItem, AIRequirements, CommunityRecipe
+    DetectRequest, DetectResponse, SavedRecipe, ServiceConfig, EnvVarItem, AIRequirements, CommunityRecipe,
+    CommandsAssessRequest,
 )
-from backend.services import path_guard, recipes
+from backend.services import command_risk, path_guard, recipes
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -333,12 +334,29 @@ async def detect_project_stack(req: DetectRequest):
         community_recipe=community[1] if community else None
     )
 
+def _request_commands(request: RunRequest) -> list[Optional[str]]:
+    cmds = [request.custom_run_command, request.custom_install_command]
+    for s in request.services or []:
+        if s.enabled:
+            cmds += [s.install_command, s.run_command]
+    return cmds
+
+
+@router.post("/commands/assess")
+def assess_commands(body: CommandsAssessRequest):
+    """Arayuz onay karti icin: komutlardaki riskler ve onaya baglanacak parmak izi."""
+    return {"risks": command_risk.assess(body.commands), "fingerprint": command_risk.fingerprint(body.commands)}
+
+
 @router.post("/run")
 async def start_run(request: RunRequest):
     """
     Kullanıcı 'Projeyi Çalıştır' butonuna bastığında çağrılan ana API uç noktası.
     Hemen bir işlem kimliği (run_id) üretir ve asıl ağır işi arka plana (background task) bırakır.
     """
+    need = command_risk.gate(_request_commands(request), request.approved_risky)
+    if need:
+        raise HTTPException(status_code=409, detail=need)
     if request.services:
         fp = recipes.services_fingerprint([s.model_dump() for s in request.services])
         if fp in pending_community and request.approved_recipe != fp:
@@ -705,6 +723,16 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             for s in refused:
                 log(f"[ERROR] Güvenlik: tarif yolu reddedildi ({s.working_dir}); {s.name} servisi başlatılmadı.")
             _refuse_outside_repo(run_id, refused[0].working_dir, target_dir, request, log)
+            return
+        # Riskli komut kapisi: algilayici/README/tarif kaynakli komutlar da onaysiz calismaz.
+        if enabled_services:
+            effective = [c for s in enabled_services for c in (s.install_command, s.run_command)]
+        else:
+            effective = [stack_info.install_command, stack_info.run_command]
+        need = command_risk.gate(effective, request.approved_risky)
+        if need:
+            active_runs[run_id]["approval"] = {"risks": need["risks"], "fingerprint": need["fingerprint"]}
+            _refuse_unsafe_command(run_id, need["message"], target_dir, request, log)
             return
 
         def _prepare_dotnet_cmd_and_env(

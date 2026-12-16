@@ -20,6 +20,7 @@ import { RunnerBlueprintStep } from "./runner/RunnerBlueprintStep.jsx";
 import { RunnerSourceStep } from "./runner/RunnerSourceStep.jsx";
 import { RunnerDetectingStep } from "./runner/RunnerDetectingStep.jsx";
 import { RunnerRuntimeStep } from "./runner/RunnerRuntimeStep.jsx";
+import { assessCommands, commandsOf } from "../api/commands";
 
 export function Runner({ setIsLive }) {
   const [searchParams] = useSearchParams();
@@ -47,6 +48,8 @@ export function Runner({ setIsLive }) {
   const [copiedCmdKey, setCopiedCmdKey] = useState(null);
   const [showOptionalModels, setShowOptionalModels] = useState(false);
   const [recipeApproved, setRecipeApproved] = useState(false);
+  const [riskInfo, setRiskInfo] = useState(null);
+  const [riskApproved, setRiskApproved] = useState(false);
   // Yeni analiz sonucu yeni tarif demek: onceki onay tasinmaz.
   useEffect(() => setRecipeApproved(false), [blueprint]);
 
@@ -487,7 +490,8 @@ export function Runner({ setIsLive }) {
       })),
       env_vars: envVarsPayload,
       approved_recipe: recipeApproved ? blueprint?.community_recipe?.fingerprint || null : null,
-      community_recipe_id: recipeApproved ? blueprint?.community_recipe?.id || null : null
+      community_recipe_id: recipeApproved ? blueprint?.community_recipe?.id || null : null,
+      approved_risky: riskApproved ? riskInfo?.fingerprint || null : null
     };
 
     setStep("runtime");
@@ -663,6 +667,26 @@ export function Runner({ setIsLive }) {
 
   // Compute port conflict state across all enabled services in Step 2
   const enabledServices = services.filter((s) => s.enabled);
+  // Riskli komut kapisi: komutlar degistikce backend'e sorulur; komut kumesi degisirse onay sifirlanir.
+  const riskKey = JSON.stringify(commandsOf(services));
+  useEffect(() => {
+    let alive = true;
+    setRiskApproved(false);
+    const cmds = JSON.parse(riskKey);
+    if (cmds.length === 0) {
+      setRiskInfo(null);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      assessCommands(cmds)
+        .then((r) => alive && setRiskInfo(r && r.risks && r.risks.length ? r : null))
+        .catch(() => alive && setRiskInfo(null));
+    }, 400);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [riskKey]);
   const portCounts = {};
   let hasInvalidPorts = false;
   if (!isDesktop) {
@@ -737,7 +761,7 @@ export function Runner({ setIsLive }) {
       {/* STEP 2B: DETECTED STACK BLUEPRINT & MULTI-SERVICE CONFIGURATION       */}
       {/* ===================================================================== */}
       {step === "blueprint" && blueprint && (
-        <RunnerBlueprintStep {...{ recipeApproved, setRecipeApproved, blueprint,copiedCmdKey, enabledServices, envVars, execEnv, freeingPortNum, handleAddCustomEnvVar, handleAddServiceTier, handleCopyCommand, handleFreePort, handleRemoveCustomEnvVar, handleRemoveServiceTier, hasDuplicatePorts, isLaunchBlocked, occupiedServicePorts, portCounts, portInput, revealedSecrets, servicePortStatuses, services, setExecEnv, setShowDefaultEnvVars, setShowOptionalModels, setStep, showDefaultEnvVars, showOptionalModels, startExecution, toggleSecretVisibility, updateEnvVar, updateService }} />
+        <RunnerBlueprintStep {...{ recipeApproved, setRecipeApproved, riskInfo, riskApproved, setRiskApproved, blueprint,copiedCmdKey, enabledServices, envVars, execEnv, freeingPortNum, handleAddCustomEnvVar, handleAddServiceTier, handleCopyCommand, handleFreePort, handleRemoveCustomEnvVar, handleRemoveServiceTier, hasDuplicatePorts, isLaunchBlocked, occupiedServicePorts, portCounts, portInput, revealedSecrets, servicePortStatuses, services, setExecEnv, setShowDefaultEnvVars, setShowOptionalModels, setStep, showDefaultEnvVars, showOptionalModels, startExecution, toggleSecretVisibility, updateEnvVar, updateService }} />
       )}
 
       {/* ===================================================================== */}

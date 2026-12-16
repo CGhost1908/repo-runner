@@ -74,6 +74,12 @@ class RunRequest(BaseModel):
     # Topluluk tarifinin komutlarini kullanici gordu ve onayladi: /detect'in verdigi parmak izi.
     approved_recipe: Optional[str] = None
     community_recipe_id: Optional[str] = None
+    # Riskli komut kapisi: kullanicinin onayladigi komut kumesinin parmak izi (command_risk.fingerprint).
+    approved_risky: Optional[str] = None
+
+
+class CommandsAssessRequest(BaseModel):
+    commands: list[Optional[str]] = Field(default_factory=list, max_length=50)
 
 class CommunityRecipe(BaseModel):
     id: Optional[str] = None
