@@ -837,6 +837,45 @@ def _needs_linux(repo_dir: Path, plan: dict) -> bool:
     return any(f'name = "{c.strip()}"' in text for c in UNIX_ONLY_CRATES)
 
 
+# Fix #128: depo .cargo/config.toml'u konteynerde bulunmayan bir baglayici/hedef isteyebilir.
+_LINUX_GNU = "x86_64-unknown-linux-gnu"
+
+
+def _cargo_config_overrides(repo_dir: Path) -> tuple[tuple, list]:
+    """Resmi rust:1 imajinda olmayan baglayici/hedef ayarlarini ortam degiskeniyle etkisizlestirir.
+
+    rari-build/rari: [target.x86_64-unknown-linux-gnu] rustflags = ["-C", "link-arg=-fuse-ld=mold"] -> "cannot find
+    'ld'". qarax/qarax: [build] target = "x86_64-unknown-linux-musl" -> "x86_64-linux-musl-gcc" yok. Cargo'da RUSTFLAGS
+    target.<triple>.rustflags'in, CARGO_BUILD_TARGET de build.target'in onune gecer. Degerler bosluksuz sabitlerdir.
+    """
+    cfg = {}
+    for name in ("config.toml", "config"):
+        f = repo_dir / ".cargo" / name
+        if f.is_file():
+            cfg = _toml(f)
+            break
+    if not cfg:
+        return (), []
+    env: list[str] = []
+    notes: list[str] = []
+    gnu = ((cfg.get("target") or {}).get(_LINUX_GNU) or {})
+    flags = gnu.get("rustflags") if isinstance(gnu.get("rustflags"), list) else []
+    if any("fuse-ld=" in str(x) for x in flags):
+        rest = [str(x) for x in flags if "fuse-ld=" not in str(x)]
+        rest = [x for i, x in enumerate(rest) if not (x == "-C" and (i + 1 == len(rest) or rest[i + 1] == "-C"))]
+        if not rest and not (cfg.get("build") or {}).get("rustflags"):
+            env.append("RUSTFLAGS=-Copt-level=0")  # dev profilinin varsayilani; yalniz config'teki bayragi ezer
+            notes.append("Fix #128: .cargo/config.toml özel bağlayıcı (-fuse-ld) istiyor; konteynerde varsayılan bağlayıcı kullanıldı")
+    if isinstance(gnu.get("linker"), str):
+        env.append(f"CARGO_TARGET_{_LINUX_GNU.upper().replace('-', '_')}_LINKER=cc")
+        notes.append("Fix #128: .cargo/config.toml özel linker istiyor; konteynerde cc kullanıldı")
+    target = (cfg.get("build") or {}).get("target")
+    if isinstance(target, str) and target != _LINUX_GNU:
+        env.append(f"CARGO_BUILD_TARGET={_LINUX_GNU}")
+        notes.append(f"Fix #128: .cargo/config.toml hedefi {target}; konteynerde {_LINUX_GNU} derlendi")
+    return tuple(env), notes
+
+
 # Fix #41: old vendored C (e.g. liberasurecode via autotools) fails on newer GCC warnings under -Werror.
 C_BUILD_CRATES = ("cc", "cmake", "autotools", "bindgen")
 C_NOERROR_ENV = ("CFLAGS=-Wno-error", "CXXFLAGS=-Wno-error")
@@ -968,6 +1007,10 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         if plan["framework"] == "rust" and _needs_c_noerror(repo_dir):
             extra_env = C_NOERROR_ENV
             found_markers = list(found_markers) + [C_NOERROR_NOTE]
+        if plan["framework"] == "rust":
+            cargo_env, cargo_notes = _cargo_config_overrides(repo_dir)
+            extra_env = tuple(extra_env) + cargo_env
+            found_markers = list(found_markers) + cargo_notes
         run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"], extra_env,
                             app_port=plan.get("health_port"))
         if plan.get("health_note"):  # Fix #66: container port from README curl example, health check on host port
