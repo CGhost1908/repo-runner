@@ -32,6 +32,8 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
     ("ruby_version_mismatch", r"Your Ruby version is [\d.]+, but your Gemfile specified"),
     ("integrity_check_failed", r"Failed to validate Maven distribution SHA-256|distributionSha256Sum"
                                r"|checksum mismatch|integrity checksum failed|EINTEGRITY"),
+    ("missing_system_lib", r"Unable to find libclang|fatal error: [\w/.-]+\.h: No such file|Package [\w.-]+ was not found in the pkg-config"
+                           r"|Could not find (directory of )?OpenSSL|cannot find -l\w+|error while loading shared libraries"),
     ("php_ext_missing", r"requires (the )?ext-\w+|--ignore-platform-req=ext-|PHP extension \w+ is missing"),
     ("node_workspace_protocol", r"Unsupported URL Type \"workspace:\""),
     ("go_sum_missing", r"missing go\.sum entry"),
