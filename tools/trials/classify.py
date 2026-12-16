@@ -18,6 +18,8 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
                            r"|Docker (Desktop )?(çalışmıyor|başlatılamadı)|error during connect.*docker"),
     ("oom", r"JavaScript heap out of memory|MemoryError|out of memory|Killed\s*$|exit code 137"),
     ("needs_approval", r"onay gerekiyor|riskli komut"),
+    ("missing_script", r"ERR_PNPM_NO_SCRIPT|Missing script:|npm ERR! missing script|error Command \"[\w:-]+\" not found"
+                       r"|Command \"[\w:-]+\" not found"),
     ("node_engine_mismatch", r"Unsupported engine|engine \"node\" is incompatible|requires? (a )?node(\.js)? (version )?[>=^~]"
                              r"|The engine \"node\""),
     ("npm_peer_conflict", r"ERESOLVE|peer dep(endency)? conflict|Conflicting peer dependency"),
@@ -26,6 +28,10 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
     ("pip_build_failed", r"Failed building wheel|subprocess-exited-with-error|error: Microsoft Visual C\+\+"
                          r"|metadata-generation-failed|legacy-install-failure"),
     ("pip_resolve_failed", r"Could not find a version that satisfies|ResolutionImpossible|No matching distribution"),
+    ("ruby_version_mismatch", r"Your Ruby version is [\d.]+, but your Gemfile specified"),
+    ("go_sum_missing", r"missing go\.sum entry"),
+    ("missing_config_file", r"Failed to load config(uration)?|config(uration)? file[^\n]*(not found|missing|does not exist)"
+                            r"|Could not (find|load) config|No such file or directory[^\n]*config"),
     ("java_version_mismatch", r"UnsupportedClassVersionError|invalid target release|release version \d+ not supported"
                               r"|requires Java \d+"),
     ("dotnet_sdk_mismatch", r"NETSDK1045|does not support targeting \.NET|compatible \.NET SDK was not found"

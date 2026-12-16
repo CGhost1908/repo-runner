@@ -32,6 +32,20 @@ def test_classify_env_secret_and_db():
     assert classify.classify_log(["Error: connect ECONNREFUSED 127.0.0.1:5432"], "start") == "db_unreachable"
 
 
+def test_classify_missing_script_beats_generic_pnpm_error():
+    logs = [" ERR_PNPM_NO_SCRIPT  Missing script: dev", 'Command "dev" not found.']
+    assert classify.classify_log(logs, "start") == "missing_script"
+
+
+def test_classify_version_config_and_gosum_classes():
+    assert classify.classify_log(["Your Ruby version is 3.4.13, but your Gemfile specified 3.4.10"], "install") \
+        == "ruby_version_mismatch"
+    assert classify.classify_log(["Failed to load configuration from config.toml: NotFound"], "start") \
+        == "missing_config_file"
+    assert classify.classify_log(["x.go:1:2: missing go.sum entry for module providing package y"], "start") \
+        == "go_sum_missing"
+
+
 def test_classify_falls_back_to_stage():
     assert classify.classify_log(["something odd"], "install") == "install_other"
     assert classify.classify_log([], None) == "unclassified"
@@ -50,6 +64,13 @@ def test_stage_of_and_timeouts():
     assert loop.stage_of(["installing", "running", "failed"], False) == "start"
     assert loop.failure_class(["nothing"], "install", True) == "timeout_install"
     assert loop.failure_class(["EADDRINUSE"], "start", True) == "port_in_use"
+
+
+def test_stage_of_prefers_log_markers_over_missed_statuses():
+    logs = ["--> Step 1: Preparing repository", "--> Step 3: Preparing", "--> Step 4: Launching application", "x"]
+    assert loop.stage_of(["failed"], False, logs) == "start"
+    assert loop.stage_of(["failed"], False, logs[:2]) == "install"
+    assert loop.stage_of(["running"], True, logs) == "health"
 
 
 def test_done_keys_counts_only_sample_records(tmp_path):

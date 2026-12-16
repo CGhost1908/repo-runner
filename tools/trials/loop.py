@@ -65,10 +65,23 @@ def scope_verdict(detect: dict) -> tuple[str, Optional[str]]:
     return "in_scope", fw
 
 
-def stage_of(statuses: list[str], timed_out: bool) -> str:
-    """Gorulen son durumdan basarisizligin asamasi. Calisirken zaman asimi = saglik yaniti yok."""
-    last = next((s for s in reversed(statuses) if s in STATUS_STAGE), "cloning")
-    stage = STATUS_STAGE[last]
+LOG_STAGES = [("--> Step 4", "start"), ("--> Step 3", "install"), ("--> Step 2", "detect"), ("--> Step 1", "detect")]
+
+
+def stage_of(statuses: list[str], timed_out: bool, logs: Optional[list[str]] = None) -> str:
+    """Basarisizligin asamasi: pipeline'in gunluge yazdigi en ileri adim, yoksa gorulen son durum.
+
+    Surec iki yoklama arasinda bitebildigi icin durum listesi ara asamalari kacirabilir; gunluk kesindir.
+    Calisirken zaman asimi = saglik yaniti yok.
+    """
+    stage = None
+    for marker, name in LOG_STAGES:
+        if any(line.startswith(marker) for line in logs or []):
+            stage = name
+            break
+    if stage is None:
+        last = next((s for s in reversed(statuses) if s in STATUS_STAGE), "cloning")
+        stage = STATUS_STAGE[last]
     if timed_out and stage == "start":
         return "health"
     return stage
@@ -223,6 +236,9 @@ class Trial:
             "topic": item.get("topic"), "ecosystem": item.get("ecosystem"), "stars": item.get("stars"),
             "stars_bin": item.get("stars_bin"),
         }
+        if source == "rerun":
+            # Dogrulama denemesi taze klonla yapilir: eski klon duzeltmeden onceki haliyle kalmis olabilir.
+            remove_tree(WORKSPACE / item["full_name"].split("/")[-1])
         t0 = time.monotonic()
         try:
             resp = self.c.post("/detect", json={"repo_url": url, "port": self.port}, timeout=DETECT_TIMEOUT_S)
@@ -276,7 +292,7 @@ class Trial:
         self._save_log(rec, logs)
         if st.get("is_healthy") and st.get("framework") != "generic_http":
             return {**rec, "verdict": "success", "is_desktop": bool(st.get("is_desktop"))}
-        stage = stage_of(statuses, timed_out)
+        stage = stage_of(statuses, timed_out, logs)
         return {**rec, "verdict": "fail", "stage": stage, "timed_out": timed_out,
                 "class": failure_class(logs, stage, timed_out),
                 "log_tail": [ln[:300] for ln in logs[-LOG_TAIL:]]}
