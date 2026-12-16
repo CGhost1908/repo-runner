@@ -94,6 +94,30 @@ def _script_tool(script: str) -> Optional[str]:
     return None
 
 
+_ORCHESTRATORS = ("turbo", "nx", "lerna", "concurrently", "npm-run-all", "run-p", "run-s")
+_NPM_SCRIPT_CMD = re.compile(r"^(?:PORT=\S+\s+)?npm (?:run ([\w:.-]+)|(start))\b(?: -- (.*))?$")
+
+
+def _orchestrator_port_env(pkg_path: Path, info: dict) -> dict:
+    """Fix #132: betik bir monorepo/paralel calistiriciya (turbo, nx, concurrently ...) gidiyorsa port bayragi eklenmez.
+
+    theopenlane/openlane-ui ve nuxt-modules/mcp-toolkit: 'dev' = 'turbo run dev'; sona eklenen --port turbo'ya gider ve
+    "unexpected argument '--port'" ile duser. Bu durumda port yalniz PORT ortam degiskeniyle verilir.
+    """
+    run = info.get("run_command") or ""
+    m = _NPM_SCRIPT_CMD.match(run)
+    if not m or not m.group(3):
+        return info
+    script_name = m.group(1) or m.group(2)
+    scripts, _ = _run_scripts(pkg_path)
+    if _script_tool(str(scripts.get(script_name) or "")) not in _ORCHESTRATORS:
+        return info
+    port = info.get("port")
+    base = f"npm run {script_name}" if m.group(1) else "npm start"
+    note = f"Fix #132: '{script_name}' betiği {_script_tool(str(scripts.get(script_name)))} çağırıyor; port PORT ile verildi"
+    return {**info, "run_command": f"PORT={port} {base}" if port else base, "note": info.get("note") or note}
+
+
 _RUN_SCRIPTS = ("dev", "start", "serve")
 _APP_DIR_PREF = ("web", "app", "frontend", "front", "client", "site", "www", "website", "server", "api", "backend")
 _NON_APP_HINTS = ("sdk", "lib", "shared", "common", "utils", "util", "types", "config", "eslint", "tsconfig", "ui",
@@ -390,7 +414,7 @@ class NodeInspectMixin:
 
     def _inspect_package_json(self, pkg_path: Path, default_port: int) -> dict:
         from backend.services.node_pm import adapt_commands, detect_package_manager
-        info = self._inspect_package_json_npm(pkg_path, default_port)
+        info = _orchestrator_port_env(pkg_path, self._inspect_package_json_npm(pkg_path, default_port))
         return adapt_commands(info, detect_package_manager(pkg_path.parent))
 
     def _inspect_package_json_npm(self, pkg_path: Path, default_port: int) -> dict:
