@@ -819,6 +819,34 @@ def _needs_c_noerror(repo_dir: Path) -> bool:
     return any(n.endswith("-sys") or n in C_BUILD_CRATES for n in _LOCK_NAME.findall(text))
 
 
+_GO_MAIN_PKG = re.compile(r"^package\s+main\b", re.MULTILINE)
+_GO_NON_APP_DIRS = {"example", "examples", "_examples", "test", "tests", "testdata", "docs", "doc", "benchmark",
+                    "benchmarks", "tools", "hack", "scripts"}
+_GO_MAX_FILES = 3000
+
+
+def _go_library_reason(repo_dir: Path) -> Optional[str]:
+    """Fix #118: ornek/test/dokuman klasorleri disinda hic `package main` yoksa repo bir Go kutuphanesi/SDK'sidir.
+
+    'go run .' boyle repolarda 'is not a main package' ya da 'no Go files' verir; calistirilacak sunucu yoktur.
+    """
+    seen_go = False
+    for path in iter_repo_files(repo_dir, (".go",), max_files=_GO_MAX_FILES):
+        rel_parts = path.relative_to(repo_dir).parts[:-1]
+        if path.name.endswith("_test.go") or any(p.lower() in _GO_NON_APP_DIRS for p in rel_parts):
+            continue
+        seen_go = True
+        try:
+            head = path.read_text(encoding="utf-8", errors="ignore")[:4000]
+        except OSError:
+            continue
+        if _GO_MAIN_PKG.search(head):
+            return None
+    if not seen_go:
+        return None
+    return "Fix #118: örnek/test klasörleri dışında `package main` yok → Go kütüphanesi/SDK (çalıştırılacak sunucu yok)"
+
+
 def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: list) -> Optional[StackInfo]:
     plan = _plan(repo_dir, port)
     has_dockerfile = (repo_dir / "Dockerfile").exists()
@@ -827,6 +855,15 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         found_markers = list(found_markers) + ["Dockerfile önceden derlenmiş çıktı (bin/ vb.) bekliyor → Dockerfile yolu atlandı"]
     if plan is None and (not has_dockerfile or prebuilt):
         return None
+
+    if plan and plan["framework"] == "go" and not has_dockerfile:
+        lib_reason = _go_library_reason(repo_dir)
+        if lib_reason:
+            return StackInfo(
+                framework="library", is_standard=True, install_command=None, run_command=None,
+                has_dockerfile=False, detected_files=list(found_markers) + [lib_reason],
+                services=[], env_vars=env_vars,
+            )
 
     if plan and plan["framework"] in ("go", "rust"):
         cli_reason = _go_cli_reason(repo_dir) if plan["framework"] == "go" else _rust_cli_reason(repo_dir)
