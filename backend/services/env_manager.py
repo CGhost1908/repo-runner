@@ -175,6 +175,8 @@ class EnvManager:
         env["PWD"] = str(repo_dir)
         env.setdefault("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
         env.pop("INIT_CWD", None)
+        from backend.services.node_pm import with_corepack_shims
+        env = with_corepack_shims(env)  # Fix #123: postinstall icindeki ic pnpm/yarn cagrilari
         env["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1"
         # Fix #57: kurulum yolu da .cmd shim'ine gider (npm.cmd install ...); Fix #46 filtresi burada da gecerli.
         bad = unsafe_shim_args(venv_cmd)

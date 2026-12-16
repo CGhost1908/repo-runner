@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 from pathlib import Path
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,47 @@ def adapt_commands(info: dict, pm: str) -> dict:
         return re.sub(rf"(\b{re.escape(pm)} (?:run [\w:.-]+|start)) -- ", r"\1 ", cmd)
 
     return {**info, "install_command": conv(info.get("install_command")), "run_command": conv(info.get("run_command"))}
+
+
+_SHIM_TOOLS = ("pnpm", "yarn")
+
+
+def corepack_shim_dir(base: Optional[Path] = None) -> Optional[Path]:
+    """Fix #123: pnpm/yarn PATH'te yoksa corepack'e yonlenen yerel shim'ler (Repo Runner'a ait klasorde).
+
+    Kok komut corepack ile calisir (resolve_node_cmd) ama betik icindeki ic cagri ('dev': 'pnpm -F ... run dev')
+    PATH'te pnpm arar ve 'pnpm is not recognized' ile duser. Sistem genelinde kurulum yapilmaz.
+    """
+    missing = [t for t in _SHIM_TOOLS if not shutil.which(t)]
+    if not missing or not shutil.which("corepack"):
+        return None
+    d = base or (Path.home() / ".repo-runner" / "shims")
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        for tool in missing:
+            if os.name == "nt":
+                f, body = d / f"{tool}.cmd", f"@echo off\r\ncorepack {tool} %*\r\n"
+            else:
+                f, body = d / tool, f'#!/bin/sh\nexec corepack {tool} "$@"\n'
+            if not f.is_file() or f.read_text(encoding="utf-8") != body:
+                f.write_text(body, encoding="utf-8", newline="")
+                if os.name != "nt":
+                    f.chmod(0o755)
+    except OSError as exc:
+        logger.warning("corepack shim klasoru hazirlanamadi: %s", exc)
+        return None
+    return d
+
+
+def with_corepack_shims(env: dict) -> dict:
+    """env'in PATH'ine (yoksa) corepack shim klasorunu one ekleyen yeni sozluk dondurur."""
+    d = corepack_shim_dir()
+    if d is None:
+        return env
+    path = env.get("PATH", "")
+    if str(d) in path.split(os.pathsep):
+        return env
+    return {**env, "PATH": f"{d}{os.pathsep}{path}" if path else str(d)}
 
 
 def resolve_node_cmd(tokens: list) -> list:

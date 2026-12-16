@@ -9,7 +9,7 @@ import httpx
 from pathlib import Path
 from typing import Callable, Optional
 
-from backend.services.node_pm import posix_script_env, resolve_node_cmd
+from backend.services.node_pm import posix_script_env, resolve_node_cmd, with_corepack_shims
 from backend.services import port_guard
 
 # Geriye uyumluluk icin taban kume; guncel kume cagri aninda port_guard.protected_ports() ile kurulur.
@@ -343,6 +343,7 @@ class ProcessRunner:
 
         actual_cmd = resolve_node_cmd(actual_cmd)
         env.setdefault("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
+        env = with_corepack_shims(env)  # Fix #123: betik icindeki ic pnpm/yarn cagrilari
 
         # Fix #46 (BatBadBut): CreateProcess .cmd/.bat'i cmd.exe ile calistirir; kacirmak guvenilmez, reddet.
         bad = unsafe_shim_args(actual_cmd)
