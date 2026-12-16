@@ -589,6 +589,29 @@ def _hugo_image(repo_dir: Path) -> str:
     return "hugomods/hugo:exts"
 
 
+_RUBY_PIN = re.compile(r"^\s*ruby\s+['\"](\d+\.\d+(?:\.\d+)?)['\"]", re.MULTILINE)
+_RUBY_VERSION_FILE = re.compile(r"^(?:ruby-)?(\d+\.\d+(?:\.\d+)?)\s*$")
+
+
+def _ruby_image(repo_dir: Path) -> str:
+    """Fix #115: Gemfile `ruby "x.y.z"` ya da .ruby-version sabitse ayni surumun resmi imaji kullanilir.
+
+    Bundler, Gemfile'daki surumle calisan Ruby farkliysa kurulumu durdurur ("Your Ruby version is 3.4.13, but your
+    Gemfile specified 3.4.10"). Yalniz tam surum (x.y ya da x.y.z) alinir; '~> 3.2' gibi araliklar ruby:3'te kalir.
+    """
+    gemfile = repo_dir / "Gemfile"
+    if gemfile.exists():
+        m = _RUBY_PIN.search(gemfile.read_text(encoding="utf-8", errors="ignore"))
+        if m:
+            return f"ruby:{m.group(1)}"
+    rv = repo_dir / ".ruby-version"
+    if rv.exists():
+        m = _RUBY_VERSION_FILE.match(rv.read_text(encoding="utf-8", errors="ignore").strip())
+        if m:
+            return f"ruby:{m.group(1)}"
+    return "ruby:3"
+
+
 def _plan(repo_dir: Path, port: int) -> Optional[dict]:
     """(framework, tool, image, install, run) for the first ecosystem marker found at repo root."""
     def has(name: str) -> bool:
@@ -648,11 +671,11 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         gemfile = read("Gemfile")
         if _has_gem(gemfile, "jekyll", "github-pages"):
             # shortcut: Jekyll < 4.3 on Ruby 3 lacks webrick; add `bundle add webrick` if such a site shows up
-            return dict(framework="jekyll", tool="bundle", image="ruby:3", install="bundle install",
+            return dict(framework="jekyll", tool="bundle", image=_ruby_image(repo_dir), install="bundle install",
                         run=f"bundle exec jekyll serve --host 0.0.0.0 --port {port}")
         rails = _has_gem(gemfile, "rails") or (repo_dir / "bin" / "rails").exists()
         run = f"bundle exec rails server -b 0.0.0.0 -p {port}" if rails else f"bundle exec rackup -o 0.0.0.0 -p {port}"
-        return dict(framework="ruby_rails" if rails else "ruby_rack", tool="bundle", image="ruby:3",
+        return dict(framework="ruby_rails" if rails else "ruby_rack", tool="bundle", image=_ruby_image(repo_dir),
                     install="bundle install", run=run)
     sinatra_rb = next((f.name for f in sorted(repo_dir.glob("*.rb"))
                        if re.search(r"require\s+['\"]sinatra", f.read_text(encoding="utf-8", errors="ignore"))), None)
