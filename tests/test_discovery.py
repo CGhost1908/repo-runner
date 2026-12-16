@@ -203,3 +203,35 @@ def test_rate_limit_signals_raise_rate_limited_error(tmp_path, status, headers, 
     with pytest.raises(discovery.RateLimitedError):
         discovery.search_good_first_issues(tmp_path)
     assert discovery._cooldown_remaining() > 0
+
+
+# --- Kurulabilirlik: repo boyutu ve onbellekteki kontrol sonucu listeye eklenir --------------
+
+def test_repo_carries_size_and_cached_check(tmp_path, monkeypatch):
+    def ok_with_size(url, params):
+        res = _ok(url, params)
+        if not url.endswith("/search/issues"):
+            res = _Resp(200, {"items": [{"full_name": "a/b", "html_url": "https://github.com/a/b",
+                                         "stargazers_count": 5, "size": 2048,
+                                         "pushed_at": "2026-12-16T00:00:00Z"}]})
+        return res
+
+    _FakeClient.responder = staticmethod(ok_with_size)
+    seen = []
+    monkeypatch.setattr(discovery, "cached_check",
+                        lambda ws, url, pushed: seen.append((url, pushed)) or {"verdict": "runnable"})
+    repo = discovery.search_good_first_issues(tmp_path)[0]
+    assert repo["size_kb"] == 2048
+    assert repo["check"] == {"verdict": "runnable"}
+    assert seen == [("https://github.com/a/b", "2026-12-16T00:00:00Z")]
+
+
+def test_check_is_fresh_even_when_list_is_cached(tmp_path, monkeypatch):
+    """Liste onbellekten gelse de kurulabilirlik sonucu her istekte yeniden okunur."""
+    state = {"check": None}
+    monkeypatch.setattr(discovery, "cached_check", lambda ws, url, pushed: state["check"])
+    assert discovery.search_good_first_issues(tmp_path)[0]["check"] is None
+    calls = len(_FakeClient.calls)
+    state["check"] = {"verdict": "runnable"}
+    repo = discovery.search_good_first_issues(tmp_path)[0]
+    assert repo["check"] == {"verdict": "runnable"} and len(_FakeClient.calls) == calls

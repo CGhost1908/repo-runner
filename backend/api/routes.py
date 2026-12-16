@@ -27,6 +27,7 @@ from backend.services.process_runner import (
 )
 from backend.services.project_meta import ProjectMetaManager
 from backend.services import desktop_runner
+from backend.services.scope import OUT_OF_SCOPE_REASONS  # noqa: F401 - /run ve testler buradan okur
 
 router = APIRouter(prefix="/api")
 
@@ -43,15 +44,6 @@ recipe_store = RecipeStore()
 # /detect'in kullaniciya gosterdigi topluluk tariflerinin parmak izleri: degistirilmeden calistirilirsa onay sart.
 pending_community: set[str] = set()
 
-OUT_OF_SCOPE_REASONS: dict[str, str] = {
-    "gae_platform": "Kapsam dışı (gae_platform): Google App Engine platformu yerel sunucu olarak çalıştırılamaz.",
-    "library": "Kapsam dışı (library): kütüphane/paket deposu, çalıştırılabilir web sunucusu giriş noktası yok.",
-    "cli": "Kapsam dışı (cli): komut satırı aracı, uzun süre dinleyen bir HTTP sunucusu başlatmaz.",
-    "browser_extension": "Kapsam dışı (browser_extension): tarayıcı eklentisi, yerel HTTP sunucusu olarak çalıştırılamaz.",
-    "desktop": "Kapsam dışı (desktop): masaüstü uygulaması, web portu üzerinden çalıştırılamaz.",
-    "native": "Kapsam dışı (native): C/C++ programı veya kütüphanesi, web sunucusu yok.",
-    "no_web_entry": "Web uygulaması bulunamadı: sunucu giriş noktası ya da index.html yok.",
-}
 
 
 def _community_recipe(req: DetectRequest, target_dir: Path) -> Optional[tuple[list[dict], CommunityRecipe]]:

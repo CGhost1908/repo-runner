@@ -127,6 +127,9 @@ class ProjectMetaManager:
         meta = cls.get_meta(repo_dir)
         meta["last_run_at"] = time.time()
         meta["last_run_status"] = status
+        if status == "SUCCESS":
+            # Saglik kontrolu gecti; STOPPED sonradan last_run_status'u ezse de bu zaman kalir.
+            meta["last_success_at"] = meta["last_run_at"]
         if repo_url and not meta.get("repo_url"):
             meta["repo_url"] = repo_url
             r_name, r_owner, _ = cls.parse_repo_info(repo_url, local_dir=repo_dir)

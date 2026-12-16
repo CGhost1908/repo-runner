@@ -17,6 +17,7 @@ from typing import Optional
 import httpx
 
 from backend.services.project_meta import ProjectMetaManager
+from backend.services.runnability import cached_check
 
 GITHUB_API = "https://api.github.com"
 DEFAULT_CACHE_TTL_S = 1800
@@ -204,11 +205,22 @@ def _repo_infos(client: httpx.Client, names: list[str]) -> dict[str, dict]:
     return out
 
 
+def _with_checks(workspace_dir: Path, repos: list[dict]) -> list[dict]:
+    """Kurulabilirlik sonucu liste onbelleginden bagimsiz, her istekte diskten okunur."""
+    return [{**r, "check": cached_check(workspace_dir, r["url"], r.get("pushed_at")) if r.get("url") else None}
+            for r in repos]
+
+
 def search_good_first_issues(
     workspace_dir: Path, label: str = "good first issue", language: Optional[str] = None,
     text: Optional[str] = None, page: int = 1,
 ) -> list[dict]:
     """Repositories with beginner issues, most-starred first."""
+    return _with_checks(workspace_dir, _search_cached(workspace_dir, label, language, text, page))
+
+
+def _search_cached(workspace_dir: Path, label: str, language: Optional[str], text: Optional[str],
+                   page: int) -> list[dict]:
     query = build_query(label, language, text)
     key = (query, page)
     hit = _cache.get(key)
@@ -252,6 +264,7 @@ def _fetch_repos(workspace_dir: Path, query: str, page: int) -> list[dict]:
                 "language": info.get("language"),
                 "pushed_at": info.get("pushed_at"),
                 "has_recipe": ProjectMetaManager.find_cached_recipe(url, workspace_dir) is not None,
+                "size_kb": info.get("size", 0),
                 "issues": issues,
             })
     repos.sort(key=lambda r: (r["has_recipe"], r["stars"]), reverse=True)
