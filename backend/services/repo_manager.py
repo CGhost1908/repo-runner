@@ -13,6 +13,15 @@ from backend.services.env_classify import DISK_MARKERS as _DISK_MARKERS
 
 # Fix #64: per-process, per-destination clone lock (RepoManager is created per request/thread)
 _GIT_CLONE_TIMEOUT = 600  # Fix #49 git clone timeout (s)
+
+
+def clone_env(base: Optional[dict] = None) -> dict:
+    """Fix #114: klon (ve alt modul klonlari) icin satir sonu donusumu kapali git ortami."""
+    env = dict(os.environ if base is None else base)
+    n = int(env.get("GIT_CONFIG_COUNT", "0") or 0)
+    env.update({"GIT_CONFIG_COUNT": str(n + 1), f"GIT_CONFIG_KEY_{n}": "core.autocrlf",
+                f"GIT_CONFIG_VALUE_{n}": "false"})
+    return env
 _CLONE_LOCK_TIMEOUT = _GIT_CLONE_TIMEOUT  # must be >= the git timeout
 _CLONE_LOCKS: dict[str, threading.Lock] = {}
 _CLONE_LOCKS_GUARD = threading.Lock()
@@ -215,9 +224,14 @@ class RepoManager:
         target_dir.mkdir(parents=True, exist_ok=True)
 
         # Hugo themes, vendored libs etc. often live in submodules
-        cmd = ["git", "clone", "--depth", "1", "--recurse-submodules", "--shallow-submodules", repo_url, str(target_dir)]
+        # Fix #114: Git for Windows varsayilani core.autocrlf=true, gradlew/mvnw/entrypoint.sh gibi betikleri CRLF'ye
+        # cevirir; Docker icindeki Linux kabugu '#!/bin/sh\r' satirini okuyamaz ('./gradlew: not found'). Dosyalar
+        # repodaki satir sonlariyla alinir: -c yeni deponun ayarina, GIT_CONFIG_* alt modul klonlarina da uygulanir.
+        cmd = ["git", "clone", "-c", "core.autocrlf=false", "--depth", "1", "--recurse-submodules",
+               "--shallow-submodules", repo_url, str(target_dir)]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_GIT_CLONE_TIMEOUT, stdin=subprocess.DEVNULL)
+            result = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_GIT_CLONE_TIMEOUT,
+                                    stdin=subprocess.DEVNULL, env=clone_env())
         except subprocess.TimeoutExpired:
             _mark_incomplete_clone(target_dir)
             raise RuntimeError(f"Git clone timed out after {_GIT_CLONE_TIMEOUT}s") from None
