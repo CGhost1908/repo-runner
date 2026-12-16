@@ -1,0 +1,62 @@
+"""Basarisiz bir denemenin gunluk kuyrugundan deterministik hata sinifi cikarir.
+
+Siniflar duzenli ifadelerle, ozelden genele sirayla aranir; ilk eslesen sinif kazanir. Eslesme yoksa
+asamaya gore genel bir sinif (or. "install_other") verilir. Siniflar duzeltme onceliginin belirlenmesi
+ve tezdeki hata dagilimi tablolari icin kullanilir; yeni sinif eklendikce eski sonuclar yeniden
+siniflandirilabilir (report.py her zaman gunluk kuyrugundan yeniden hesaplar).
+"""
+import re
+from typing import Optional
+
+# (sinif, desen). Sira onemlidir: ortamsal ve ozel siniflar once gelir.
+PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE)) for c, p in [
+    ("env_disk_full", r"No space left on device|ortamsal \(disk\)|ENOSPC"),
+    ("env_network", r"Could not resolve host|getaddrinfo (ENOTFOUND|EAI_AGAIN)|ETIMEDOUT|Connection reset by peer"
+                    r"|TLS handshake timeout|Temporary failure in name resolution"),
+    ("clone_failed", r"git clone (failed|timeout)|Repository not found|yarım klon"),
+    ("docker_unavailable", r"Cannot connect to the Docker daemon|docker daemon is not running"
+                           r"|Docker (Desktop )?(çalışmıyor|başlatılamadı)|error during connect.*docker"),
+    ("oom", r"JavaScript heap out of memory|MemoryError|out of memory|Killed\s*$|exit code 137"),
+    ("needs_approval", r"onay gerekiyor|riskli komut"),
+    ("node_engine_mismatch", r"Unsupported engine|engine \"node\" is incompatible|requires? (a )?node(\.js)? (version )?[>=^~]"
+                             r"|The engine \"node\""),
+    ("npm_peer_conflict", r"ERESOLVE|peer dep(endency)? conflict|Conflicting peer dependency"),
+    ("python_version_mismatch", r"requires a different Python|Requires-Python|python_requires|"
+                                r"is not supported on this version of Python|No matching distribution found for python"),
+    ("pip_build_failed", r"Failed building wheel|subprocess-exited-with-error|error: Microsoft Visual C\+\+"
+                         r"|metadata-generation-failed|legacy-install-failure"),
+    ("pip_resolve_failed", r"Could not find a version that satisfies|ResolutionImpossible|No matching distribution"),
+    ("java_version_mismatch", r"UnsupportedClassVersionError|invalid target release|release version \d+ not supported"
+                              r"|requires Java \d+"),
+    ("dotnet_sdk_mismatch", r"NETSDK1045|does not support targeting \.NET|compatible \.NET SDK was not found"
+                            r"|A compatible installed \.NET"),
+    ("missing_toolchain", r"is not recognized as an internal or external command|command not found"
+                          r"|komutu bulunamadı|not found in PATH|No such file or directory: '(npm|node|go|cargo|java|mvn|dotnet|ruby|bundle|php|composer)'"),
+    ("db_unreachable", r"ECONNREFUSED [^\n]*:(5432|3306|27017|6379)|could not connect to server|connection to server at"
+                       r"|MongooseServerSelectionError|MongoNetworkError|OperationalError|Can't connect to MySQL"
+                       r"|Connection refused[^\n]*(postgres|mysql|mongo|redis)|SQLSTATE"),
+    ("missing_env_or_secret", r"KeyError: '[A-Z][A-Z0-9_]+'|environment variable[^\n]*(not set|missing|required|undefined)"
+                              r"|Missing (required )?(env|environment)|API[_ ]?KEY[^\n]*(not|missing|required|undefined)"
+                              r"|ValidationError[^\n]*\n?[^\n]*Field required|must be (set|provided)|Invalid `?(supabase|firebase)"),
+    ("port_in_use", r"EADDRINUSE|address already in use|Only one usage of each socket address"),
+    ("module_not_found", r"ModuleNotFoundError|Cannot find module|ImportError|Module not found|cannot find package"),
+    ("build_failed", r"error TS\d+|Build failed|compilation failed|error\[E\d+\]|BUILD FAILURE|Failed to compile"
+                     r"|SyntaxError|go: build|undefined: |npm ERR! code ELIFECYCLE"),
+    ("install_failed", r"npm ERR!|ERR_PNPM|error An unexpected error occurred|Bundler::|composer[^\n]*(error|failed)"),
+]]
+
+GENERIC_BY_STAGE = {
+    "detect": "detect_error",
+    "install": "install_other",
+    "start": "start_other",
+    "health": "no_health_response",
+}
+
+
+def classify_log(lines: list[str], stage: Optional[str]) -> str:
+    """Gunluk satirlarindan sinif. Son satirlar once taranir: en son hata kok nedene en yakindir."""
+    text = "\n".join(lines[-250:])
+    for name, pattern in PATTERNS:
+        if pattern.search(text):
+            return name
+    return GENERIC_BY_STAGE.get(stage or "", "unclassified")

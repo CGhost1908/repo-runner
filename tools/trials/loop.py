@@ -1,0 +1,420 @@
+"""Gozetimsiz deneme dongusu: dondurulmus orneklemdeki repolari Repo Runner API'si uzerinden sirayla dener.
+
+Her repo icin: /detect (sig klon + algilama) -> kapsam kontrolu -> kapsam iciyse /run -> saglik kontrolu
+-> /stop -> temizlik. Sonuc results.jsonl'e tek satir olarak eklenir (asama, hata sinifi, sureler, commit).
+
+- Dongu kendi backend'ini ayri bir portta ve ayri bir calisma klasorunde baslatir (kullanicinin
+  projelerine karismaz). Depodaki HEAD degisince (yeni bir duzeltme commit'lenince) backend yeniden
+  baslatilir; boylece her sonuc hangi kodla alindigini (commit) tasir.
+- queue.txt'deki repolar (dogrulama icin yeniden denenecekler) orneklemden once islenir.
+- Bos bellek ve disk esiklerin altina inerse beklenir/temizlenir. STOP dosyasi gorulunce dongu biter.
+
+Kullanim: uv run python -m tools.trials.loop [--workers 2]
+"""
+import argparse
+import ctypes
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from pathlib import Path
+from typing import Any, Optional
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from backend.services.scope import OUT_OF_SCOPE_REASONS  # noqa: E402
+from tools.trials.classify import classify_log  # noqa: E402
+
+DATA = ROOT / "docs" / "trial-runs"
+HOME = Path.home() / ".repo-runner"
+WORKSPACE = HOME / "trial-ws"
+LOG_DIR = HOME / "trial-logs"
+API_PORT = 7199
+DETECT_TIMEOUT_S = 420
+RUN_TIMEOUT_S = 720
+POLL_S = 3
+MIN_FREE_RAM_GB = 1.3
+MIN_FREE_DISK_GB = 8
+KEEP_FAILED_CLONES = 20
+RESTART_EVERY = 40
+LOG_TAIL = 60
+UNKNOWN_FW = {"", "unknown", "generic_http"}
+STATUS_STAGE = {"cloning": "detect", "analyzing": "detect", "installing": "install", "running": "start"}
+
+
+# ---------------------------------------------------------------- saf yardimcilar (test edilir)
+
+def scope_verdict(detect: dict) -> tuple[str, Optional[str]]:
+    """/detect yanitindan: ('out_of_scope', fw) | ('unknown', fw) | ('in_scope', fw)."""
+    fw = detect.get("framework") or ""
+    if fw in OUT_OF_SCOPE_REASONS:
+        return "out_of_scope", fw
+    services = detect.get("services") or []
+    has_cmd = bool(detect.get("run_command")) or any(s.get("run_command") for s in services if isinstance(s, dict))
+    if fw in UNKNOWN_FW or not has_cmd:
+        return "unknown", fw or None
+    return "in_scope", fw
+
+
+def stage_of(statuses: list[str], timed_out: bool) -> str:
+    """Gorulen son durumdan basarisizligin asamasi. Calisirken zaman asimi = saglik yaniti yok."""
+    last = next((s for s in reversed(statuses) if s in STATUS_STAGE), "cloning")
+    stage = STATUS_STAGE[last]
+    if timed_out and stage == "start":
+        return "health"
+    return stage
+
+
+def failure_class(logs: list[str], stage: str, timed_out: bool) -> str:
+    cls = classify_log(logs, stage)
+    if timed_out and cls in ("install_other", "start_other", "no_health_response"):
+        return f"timeout_{stage}"
+    return cls
+
+
+def done_keys(results_path: Path) -> set[str]:
+    """Orneklemden daha once denenmis repolar (yeniden deneme kayitlari sayilmaz)."""
+    keys: set[str] = set()
+    if not results_path.exists():
+        return keys
+    for line in results_path.read_text(encoding="utf-8").splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("source") == "sample":
+            keys.add(rec["repo"].lower())
+    return keys
+
+
+def pop_queue(queue_path: Path) -> Optional[str]:
+    if not queue_path.exists():
+        return None
+    lines = [ln.strip() for ln in queue_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    if not lines:
+        return None
+    queue_path.write_text("\n".join(lines[1:]) + ("\n" if lines[1:] else ""), encoding="utf-8")
+    return lines[0]
+
+
+# ---------------------------------------------------------------- ortam
+
+class _MemStatus(ctypes.Structure):
+    _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+
+def free_ram_gb() -> float:
+    if os.name != "nt":
+        return 99.0
+    st = _MemStatus()
+    st.dwLength = ctypes.sizeof(_MemStatus)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
+    return st.ullAvailPhys / 2**30
+
+
+def free_disk_gb() -> float:
+    return shutil.disk_usage(HOME).free / 2**30
+
+
+def git_head() -> str:
+    out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True,
+                         stdin=subprocess.DEVNULL, check=False)
+    return out.stdout.strip() or "unknown"
+
+
+def _rm_readonly(func, path, _exc):
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def remove_tree(path: Path) -> None:
+    if path.exists() and WORKSPACE in path.parents:
+        shutil.rmtree(path, onerror=_rm_readonly)
+
+
+def kill_tree(pid: int) -> None:
+    subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, stdin=subprocess.DEVNULL,
+                   check=False)
+
+
+def remove_trial_containers() -> None:
+    if not shutil.which("docker"):
+        return
+    try:
+        ids = subprocess.run(["docker", "ps", "-aq", "--filter", "name=rr_"], capture_output=True, text=True,
+                             timeout=30, stdin=subprocess.DEVNULL, check=False).stdout.split()
+        if ids:
+            subprocess.run(["docker", "rm", "-f", *ids], capture_output=True, timeout=120,
+                           stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def log(msg: str) -> None:
+    line = f"{time.strftime('%m-%d %H:%M:%S')} {msg}"
+    print(line, flush=True)
+    with (LOG_DIR / "loop.log").open("a", encoding="utf-8") as fh:
+        fh.write(line + "\n")
+
+
+# ---------------------------------------------------------------- backend
+
+class Backend:
+    def __init__(self) -> None:
+        self.proc: Optional[subprocess.Popen] = None
+        self.commit = ""
+        self.served = 0
+
+    def start(self) -> None:
+        self.stop()
+        env = {**os.environ, "REPO_RUNNER_WORKSPACE_DIR": str(WORKSPACE), "PYTHONIOENCODING": "utf-8"}
+        out = (LOG_DIR / "backend.log").open("a", encoding="utf-8")
+        self.commit = git_head()
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", str(API_PORT)],
+            cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for _ in range(60):
+            if self.healthy():
+                self.served = 0
+                log(f"backend hazir (commit {self.commit}, pid {self.proc.pid})")
+                return
+            time.sleep(1)
+        raise RuntimeError("backend 60 sn icinde ayaga kalkmadi")
+
+    def healthy(self) -> bool:
+        try:
+            return httpx.get(f"http://127.0.0.1:{API_PORT}/api/health", timeout=5).status_code == 200
+        except httpx.HTTPError:
+            return False
+
+    def stop(self) -> None:
+        if self.proc and self.proc.poll() is None:
+            kill_tree(self.proc.pid)
+        self.proc = None
+        remove_trial_containers()
+
+
+# ---------------------------------------------------------------- tek repo denemesi
+
+class Trial:
+    def __init__(self, client: httpx.Client, port: int, commit: str) -> None:
+        self.c = client
+        self.port = port
+        self.commit = commit
+
+    def run(self, item: dict, source: str) -> dict[str, Any]:
+        url = item["url"]
+        rec: dict[str, Any] = {
+            "repo": item["full_name"], "source": source, "commit": self.commit, "at": time.time(),
+            "topic": item.get("topic"), "ecosystem": item.get("ecosystem"), "stars": item.get("stars"),
+            "stars_bin": item.get("stars_bin"),
+        }
+        t0 = time.monotonic()
+        try:
+            resp = self.c.post("/detect", json={"repo_url": url, "port": self.port}, timeout=DETECT_TIMEOUT_S)
+        except httpx.HTTPError as exc:
+            return {**rec, "verdict": "error", "stage": "detect", "class": classify_log([str(exc)], "detect"),
+                    "detail": str(exc)[:300], "detect_s": round(time.monotonic() - t0, 1)}
+        rec["detect_s"] = round(time.monotonic() - t0, 1)
+        if resp.status_code != 200:
+            detail = resp.text[:500]
+            return {**rec, "verdict": "error", "stage": "detect", "class": classify_log([detail], "detect"),
+                    "detail": detail}
+        det = resp.json()
+        rec.update(framework=det.get("framework"), run_command=det.get("run_command"),
+                   install_command=det.get("install_command"), path=det.get("path"),
+                   services=len(det.get("services") or []))
+        verdict, _ = scope_verdict(det)
+        if verdict != "in_scope":
+            return {**rec, "verdict": verdict}
+        return self._run(rec, url, det)
+
+    def _run(self, rec: dict, url: str, det: dict) -> dict[str, Any]:
+        t0 = time.monotonic()
+        body = {"repo_url": url, "port": self.port, "services": det.get("services") or None}
+        try:
+            rid = self.c.post("/run", json=body, timeout=60).json()["run_id"]
+        except (httpx.HTTPError, KeyError, ValueError) as exc:
+            return {**rec, "verdict": "error", "stage": "start", "class": "api_error", "detail": str(exc)[:300]}
+        statuses: list[str] = []
+        st: dict = {}
+        timed_out = True
+        while time.monotonic() - t0 < RUN_TIMEOUT_S:
+            time.sleep(POLL_S)
+            try:
+                st = self.c.get(f"/status/{rid}", timeout=30).json()
+            except (httpx.HTTPError, ValueError):
+                continue
+            s = str(st.get("status") or "")
+            if not statuses or statuses[-1] != s:
+                statuses.append(s)
+            if st.get("is_healthy") or s in ("failed", "stopped"):
+                timed_out = False
+                break
+        logs = [str(x) for x in st.get("logs") or []]
+        try:
+            self.c.post(f"/stop/{rid}", timeout=60)
+        except httpx.HTTPError:
+            pass
+        rec["run_s"] = round(time.monotonic() - t0, 1)
+        rec["statuses"] = statuses
+        rec["final_framework"] = st.get("framework")
+        self._save_log(rec, logs)
+        if st.get("is_healthy") and st.get("framework") != "generic_http":
+            return {**rec, "verdict": "success", "is_desktop": bool(st.get("is_desktop"))}
+        stage = stage_of(statuses, timed_out)
+        return {**rec, "verdict": "fail", "stage": stage, "timed_out": timed_out,
+                "class": failure_class(logs, stage, timed_out),
+                "log_tail": [ln[:300] for ln in logs[-LOG_TAIL:]]}
+
+    def _save_log(self, rec: dict, logs: list[str]) -> None:
+        name = rec["repo"].replace("/", "__") + f"__{rec['commit']}.log"
+        (LOG_DIR / name).write_text("\n".join(logs), encoding="utf-8", errors="replace")
+
+
+# ---------------------------------------------------------------- ana dongu
+
+class Loop:
+    def __init__(self, workers: int, sample: Path, results: Path, queue: Path) -> None:
+        self.workers = workers
+        self.sample = [json.loads(ln) for ln in sample.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        self.by_name = {r["full_name"].lower(): r for r in self.sample}
+        self.results = results
+        self.queue = queue
+        self.stop_file = results.parent / "STOP"
+        self.backend = Backend()
+        self.lock = threading.Lock()
+        self.failed_clones: list[Path] = []
+
+    def next_item(self, busy: set[str]) -> Optional[tuple[dict, str]]:
+        while (name := pop_queue(self.queue)) is not None:
+            item = self.by_name.get(name.lower()) or {"full_name": name, "url": f"https://github.com/{name}"}
+            if name.lower() not in busy:
+                return item, "rerun"
+        done = done_keys(self.results) | busy
+        for item in self.sample:
+            if item["full_name"].lower() not in done:
+                return item, "sample"
+        return None
+
+    def record(self, rec: dict) -> None:
+        with self.lock:
+            with self.results.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        path = Path(rec["path"]) if rec.get("path") else None
+        if path and rec.get("verdict") in ("fail", "error"):
+            self.failed_clones.append(path)
+            while len(self.failed_clones) > KEEP_FAILED_CLONES:
+                self._remove(self.failed_clones.pop(0))
+        elif path:
+            self._remove(path)
+        log(f"{rec['repo']}: {rec.get('verdict')} {rec.get('stage') or ''} {rec.get('class') or ''} "
+            f"fw={rec.get('framework')} {rec.get('run_s', rec.get('detect_s'))}s")
+
+    def _remove(self, path: Path) -> None:
+        try:
+            remove_tree(path)
+        except OSError as exc:
+            log(f"silinemedi {path}: {exc}")
+
+    def gates(self) -> None:
+        if free_disk_gb() < MIN_FREE_DISK_GB:
+            log(f"disk az ({free_disk_gb():.1f} GB): basarisiz klonlar siliniyor")
+            while self.failed_clones:
+                self._remove(self.failed_clones.pop(0))
+        waited = 0
+        while free_ram_gb() < MIN_FREE_RAM_GB:
+            if waited == 0:
+                log(f"bellek az ({free_ram_gb():.2f} GB): bekleniyor")
+            time.sleep(30)
+            waited += 30
+            if waited >= 600:
+                raise MemoryError("bellek 10 dk boyunca esigin altinda")
+
+    def run_forever(self) -> None:
+        self.backend.start()
+        client = httpx.Client(base_url=f"http://127.0.0.1:{API_PORT}/api")
+        pool = ThreadPoolExecutor(max_workers=self.workers)
+        running: dict[Future, tuple[str, int]] = {}
+        free_ports = [8301 + i * 7 for i in range(self.workers)]
+        while True:
+            restart = (git_head() != self.backend.commit or self.backend.served >= RESTART_EVERY
+                       or not self.backend.healthy())
+            stopping = self.stop_file.exists()
+            if (restart or stopping) and running:
+                self._collect(wait(running, return_when=FIRST_COMPLETED).done, running, free_ports)
+                continue
+            if stopping:
+                log("STOP dosyasi goruldu; dongu bitiyor")
+                break
+            if restart:
+                log("backend yeniden baslatiliyor")
+                self.backend.start()
+            if len(running) < self.workers:
+                try:
+                    self.gates()
+                except MemoryError as exc:
+                    log(f"{exc}; backend ve deneme surecleri kapatilip yeniden baslatiliyor")
+                    if running:
+                        self._collect(wait(running).done, running, free_ports)
+                    self.backend.start()
+                    continue
+                nxt = self.next_item({name for name, _ in running.values()})
+                if nxt is None and not running:
+                    log("orneklem bitti")
+                    break
+                if nxt is not None:
+                    item, source = nxt
+                    port = free_ports.pop()
+                    trial = Trial(client, port, self.backend.commit)
+                    running[pool.submit(trial.run, item, source)] = (item["full_name"].lower(), port)
+                    self.backend.served += 1
+                    continue
+            self._collect(wait(running, return_when=FIRST_COMPLETED).done, running, free_ports)
+        pool.shutdown(wait=True)
+        self.backend.stop()
+
+    def _collect(self, done, running: dict, free_ports: list[int]) -> None:
+        for fut in done:
+            name, port = running.pop(fut)
+            free_ports.append(port)
+            try:
+                self.record(fut.result())
+            except Exception as exc:  # noqa: BLE001 - tek repo hatasi donguyu durdurmaz
+                log(f"{name}: deneme istisnasi {exc!r}")
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--sample", type=Path, default=DATA / "sample-v1.jsonl")
+    ap.add_argument("--results", type=Path, default=DATA / "results.jsonl")
+    ap.add_argument("--queue", type=Path, default=DATA / "queue.txt")
+    a = ap.parse_args(argv)
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    WORKSPACE.mkdir(parents=True, exist_ok=True)
+    loop = Loop(a.workers, a.sample, a.results, a.queue)
+    try:
+        loop.run_forever()
+    finally:
+        loop.backend.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

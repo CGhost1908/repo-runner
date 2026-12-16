@@ -1,0 +1,93 @@
+"""tools/trials: orneklem, siniflandirici, dongu yardimcilari ve rapor icin birim testleri (ag/surec yok)."""
+import json
+
+from tools.trials import classify, loop, report, sample
+
+
+def test_build_query_has_scope_filters():
+    q = sample.build_query("fastapi", "5..50", "2025-06-01")
+    assert "topic:fastapi" in q and "stars:5..50" in q and "fork:false" in q and "archived:false" in q
+
+
+def test_keep_drops_lists_and_library_topics():
+    assert not sample.keep({"full_name": "x/awesome-fastapi", "topics": []})
+    assert not sample.keep({"full_name": "x/y", "topics": ["fastapi", "library"]})
+    assert not sample.keep({"full_name": "x/y", "is_template": True})
+    assert sample.keep({"full_name": "x/shop-api", "description": "a shop", "topics": ["fastapi"]})
+
+
+def test_interleave_alternates_topics_and_dedupes():
+    a = [{"full_name": "a/1"}, {"full_name": "a/2"}]
+    b = [{"full_name": "b/1"}, {"full_name": "A/1"}]
+    assert [r["full_name"] for r in sample.interleave([a, b])] == ["a/1", "b/1", "a/2"]
+
+
+def test_classify_specific_before_generic():
+    logs = ["npm ERR! code ERESOLVE", "npm ERR! ERESOLVE unable to resolve dependency tree"]
+    assert classify.classify_log(logs, "install") == "npm_peer_conflict"
+
+
+def test_classify_env_secret_and_db():
+    assert classify.classify_log(["KeyError: 'OPENAI_API_KEY'"], "start") == "missing_env_or_secret"
+    assert classify.classify_log(["Error: connect ECONNREFUSED 127.0.0.1:5432"], "start") == "db_unreachable"
+
+
+def test_classify_falls_back_to_stage():
+    assert classify.classify_log(["something odd"], "install") == "install_other"
+    assert classify.classify_log([], None) == "unclassified"
+
+
+def test_scope_verdict():
+    assert loop.scope_verdict({"framework": "cli"}) == ("out_of_scope", "cli")
+    assert loop.scope_verdict({"framework": "fastapi", "run_command": None, "services": []})[0] == "unknown"
+    assert loop.scope_verdict({"framework": "unknown", "run_command": "x"})[0] == "unknown"
+    assert loop.scope_verdict({"framework": "node", "services": [{"run_command": "npm start"}]}) == ("in_scope", "node")
+
+
+def test_stage_of_and_timeouts():
+    assert loop.stage_of(["cloning", "installing", "failed"], False) == "install"
+    assert loop.stage_of(["installing", "running"], True) == "health"
+    assert loop.stage_of(["installing", "running", "failed"], False) == "start"
+    assert loop.failure_class(["nothing"], "install", True) == "timeout_install"
+    assert loop.failure_class(["EADDRINUSE"], "start", True) == "port_in_use"
+
+
+def test_done_keys_counts_only_sample_records(tmp_path):
+    p = tmp_path / "r.jsonl"
+    p.write_text("\n".join(json.dumps(r) for r in [
+        {"repo": "A/b", "source": "sample"}, {"repo": "c/d", "source": "rerun"}]) + "\nnot json\n", encoding="utf-8")
+    assert loop.done_keys(p) == {"a/b"}
+    assert loop.done_keys(tmp_path / "missing.jsonl") == set()
+
+
+def test_pop_queue_fifo(tmp_path):
+    q = tmp_path / "q.txt"
+    q.write_text("a/b\n\nc/d\n", encoding="utf-8")
+    assert loop.pop_queue(q) == "a/b"
+    assert loop.pop_queue(q) == "c/d"
+    assert loop.pop_queue(q) is None
+    assert loop.pop_queue(tmp_path / "none.txt") is None
+
+
+def _recs():
+    return [
+        {"repo": "a/web", "source": "sample", "commit": "c1", "verdict": "fail", "stage": "install",
+         "log_tail": ["npm ERR! ERESOLVE"], "ecosystem": "node", "framework": "node", "at": 1, "run_s": 10},
+        {"repo": "b/api", "source": "sample", "commit": "c1", "verdict": "success", "ecosystem": "python",
+         "framework": "fastapi", "at": 2, "run_s": 20},
+        {"repo": "c/tool", "source": "sample", "commit": "c1", "verdict": "out_of_scope", "framework": "cli", "at": 3},
+        {"repo": "a/web", "source": "rerun", "commit": "c2", "verdict": "success", "ecosystem": "node",
+         "framework": "node", "at": 4, "run_s": 30},
+    ]
+
+
+def test_report_latest_vs_first_and_classes(tmp_path):
+    p = tmp_path / "r.jsonl"
+    p.write_text("\n".join(json.dumps(r) for r in _recs()), encoding="utf-8")
+    recs = report.load(p)
+    assert recs[0]["class"] == "npm_peer_conflict"
+    s = report.summary(recs)
+    assert (s["repos"], s["tried"], s["success"], s["rate"]) == (3, 2, 2, "100.0%")
+    text = report.render(recs)
+    assert "50.0% (1/2)" in text  # ilk deneme
+    assert "| c2 | 1 | 1 | 100.0% |" in text
