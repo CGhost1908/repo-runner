@@ -85,6 +85,15 @@ def _extract_workspace_targets(cmd: str) -> list[str]:
     return targets
 
 
+def _script_tool(script: str) -> Optional[str]:
+    """Betigin cagirdigi ilk arac adi: 'cross-env X=1 next dev' -> 'next'; ortam atamalari ve sarmalayicilar atlanir."""
+    for tok in re.split(r"\s+", script.split("&&")[0].strip()):
+        if not tok or "=" in tok or tok in ("cross-env", "dotenv", "env", "npx", "pnpm", "exec", "--", "bunx"):
+            continue
+        return tok.rsplit("/", 1)[-1].lower()
+    return None
+
+
 _RUN_SCRIPTS = ("dev", "start", "serve")
 _APP_DIR_PREF = ("web", "app", "frontend", "front", "client", "site", "www", "website", "server", "api", "backend")
 _NON_APP_HINTS = ("sdk", "lib", "shared", "common", "utils", "util", "types", "config", "eslint", "tsconfig", "ui",
@@ -433,6 +442,13 @@ class NodeInspectMixin:
 
         is_vite = "vite" in dep_keys or "vite" in dev_script
         is_next = "next" in dep_keys or "next" in dev_script
+        # Fix #126: dev betiginin cagirdigi arac bagimlilik listesinden onceliklidir (klinux/gocdnext: vite yalniz
+        # vitest icin devDependency, dev = 'next dev'; vite dali Next'e gecersiz --host bayragi veriyordu).
+        dev_tool = _script_tool(dev_script)
+        if dev_tool == "next":
+            is_vite = False
+        elif dev_tool == "vite":
+            is_next = False
         is_cra = "react-scripts" in dep_keys
         is_vue = "@vue/cli-service" in dep_keys or "vue" in dep_keys
         is_astro = "astro" in dep_keys
