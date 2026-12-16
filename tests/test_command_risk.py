@@ -34,6 +34,19 @@ def test_ordinary_repo_commands_pass(cmd):
     assert cr.assess([cmd]) == []
 
 
+@pytest.mark.parametrize("cmd", [
+    'docker run --rm -p 8000:8000 -v "C:/x:/app" -w /app ruby:3 sh -c "gem install sinatra puma rackup && ruby app.rb"',
+    'PORT=8000 docker run --rm -w /app rust:1 sh -c "cargo install --path . && app"',
+    'docker run --rm node:22 sh -c "npm i -g pnpm && pnpm dev"',
+])
+def test_commands_inside_containers_are_not_host_risks(cmd):
+    assert cr.assess([cmd]) == []
+
+
+def test_container_with_host_access_is_still_risky():
+    assert [r["rule"] for r in cr.assess(["docker run --privileged img sh -c 'gem install x'"])] == ["docker_privileged"]
+
+
 def test_fingerprint_ignores_order_blanks_and_whitespace():
     assert cr.fingerprint(["a", " b ", None, ""]) == cr.fingerprint(["b", "a"])
     assert cr.fingerprint(["a"]) != cr.fingerprint(["a", "b"])

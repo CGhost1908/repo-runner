@@ -39,14 +39,27 @@ RULES: list[tuple[str, str, re.Pattern[str]]] = [(k, n, re.compile(p, re.IGNOREC
 ]]
 
 
+_CONTAINER_CMD = re.compile(r"^\s*(PORT=\S+\s+)?docker\s+run\b", re.IGNORECASE)
+# Konteyner icinde calisan komut ana makineyi degistirmez; yalniz konteynere ana makine erisimi acan bayraklar riskli.
+_CONTAINER_RULES = {"docker_privileged"}
+
+
 def assess(commands: Iterable[Optional[str]]) -> list[dict]:
-    """Her riskli komut icin bir kayit: {"command", "rule", "reason"}. Riskli komut yoksa bos liste."""
+    """Her riskli komut icin bir kayit: {"command", "rule", "reason"}. Riskli komut yoksa bos liste.
+
+    `docker run ... sh -c "gem install ..."` gibi konteyner komutlarinda ic komutlar degerlendirilmez
+    (Repo Runner'in resmi arac imajlari icinde kurulum yapmasi beklenen davranistir); yalniz
+    --privileged, docker.sock ve ana makine ag/PID paylasimi gibi bayraklar riskli sayilir.
+    """
     risks: list[dict] = []
     for cmd in commands:
         text = (cmd or "").strip()
         if not text:
             continue
+        in_container = bool(_CONTAINER_CMD.match(text))
         for rule, reason, pattern in RULES:
+            if in_container and rule not in _CONTAINER_RULES:
+                continue
             if pattern.search(text):
                 risks.append({"command": text, "rule": rule, "reason": reason})
     return risks
