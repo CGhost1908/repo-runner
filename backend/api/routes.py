@@ -459,6 +459,15 @@ async def _health_with_port_discovery(
     """Health-check the requested port; if the app bound a different one (hardcoded :8080 etc.), find and use it."""
     if await process_runner.check_health(port, timeout_seconds=timeout, run_id=run_id):
         return True, port
+    server_error = getattr(process_runner, "server_error", None)  # sahte calistiricilarda olmayabilir
+    if server_error and server_error(run_id):  # Fix #131: port dogru, uygulama hata veriyor; port aramasi gereksiz
+        log(f"[ERROR] Sunucu :{port} portunda ayakta ama isteklere HTTP 500 dönüyor: uygulama hatası "
+            f"(eksik veritabanı/şema, ulaşılamayan servis vb.; yukarıdaki günlüğe bakın). / The server is up on "
+            f":{port} but answers HTTP 500: application error.")
+        base_id = run_id.split(":", 1)[0]  # cok servisli calistirmada anahtar "<run_id>:<servis>"
+        if base_id in active_runs:
+            active_runs[base_id]["app_error"] = "http_500"
+        return False, port
     found = await asyncio.to_thread(process_runner.discover_listening_ports, run_id)
     for alt in (p for p in found if p != port):
         if await process_runner.check_health(alt, timeout_seconds=4.0, run_id=run_id):

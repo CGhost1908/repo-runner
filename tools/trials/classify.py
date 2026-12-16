@@ -60,6 +60,7 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
     ("build_failed", r"error TS\d+|Build failed|compilation failed|error\[E\d+\]|BUILD FAILURE|Failed to compile"
                      r"|SyntaxError|go: build|undefined: |npm ERR! code ELIFECYCLE"),
     ("install_failed", r"npm ERR!|ERR_PNPM|error An unexpected error occurred|Bundler::|composer[^\n]*(error|failed)"),
+    ("server_error_5xx", r"ayakta ama isteklere HTTP 500|answers HTTP 500: application error"),
 ]]
 
 GENERIC_BY_STAGE = {

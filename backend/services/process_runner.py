@@ -48,11 +48,17 @@ def shell_refusal_message(chars: list[str]) -> str:
     return f"Güvenlik: komut kabuk karakteri içeriyor ({' '.join(_shim_char_label(c) for c in chars)})"
 
 
+# Fix #131: sunucu ayakta ama her istege 500 donuyorsa (eksik sema, ulasilamayan Redis) zaman asimini beklemek
+# yerine bu sureden sonra saglik kontrolu biter. 502/503/504 baslangic/vekil durumlari oldugundan sayilmaz.
+SERVER_ERROR_GRACE_S = 120.0
+
+
 class ProcessRunner:
     def __init__(self):
         self._processes: dict[str, subprocess.Popen] = {}
         self._pid_details_cache: dict[int, dict] = {}
         self._containers: dict[str, list[str]] = {}  # run key -> docker containers to remove on stop
+        self._server_errors: dict[str, int] = {}  # Fix #131: run key -> sunucunun israrla dondurdugu HTTP 5xx
 
     def _descendant_pids(self, root_pid: int) -> set[int]:
         """root_pid plus every process spawned beneath it (npm -> node, cargo -> app.exe, ...)."""
@@ -437,6 +443,10 @@ class ProcessRunner:
         # Give process a tiny moment to start or fail on invalid args
         await asyncio.sleep(0.4)
 
+        first_500: Optional[float] = None  # Fix #131: kesintisiz HTTP 500 serisinin baslangici
+        last_status: Optional[int] = None
+        if run_id:
+            self._server_errors.pop(run_id, None)
         async with httpx.AsyncClient() as client:
             while (loop.time() - start_time) < timeout_seconds:
                 if run_id and run_id in self._processes:
@@ -445,12 +455,27 @@ class ProcessRunner:
                 for url in urls:
                     try:
                         res = await client.get(url, timeout=0.5)
+                        last_status = res.status_code
                         if 200 <= res.status_code < 500:
                             if run_id and run_id in self._processes:
                                 if self._processes[run_id].poll() is not None:
                                     return False
                             return True
+                        if res.status_code == 500:
+                            first_500 = first_500 if first_500 is not None else loop.time()
+                            if loop.time() - first_500 >= SERVER_ERROR_GRACE_S:
+                                break
+                        else:
+                            first_500 = None
                     except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError):
                         pass
+                if first_500 is not None and loop.time() - first_500 >= SERVER_ERROR_GRACE_S:
+                    break
                 await asyncio.sleep(0.25)
+        if run_id and last_status == 500:
+            self._server_errors[run_id] = 500
         return False
+
+    def server_error(self, run_id: str) -> Optional[int]:
+        """Fix #131: son saglik kontrolunde sunucu ayaktaydi ama israrla HTTP 500 dondu ise kodu, degilse None."""
+        return self._server_errors.get(run_id)

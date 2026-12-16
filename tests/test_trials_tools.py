@@ -71,6 +71,10 @@ def test_classify_patterns_from_night_run():
     assert c(["embed.go:10:12: pattern web/dist: no matching files found"], "start") == "missing_config_file"
     assert c(["run Composer with `--ignore-platform-req=ext-intl`"], "install") == "php_ext_missing"
     assert c(["Error: connect ECONNREFUSED 127.0.0.1:8153"], "health") == "companion_service_down"
+    srv = "[ERROR] Sunucu :8301 portunda ayakta ama isteklere HTTP 500 dönüyor: uygulama hatası"
+    assert c(["ActiveRecord::PendingMigrationError", srv], "health") == "server_error_5xx"
+    assert c(["Redis::CannotConnectError - Connection refused - connect(2) for 127.0.0.1:6379 (redis://x)", srv],
+             "health") == "db_unreachable"
     assert c(["Error: connect ECONNREFUSED 127.0.0.1:5432"], "health") == "db_unreachable"
     assert c(["Error: Failed to validate Maven distribution SHA-256, your Maven distribution might be compromised."],
              "start") == "integrity_check_failed"
