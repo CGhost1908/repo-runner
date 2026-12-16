@@ -65,14 +65,16 @@ def corepack_shim_dir(base: Optional[Path] = None) -> Optional[Path]:
     try:
         d.mkdir(parents=True, exist_ok=True)
         for tool in missing:
+            # Windows'ta npm betikleri Git Bash ile de calisir (posix_script_env); bash .cmd'yi bulmaz (usetrmnl/
+            # kuroshiro: "/usr/bin/bash: pnpm: command not found"), bu yuzden uzantisiz sh shim'i de yazilir.
+            shims = [(d / tool, f'#!/bin/sh\nexec corepack {tool} "$@"\n')]
             if os.name == "nt":
-                f, body = d / f"{tool}.cmd", f"@echo off\r\ncorepack {tool} %*\r\n"
-            else:
-                f, body = d / tool, f'#!/bin/sh\nexec corepack {tool} "$@"\n'
-            if not f.is_file() or f.read_text(encoding="utf-8") != body:
-                f.write_text(body, encoding="utf-8", newline="")
-                if os.name != "nt":
-                    f.chmod(0o755)
+                shims.append((d / f"{tool}.cmd", f"@echo off\r\ncorepack {tool} %*\r\n"))
+            for f, body in shims:
+                if not f.is_file() or f.read_text(encoding="utf-8") != body:
+                    f.write_text(body, encoding="utf-8", newline="")
+                    if os.name != "nt":
+                        f.chmod(0o755)
     except OSError as exc:
         logger.warning("corepack shim klasoru hazirlanamadi: %s", exc)
         return None

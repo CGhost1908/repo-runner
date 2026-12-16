@@ -12,12 +12,12 @@ def test_shims_created_when_pnpm_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(node_pm.shutil, "which", _which({"corepack", "node"}))
     d = node_pm.corepack_shim_dir(tmp_path / "shims")
     names = sorted(p.name for p in d.iterdir())
+    assert 'exec corepack pnpm "$@"' in (d / "pnpm").read_text(encoding="utf-8")  # Git Bash / POSIX
     if os.name == "nt":
-        assert names == ["pnpm.cmd", "yarn.cmd"]
+        assert names == ["pnpm", "pnpm.cmd", "yarn", "yarn.cmd"]
         assert "corepack pnpm %*" in (d / "pnpm.cmd").read_text(encoding="utf-8")
     else:
         assert names == ["pnpm", "yarn"]
-        assert 'exec corepack pnpm "$@"' in (d / "pnpm").read_text(encoding="utf-8")
 
 
 def test_no_shims_when_tools_present_or_no_corepack(tmp_path, monkeypatch):
