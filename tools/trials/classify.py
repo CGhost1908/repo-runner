@@ -46,6 +46,8 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
                               r"|Missing (required )?(env|environment)|API[_ ]?KEY[^\n]*(not|missing|required|undefined)"
                               r"|ValidationError[^\n]*\n?[^\n]*Field required|must be (set|provided)|Invalid `?(supabase|firebase)"
                               r"|key must be \d+ bytes|secret_key_base|RAILS_MASTER_KEY|MissingKeyError"),
+    ("listens_elsewhere", r"(listening|Listening|running|Running|started|Started|serving|Serving|bound)[^\n]{0,60}"
+                          r"(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::\]):\d+|Local:\s+https?://\S+:\d+"),
     ("port_in_use", r"EADDRINUSE|address already in use|Only one usage of each socket address"),
     ("module_not_found", r"ModuleNotFoundError|Cannot find module|ImportError|Module not found|cannot find package"),
     ("build_failed", r"error TS\d+|Build failed|compilation failed|error\[E\d+\]|BUILD FAILURE|Failed to compile"

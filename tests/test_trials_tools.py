@@ -57,6 +57,12 @@ def test_classify_posix_only_before_generic_module_error():
     assert classify.classify_log(["ModuleNotFoundError: No module named 'fcntl'"], "start") == "posix_only"
 
 
+def test_classify_listens_elsewhere():
+    assert classify.classify_log(["INFO hub: Hub listening addr=127.0.0.1:8000 backend=sqlite"], "health") \
+        == "listens_elsewhere"
+    assert classify.classify_log(["  ➜  Local:   https://localhost:5174/"], "health") == "listens_elsewhere"
+
+
 def test_classify_falls_back_to_stage():
     assert classify.classify_log(["something odd"], "install") == "install_other"
     assert classify.classify_log([], None) == "unclassified"
