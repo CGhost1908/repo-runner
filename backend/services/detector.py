@@ -19,6 +19,7 @@ from backend.services.detector_langs import LanguageAnalyzeMixin, _FIX75_NOTE
 
 
 _SHELL_ONLY_BINS = frozenset({"bash", "/bin/bash", "sh", "/bin/sh", "zsh", "/bin/zsh"})
+_IMPORT_SCAN_CHARS = 300_000
 _WEB_ENTRY_CMDS = ("uvicorn", "gunicorn", "flask", "django", "streamlit", "gradio", "chainlit")
 
 
@@ -144,7 +145,9 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                 continue
             for f in sorted(d.glob("*.py")):
                 try:
-                    head = f.read_text(encoding="utf-8", errors="ignore")[:20000]
+                    # Fix #122: tek dosyalik uygulamalarda import fonksiyon icinde, dosyanin derinlerinde olabilir
+                    # (job_hunter_agent.py: 129 KB, 'import streamlit' 94. KB'ta). Sinir 20 KB -> 300 KB.
+                    head = f.read_text(encoding="utf-8", errors="ignore")[:_IMPORT_SCAN_CHARS]
                 except OSError:
                     continue
                 if any(n in head for n in needles):
@@ -621,7 +624,13 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
         package_json = repo_dir / "package.json"
         if package_json.exists():
             from backend.services.desktop_runner import is_tauri_repo
-            pkg_info = self._inspect_package_json(package_json, port)
+            from backend.services.detector_node import workspace_app_package
+            app_pkg = workspace_app_package(repo_dir)  # Fix #121: kokte calistirma betigi yok -> monorepo uygulama paketi
+            pkg_info = self._inspect_package_json(app_pkg or package_json, port)
+            svc_dir = app_pkg.parent.relative_to(repo_dir).as_posix() if app_pkg else "."
+            if app_pkg:
+                pkg_info = {**pkg_info, "note": (f"Fix #121: kök package.json'da dev/start/serve yok; "
+                                                 f"monorepo uygulama paketi '{svc_dir}' seçildi.")}
             if pkg_info.get("framework") == "desktop" or is_tauri_repo(repo_dir):
                 notes = [pkg_info["note"]] if pkg_info.get("note") else (
                     ["desktop: Tauri (src-tauri)"] if is_tauri_repo(repo_dir) else []
@@ -643,7 +652,7 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                 "role": pkg_info["role"],
                 "name": pkg_info["name"],
                 "framework": pkg_info["framework"],
-                "working_dir": ".",
+                "working_dir": svc_dir,
                 "install_command": pkg_info["install_command"],
                 "run_command": run_cmd,
                 "port": port,

@@ -85,6 +85,65 @@ def _extract_workspace_targets(cmd: str) -> list[str]:
     return targets
 
 
+_RUN_SCRIPTS = ("dev", "start", "serve")
+_APP_DIR_PREF = ("web", "app", "frontend", "front", "client", "site", "www", "website", "server", "api", "backend")
+_NON_APP_HINTS = ("sdk", "lib", "shared", "common", "utils", "util", "types", "config", "eslint", "tsconfig", "ui",
+                  "components", "core", "docs", "example", "examples", "test", "e2e", "storybook", "cli", "plugin")
+_NON_APP_PATH = {"node_modules", ".git", "example", "examples", "docs", "doc", "test", "tests", "e2e", "fixtures",
+                 "fixture", "template", "templates", "playground", "playgrounds", "sandbox", "demo", "demos", "bench"}
+_WEB_DEPS = ("next", "vite", "react-scripts", "nuxt", "@sveltejs/kit", "astro", "express", "fastify", "@nestjs/core",
+             "koa", "@angular/core", "@remix-run/dev", "gatsby", "hono")
+
+
+def _run_scripts(pkg: Path) -> tuple[dict, dict]:
+    try:
+        data = json.loads(read_text_any(pkg))
+    except (OSError, ValueError, TypeError):
+        return {}, {}
+    if not isinstance(data, dict):
+        return {}, {}
+    scripts = data.get("scripts") if isinstance(data.get("scripts"), dict) else {}
+    deps: dict = {}
+    for key in ("dependencies", "devDependencies"):
+        if isinstance(data.get(key), dict):
+            deps.update(data[key])
+    return scripts, deps
+
+
+def workspace_app_package(repo_dir: Path) -> Optional[Path]:
+    """Fix #121: kok package.json'da dev/start/serve yoksa monorepo icindeki uygulama paketini secer.
+
+    pnpm/npm workspace kokleri cogu zaman yalniz bicimlendirme/denetim betikleri tasir; 'pnpm run dev' kokte
+    'Missing script' verir. Aday: workspace paketleri ve yaygin uygulama klasorleri. Calistirma betigi olmayan
+    ve kutuphane gorunumlu paketler elenir; klasor adi tercihi ve web catisi bagimliligi puanlanir.
+    """
+    root_scripts, _ = _run_scripts(repo_dir / "package.json")
+    if any(k in root_scripts for k in _RUN_SCRIPTS):
+        return None
+    cands = list(_workspace_package_jsons(repo_dir))
+    for sub in _APP_DIR_PREF:
+        pkg = repo_dir / sub / "package.json"
+        if pkg.is_file() and pkg not in cands:
+            cands.append(pkg)
+    best: Optional[tuple[tuple, Path]] = None
+    for pkg in cands:
+        scripts, deps = _run_scripts(pkg)
+        if not any(k in scripts for k in _RUN_SCRIPTS):
+            continue
+        rel_parts = [x.lower() for x in pkg.relative_to(repo_dir).parts[:-1]]
+        if any(x in _NON_APP_PATH for x in rel_parts):
+            continue
+        name = pkg.parent.name.lower()
+        if any(h == name or name.startswith(h + "-") or name.endswith("-" + h) for h in _NON_APP_HINTS):
+            continue
+        pref = _APP_DIR_PREF.index(name) if name in _APP_DIR_PREF else len(_APP_DIR_PREF)
+        web = 0 if any(d in deps for d in _WEB_DEPS) else 1
+        key = (web, pref, len(pkg.relative_to(repo_dir).parts), pkg.parent.as_posix())
+        if best is None or key < best[0]:
+            best = (key, pkg)
+    return best[1] if best else None
+
+
 def _workspace_package_jsons(repo_dir: Path) -> list[Path]:
     """pnpm-workspace.yaml, package.json workspaces ve apps/*/packages/* altindaki package.json'lari toplar."""
     patterns: list[str] = ["apps/*", "packages/*"]
