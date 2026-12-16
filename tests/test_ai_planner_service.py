@@ -227,12 +227,47 @@ def test_command_port_and_decision_logs_consistency(tmp_path):
     assert any("[AI Warning]" in line and "public/" in line for line in static_logs)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ai_planner.py:33 leaves spaces in target_proj unquoted inside run_command (--project ...), unlike install_command",
-)
 def test_dotnet_csproj_with_spaces_quotes_run_command_project_path(tmp_path):
     _write_files(tmp_path, {"src/My App/My App.csproj": "<Project Sdk=\"Microsoft.NET.Sdk.Web\"/>"})
     info, _ = AIPlanner().plan(tmp_path, port=8000)
     assert info.install_command == 'dotnet build "src/My App/My App.csproj"'
     assert '--project "src/My App/My App.csproj"' in info.run_command
+
+
+# --- 8. Fix #114: bosluklu .csproj yolunun run_command icinde tirnaklanmasi -------------------------
+
+def test_dotnet_csproj_without_spaces_run_command_has_no_quotes(tmp_path):
+    _write_files(tmp_path, {"src/WebApp/WebApp.csproj": "<Project Sdk=\"Microsoft.NET.Sdk.Web\"/>"})
+    info, _ = AIPlanner().plan(tmp_path, port=8000)
+    assert info.run_command == (
+        "dotnet run --project src/WebApp/WebApp.csproj --no-launch-profile --urls http://0.0.0.0:8000"
+    )
+    assert '"' not in info.run_command and "'" not in info.run_command
+    assert info.entrypoint == "src/WebApp/WebApp.csproj"
+
+
+def test_dotnet_csproj_with_spaces_run_command_splits_into_correct_argv(tmp_path):
+    import shlex
+
+    _write_files(tmp_path, {"src/My App/My App.csproj": "<Project Sdk=\"Microsoft.NET.Sdk.Web\"/>"})
+    info, _ = AIPlanner().plan(tmp_path, port=5005)
+    assert info.run_command == (
+        'dotnet run --project "src/My App/My App.csproj" --no-launch-profile --urls http://0.0.0.0:5005'
+    )
+    argv = shlex.split(info.run_command, posix=True)
+    assert argv == [
+        "dotnet", "run", "--project", "src/My App/My App.csproj",
+        "--no-launch-profile", "--urls", "http://0.0.0.0:5005",
+    ]
+    assert argv[argv.index("--project") + 1] == "src/My App/My App.csproj"
+    assert info.entrypoint == "src/My App/My App.csproj"
+
+
+def test_dotnet_sln_only_run_command_has_no_project_flag(tmp_path):
+    _write_files(tmp_path, {"My Solution.sln": ""})
+    info, _ = AIPlanner().plan(tmp_path, port=8000)
+    assert info.framework == "dotnet"
+    assert "--project" not in info.run_command
+    assert info.run_command == "dotnet run --no-launch-profile --urls http://0.0.0.0:8000"
+    assert info.install_command == "dotnet build"
+    assert info.entrypoint == "."

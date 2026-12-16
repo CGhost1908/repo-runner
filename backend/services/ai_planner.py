@@ -29,8 +29,9 @@ class AIPlanner:
             target_proj = csproj_files[0].relative_to(repo_dir).as_posix() if csproj_files else "."
             decision_logs.append(f"✨ [AI Diagnosis] .NET / ASP.NET Core project detected ({target_proj}).")
             decision_logs.append(f"💡 [AI Decision] Building and launching via dotnet CLI on port {port}.")
+            proj_arg = f'"{target_proj}"' if any(c.isspace() for c in target_proj) else target_proj
             run_cmd = (
-                f"dotnet run --project {target_proj} --no-launch-profile --urls http://0.0.0.0:{port}"
+                f"dotnet run --project {proj_arg} --no-launch-profile --urls http://0.0.0.0:{port}"
                 if target_proj != "."
                 else f"dotnet run --no-launch-profile --urls http://0.0.0.0:{port}"
             )
