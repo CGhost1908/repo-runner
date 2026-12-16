@@ -33,7 +33,7 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
     ("missing_config_file", r"Failed to load config(uration)?|config(uration)? file[^\n]*(not found|missing|does not exist)"
                             r"|Could not (find|load) config|No such file or directory[^\n]*config"),
     ("java_version_mismatch", r"UnsupportedClassVersionError|invalid target release|release version \d+ not supported"
-                              r"|requires Java \d+"),
+                              r"|requires Java \d+|Cannot find a Java installation on your machine"),
     ("dotnet_sdk_mismatch", r"NETSDK1045|does not support targeting \.NET|compatible \.NET SDK was not found"
                             r"|A compatible installed \.NET"),
     ("missing_toolchain", r"is not recognized as an internal or external command|command not found"
@@ -43,7 +43,8 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
                        r"|Connection refused[^\n]*(postgres|mysql|mongo|redis)|SQLSTATE"),
     ("missing_env_or_secret", r"KeyError: '[A-Z][A-Z0-9_]+'|environment variable[^\n]*(not set|missing|required|undefined)"
                               r"|Missing (required )?(env|environment)|API[_ ]?KEY[^\n]*(not|missing|required|undefined)"
-                              r"|ValidationError[^\n]*\n?[^\n]*Field required|must be (set|provided)|Invalid `?(supabase|firebase)"),
+                              r"|ValidationError[^\n]*\n?[^\n]*Field required|must be (set|provided)|Invalid `?(supabase|firebase)"
+                              r"|key must be \d+ bytes|secret_key_base|RAILS_MASTER_KEY|MissingKeyError"),
     ("port_in_use", r"EADDRINUSE|address already in use|Only one usage of each socket address"),
     ("module_not_found", r"ModuleNotFoundError|Cannot find module|ImportError|Module not found|cannot find package"),
     ("build_failed", r"error TS\d+|Build failed|compilation failed|error\[E\d+\]|BUILD FAILURE|Failed to compile"

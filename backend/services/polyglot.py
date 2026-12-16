@@ -612,6 +612,51 @@ def _ruby_image(repo_dir: Path) -> str:
     return "ruby:3"
 
 
+_JAVA_PINS = [re.compile(p) for p in (
+    r"JavaLanguageVersion\.of\(\s*(\d+)\s*\)",
+    r"jvmToolchain\(\s*(\d+)\s*\)",
+    r"(?:source|target)Compatibility\s*=\s*(?:JavaVersion\.VERSION_(?:1_)?|['\"](?:1\.)?)(\d+)",
+    r"<(?:java\.version|maven\.compiler\.release|maven\.compiler\.source|release)>\s*(?:1\.)?(\d+)\s*<",
+)]
+_JAVA_LTS = (8, 11, 17, 21, 25)
+_JAVA_BUILD_FILES = (".gradle", ".kts", ".xml")
+_JAVA_MAX_FILES = 400
+
+
+def _java_version(repo_dir: Path) -> Optional[int]:
+    """Fix #116: build dosyalarinda sabitlenen en yuksek Java surumu (toolchain, Compatibility, pom ozellikleri).
+
+    Gradle toolchain'i cogu zaman kok build.gradle disinda (build-logic/, buildSrc/ convention eklentileri)
+    tanimlanir; bu yuzden budamali tarama ile tum build dosyalarina bakilir.
+    """
+    found: list[int] = []
+    for path in iter_repo_files(repo_dir, _JAVA_BUILD_FILES, max_files=_JAVA_MAX_FILES):
+        if path.suffix == ".xml" and path.name != "pom.xml":
+            continue
+        if path.suffix == ".kts" and not path.name.endswith(".gradle.kts"):
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for pattern in _JAVA_PINS:
+            found += [int(m) for m in pattern.findall(text) if 5 <= int(m) <= 40]
+    return max(found) if found else None
+
+
+def _jdk_tag(version: int) -> int:
+    """Istenen surumu karsilayan en kucuk LTS JDK (resmi imajlar LTS etiketlerini uzun sure tutar)."""
+    return next((v for v in _JAVA_LTS if v >= version), version)
+
+
+def _java_image(repo_dir: Path, tool: str) -> str:
+    """Fix #116: sabit Java surumune uygun imaj. Pin yoksa eski varsayilanlar korunur."""
+    version = _java_version(repo_dir)
+    if tool == "maven":
+        return f"maven:3-eclipse-temurin-{_jdk_tag(version)}" if version else "maven:3-eclipse-temurin-21"
+    if tool == "gradlew":
+        # Wrapper kendi Gradle surumunu indirir; imajdan yalniz JDK gerekir.
+        return f"eclipse-temurin:{_jdk_tag(version)}-jdk" if version else "gradle:8-jdk21"
+    return f"gradle:jdk{_jdk_tag(version)}" if version else "gradle:8-jdk21"
+
+
 def _plan(repo_dir: Path, port: int) -> Optional[dict]:
     """(framework, tool, image, install, run) for the first ecosystem marker found at repo root."""
     def has(name: str) -> bool:
@@ -657,7 +702,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         spring = "spring-boot" in read("pom.xml")
         run = f"{mvn} -q spring-boot:run -Dspring-boot.run.arguments=--server.port={port}" if spring \
             else f"{mvn} -q exec:java"
-        return dict(framework="java_maven", tool="mvn", image="maven:3-eclipse-temurin-21",
+        return dict(framework="java_maven", tool="mvn", image=_java_image(repo_dir, "maven"),
                     install=f"{mvn} -q -DskipTests package", run=run)
     if has("build.gradle") or has("build.gradle.kts"):
         if "com.android" in read("build.gradle") + read("build.gradle.kts") or has("app/src/main/AndroidManifest.xml"):
@@ -665,7 +710,8 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         gradle = "./gradlew" if has("gradlew") else "gradle"
         run = f"{gradle} bootRun --args=--server.port={port}" if "springframework.boot" in read("build.gradle") + read("build.gradle.kts") \
             else f"{gradle} run"
-        return dict(framework="java_gradle", tool="gradle" if gradle == "gradle" else "java", image="gradle:8-jdk21",
+        return dict(framework="java_gradle", tool="gradle" if gradle == "gradle" else "java",
+                    image=_java_image(repo_dir, "gradle" if gradle == "gradle" else "gradlew"),
                     install=f"{gradle} build -x test", run=run)
     if has("Gemfile"):
         gemfile = read("Gemfile")

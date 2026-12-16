@@ -46,6 +46,13 @@ def test_classify_version_config_and_gosum_classes():
         == "go_sum_missing"
 
 
+def test_classify_java_toolchain_and_rails_secret():
+    assert classify.classify_log(["> Cannot find a Java installation on your machine matching: {languageVersion=25}"],
+                                 "start") == "java_version_mismatch"
+    assert classify.classify_log(["message_encryptor.rb:307: key must be 16 bytes (ArgumentError)"], "start") \
+        == "missing_env_or_secret"
+
+
 def test_classify_falls_back_to_stage():
     assert classify.classify_log(["something odd"], "install") == "install_other"
     assert classify.classify_log([], None) == "unclassified"
