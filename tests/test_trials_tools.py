@@ -70,6 +70,8 @@ def test_classify_patterns_from_night_run():
         == "missing_config_file"
     assert c(["embed.go:10:12: pattern web/dist: no matching files found"], "start") == "missing_config_file"
     assert c(["run Composer with `--ignore-platform-req=ext-intl`"], "install") == "php_ext_missing"
+    assert c(["Error: connect ECONNREFUSED 127.0.0.1:8153"], "health") == "companion_service_down"
+    assert c(["Error: connect ECONNREFUSED 127.0.0.1:5432"], "health") == "db_unreachable"
     assert c(["Error: Failed to validate Maven distribution SHA-256, your Maven distribution might be compromised."],
              "start") == "integrity_check_failed"
     assert c(['npm error Unsupported URL Type "workspace:": workspace:*'], "install") == "node_workspace_protocol"
