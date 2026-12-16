@@ -63,6 +63,18 @@ def test_classify_listens_elsewhere():
     assert classify.classify_log(["  ➜  Local:   https://localhost:5174/"], "health") == "listens_elsewhere"
 
 
+def test_classify_patterns_from_night_run():
+    c = classify.classify_log
+    assert c(["dial tcp 127.0.0.1:5432: connect: connection refused"], "start") == "db_unreachable"
+    assert c(['level=fatal msg="config: open /rmm/api/nats-api.conf: no such file or directory"'], "start") \
+        == "missing_config_file"
+    assert c(["embed.go:10:12: pattern web/dist: no matching files found"], "start") == "missing_config_file"
+    assert c(["run Composer with `--ignore-platform-req=ext-intl`"], "install") == "php_ext_missing"
+    assert c(["Error: Failed to validate Maven distribution SHA-256, your Maven distribution might be compromised."],
+             "start") == "integrity_check_failed"
+    assert c(['npm error Unsupported URL Type "workspace:": workspace:*'], "install") == "node_workspace_protocol"
+
+
 def test_classify_falls_back_to_stage():
     assert classify.classify_log(["something odd"], "install") == "install_other"
     assert classify.classify_log([], None) == "unclassified"

@@ -30,9 +30,14 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
     ("pip_resolve_failed", r"Could not find a version that satisfies|ResolutionImpossible|No matching distribution"),
     ("posix_only", r"No module named '(fcntl|termios|pwd|grp|resource|readline|curses)'"),
     ("ruby_version_mismatch", r"Your Ruby version is [\d.]+, but your Gemfile specified"),
+    ("integrity_check_failed", r"Failed to validate Maven distribution SHA-256|distributionSha256Sum"
+                               r"|checksum mismatch|integrity checksum failed|EINTEGRITY"),
+    ("php_ext_missing", r"requires (the )?ext-\w+|--ignore-platform-req=ext-|PHP extension \w+ is missing"),
+    ("node_workspace_protocol", r"Unsupported URL Type \"workspace:\""),
     ("go_sum_missing", r"missing go\.sum entry"),
     ("missing_config_file", r"Failed to load config(uration)?|config(uration)? file[^\n]*(not found|missing|does not exist)"
-                            r"|Could not (find|load) config|No such file or directory[^\n]*config"),
+                            r"|Could not (find|load) config|No such file or directory[^\n]*config"
+                            r"|config[^\n]{0,20}: open [^\n]*no such file|pattern [^\n]*: no matching files found"),
     ("java_version_mismatch", r"UnsupportedClassVersionError|invalid target release|release version \d+ not supported"
                               r"|requires Java \d+|Cannot find a Java installation on your machine"),
     ("dotnet_sdk_mismatch", r"NETSDK1045|does not support targeting \.NET|compatible \.NET SDK was not found"
@@ -41,7 +46,8 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
                           r"|komutu bulunamadı|not found in PATH|No such file or directory: '(npm|node|go|cargo|java|mvn|dotnet|ruby|bundle|php|composer)'"),
     ("db_unreachable", r"ECONNREFUSED [^\n]*:(5432|3306|27017|6379)|could not connect to server|connection to server at"
                        r"|MongooseServerSelectionError|MongoNetworkError|OperationalError|Can't connect to MySQL"
-                       r"|Connection refused[^\n]*(postgres|mysql|mongo|redis)|SQLSTATE"),
+                       r"|Connection refused[^\n]*(postgres|mysql|mongo|redis)|SQLSTATE"
+                       r"|dial tcp [^\n]*:(5432|3306|27017|6379)[^\n]*connection refused|failed to connect to `user="),
     ("missing_env_or_secret", r"KeyError: '[A-Z][A-Z0-9_]+'|environment variable[^\n]*(not set|missing|required|undefined)"
                               r"|Missing (required )?(env|environment)|API[_ ]?KEY[^\n]*(not|missing|required|undefined)"
                               r"|ValidationError[^\n]*\n?[^\n]*Field required|must be (set|provided)|Invalid `?(supabase|firebase)"
