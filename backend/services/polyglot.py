@@ -688,6 +688,34 @@ def _java_image(repo_dir: Path, tool: str) -> str:
 _BUNDLED_WITH = re.compile(r"^BUNDLED WITH\s*\n\s+(\d+)\.(\d+)\.(\d+)", re.MULTILINE)
 
 
+_DB_ADAPTER = re.compile(r"^\s*adapter:\s*(\S+)", re.MULTILINE)
+_LOCK_RAILS = re.compile(r"^    rails \((\d+)\.", re.MULTILINE)
+
+
+def _rails_sqlite_prepare(repo_dir: Path) -> bool:
+    """Fix #130: tum veritabanlari SQLite (yerel dosya) olan Rails >= 6 uygulamasinda sunucudan once db:prepare.
+
+    sh1nj1/collavre (ActiveRecord::PendingMigrationError) ve ilkertoklu/rokapi (solid_queue tablolari yok) sunucu
+    ayaga kalktigi halde her istege 500 dondu. db:prepare veritabanini olusturur, semayi yukler ve gocleri calistirir;
+    SQLite'ta dis servis gerektirmez. PostgreSQL/MySQL ya da ERB ile secilen adaptorde dokunulmaz.
+    """
+    db = repo_dir / "config" / "database.yml"
+    if not db.is_file():
+        return False
+    text = read_text_any(db)
+    adapters = {a.strip("'\"") for a in _DB_ADAPTER.findall(text)}
+    literal = {a for a in adapters if not a.startswith("<%")}
+    # ERB ile secilen adaptor (collavre: DATABASE_URL bossa "sqlite3") yalniz varsayilan sqlite3 ise kabul edilir
+    has_erb = len(literal) < len(adapters)
+    if not adapters or literal - {"sqlite3"}:
+        return False
+    if has_erb and '"sqlite3"' not in text and "'sqlite3'" not in text:
+        return False
+    lock = repo_dir / "Gemfile.lock"
+    m = _LOCK_RAILS.search(read_text_any(lock)) if lock.is_file() else None
+    return m is None or int(m.group(1)) >= 6  # db:prepare Rails 6.0 ile geldi
+
+
 def _bundle_install(repo_dir: Path, image: str) -> str:
     """Fix #120: Ruby < 2.7 imajlari Bundler 1.x ile gelir; Gemfile.lock 'BUNDLED WITH 2.x' ise o surum once kurulur.
 
@@ -765,6 +793,8 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
                         run=f"bundle exec jekyll serve --host 0.0.0.0 --port {port}")
         rails = _has_gem(gemfile, "rails") or (repo_dir / "bin" / "rails").exists()
         run = f"bundle exec rails server -b 0.0.0.0 -p {port}" if rails else f"bundle exec rackup -o 0.0.0.0 -p {port}"
+        if rails and _rails_sqlite_prepare(repo_dir):  # Fix #130
+            run = f"bundle exec rails db:prepare && {run}"
         image = _ruby_image(repo_dir)
         return dict(framework="ruby_rails" if rails else "ruby_rack", tool="bundle", image=image,
                     install=_bundle_install(repo_dir, image), run=run)
