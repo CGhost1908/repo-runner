@@ -44,3 +44,11 @@ def test_dockerfile_repo_is_left_alone(tmp_path):
 def test_repo_without_go_files_is_not_library(tmp_path):
     _w(tmp_path, "go.mod", "module github.com/x/empty\n")
     assert polyglot._go_library_reason(tmp_path) is None
+
+
+def test_setup_helper_main_does_not_make_an_app(tmp_path):
+    # goravel/gin: kok paket kutuphane, setup/setup.go yalniz paket kurulum yardimcisi
+    _w(tmp_path, "go.mod", "module github.com/goravel/gin\n")
+    _w(tmp_path, "route.go", "package gin\n")
+    _w(tmp_path, "setup/setup.go", "package main\n\nfunc main() {}\n")
+    assert polyglot._go_library_reason(tmp_path)

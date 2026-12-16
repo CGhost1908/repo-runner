@@ -604,12 +604,39 @@ def _ruby_image(repo_dir: Path) -> str:
         m = _RUBY_PIN.search(gemfile.read_text(encoding="utf-8", errors="ignore"))
         if m:
             return f"ruby:{m.group(1)}"
+    floor = _bundler_ruby_floor(repo_dir)
     rv = repo_dir / ".ruby-version"
     if rv.exists():
         m = _RUBY_VERSION_FILE.match(rv.read_text(encoding="utf-8", errors="ignore").strip())
-        if m:
+        if m and _ver_tuple(m.group(1)) >= floor:
+            return f"ruby:{m.group(1)}"
+    # Fix #124: .ruby-version kilit dosyasindaki Bundler'a gore bayatsa (OregonDigital/OD2: 2.5.5, ama
+    # BUNDLED WITH 2.6.8 Ruby >= 3.1 ister) repo'nun kendi Dockerfile'indaki ruby imaji, o da yoksa ruby:3.
+    df = repo_dir / "Dockerfile"
+    if df.is_file():
+        m = re.search(r"^\s*FROM\s+(?:--\S+\s+)*(?:docker\.io/)?(?:library/)?ruby:(\d+\.\d+(?:\.\d+)?)",
+                      read_text_any(df), re.MULTILINE | re.IGNORECASE)
+        if m and _ver_tuple(m.group(1)) >= floor:
             return f"ruby:{m.group(1)}"
     return "ruby:3"
+
+
+# Bundler surumu -> calistigi en dusuk Ruby (rubygems.org bundler gemspec required_ruby_version)
+_BUNDLER_MIN_RUBY = {(2, 4): (2, 6), (2, 5): (3, 0), (2, 6): (3, 1), (2, 7): (3, 2)}
+
+
+def _ver_tuple(v: str) -> tuple:
+    return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+
+
+def _bundler_ruby_floor(repo_dir: Path) -> tuple:
+    lock = repo_dir / "Gemfile.lock"
+    m = _BUNDLED_WITH.search(read_text_any(lock)) if lock.is_file() else None
+    if not m:
+        return (0,)
+    bundler = (int(m.group(1)), int(m.group(2)))
+    floors = [r for b, r in _BUNDLER_MIN_RUBY.items() if bundler >= b]
+    return max(floors) if floors else (0,)
 
 
 _JAVA_PINS = [re.compile(p) for p in (
@@ -838,7 +865,8 @@ def _needs_c_noerror(repo_dir: Path) -> bool:
 
 _GO_MAIN_PKG = re.compile(r"^package\s+main\b", re.MULTILINE)
 _GO_NON_APP_DIRS = {"example", "examples", "_examples", "test", "tests", "testdata", "docs", "doc", "benchmark",
-                    "benchmarks", "tools", "hack", "scripts"}
+                    "benchmarks", "tools", "hack", "scripts", "setup", "install", "installer", "gen", "generate",
+                    "codegen", "mock", "mocks"}  # setup/: goravel/gin paket kurulum yardimcisi (package main)
 _GO_MAX_FILES = 3000
 
 
