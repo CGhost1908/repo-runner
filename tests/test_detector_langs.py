@@ -12,7 +12,8 @@ def test_python_requirements_root_vs_backend_working_dir(tmp_path):
 
     root_info = StackDetector().analyze(root_repo, port=8000)
     assert root_info.services[0]["working_dir"] == "."
-    assert root_info.install_command == "pip install -r requirements.txt"
+    # Fix #117: gereksinimlerde ASGI sunucusu yok -> uvicorn ayni pip komutuyla kurulur
+    assert root_info.install_command == "pip install -r requirements.txt uvicorn"
 
     sub_repo = tmp_path / "sub_repo"
     (sub_repo / "backend").mkdir(parents=True)

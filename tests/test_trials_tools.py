@@ -53,6 +53,10 @@ def test_classify_java_toolchain_and_rails_secret():
         == "missing_env_or_secret"
 
 
+def test_classify_posix_only_before_generic_module_error():
+    assert classify.classify_log(["ModuleNotFoundError: No module named 'fcntl'"], "start") == "posix_only"
+
+
 def test_classify_falls_back_to_stage():
     assert classify.classify_log(["something odd"], "install") == "install_other"
     assert classify.classify_log([], None) == "unclassified"

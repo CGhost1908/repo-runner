@@ -28,6 +28,7 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
     ("pip_build_failed", r"Failed building wheel|subprocess-exited-with-error|error: Microsoft Visual C\+\+"
                          r"|metadata-generation-failed|legacy-install-failure"),
     ("pip_resolve_failed", r"Could not find a version that satisfies|ResolutionImpossible|No matching distribution"),
+    ("posix_only", r"No module named '(fcntl|termios|pwd|grp|resource|readline|curses)'"),
     ("ruby_version_mismatch", r"Your Ruby version is [\d.]+, but your Gemfile specified"),
     ("go_sum_missing", r"missing go\.sum entry"),
     ("missing_config_file", r"Failed to load config(uration)?|config(uration)? file[^\n]*(not found|missing|does not exist)"

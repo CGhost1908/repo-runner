@@ -124,6 +124,47 @@ def _has_python_cli_scripts(repo_dir: Path) -> bool:
     return False
 
 
+_FASTAPI_APP = re.compile(r"^(\w+)\s*(?::\s*[\w.]+\s*)?=\s*(?:fastapi\.)?FastAPI\(", re.MULTILINE)
+_ASGI_SERVERS = ("uvicorn", "hypercorn", "granian", "daphne", "fastapi[standard", "fastapi[all")
+_FASTAPI_SCAN_DIRS = ("", "src", "app", "api", "backend", "server")
+_FASTAPI_SKIP = ("test", "tests", "docs", "examples", "example", "scripts", "migrations", ".venv", "venv",
+                 "node_modules", "site-packages")
+
+
+def _fastapi_app_target(repo_dir: Path, preferred: Optional[str]) -> Optional[tuple[str, str, Optional[str]]]:
+    """Fix #117: FastAPI nesnesinin tanimlandigi dosya -> (entrypoint, 'modul:degisken', app_dir).
+
+    Aday dosya adi (main.py/app.py/server.py) yetmez: dosya FastAPI nesnesini tanimlamiyor olabilir ya da
+    nesne baska bir dosyadadir (or. app/web.py). Once aday, sonra kok ve yaygin alt klasorler (en fazla iki
+    seviye) taranir. src/ duzeninde modul src'ye gore yazilir ve uvicorn'a --app-dir src verilir.
+    """
+    def target(rel: str) -> Optional[tuple[str, str, Optional[str]]]:
+        text = read_text_any(repo_dir / rel)
+        m = _FASTAPI_APP.search(text)
+        if not m:
+            return None
+        app_dir = "src" if rel.startswith("src/") else None
+        mod_rel = rel[4:] if app_dir else rel
+        return rel, f"{mod_rel[:-3].replace('/', '.')}:{m.group(1)}", app_dir
+
+    if preferred and (hit := target(preferred)):
+        return hit
+    for sub in _FASTAPI_SCAN_DIRS:
+        base = repo_dir / sub if sub else repo_dir
+        if not base.is_dir():
+            continue
+        files = sorted(base.glob("*.py")) + sorted(
+            f for d in sorted(base.iterdir()) if d.is_dir() and d.name.lower() not in _FASTAPI_SKIP
+            and not d.name.startswith(".") for f in d.glob("*.py")) if sub == "" else sorted(base.rglob("*.py"))
+        for f in files:
+            rel = f.relative_to(repo_dir).as_posix()
+            if any(part.lower() in _FASTAPI_SKIP for part in rel.split("/")[:-1]) or f.name.startswith("test"):
+                continue
+            if hit := target(rel):
+                return hit
+    return None
+
+
 class LanguageAnalyzeMixin:
     def _analyze_python(self, repo_dir: Path, port: int, has_dockerfile: bool, found_markers: List[str]) -> StackInfo:
         req_content = ""
@@ -146,13 +187,21 @@ class LanguageAnalyzeMixin:
                 if _FIX75_NOTE not in found_markers:
                     found_markers.append(_FIX75_NOTE)
             else:
-                fastapi_entry = fastapi_entry or "main.py"
-                module_path = fastapi_entry[:-3].replace("/", ".") if fastapi_entry.endswith(".py") else "main"
-                run_cmd = f"uvicorn {module_path}:app --host 0.0.0.0 --port {port}"
+                found = _fastapi_app_target(repo_dir, fastapi_entry)
+                if found:
+                    fastapi_entry, app_ref, app_dir = found
+                else:
+                    fastapi_entry = fastapi_entry or "main.py"
+                    module_path = fastapi_entry[:-3].replace("/", ".") if fastapi_entry.endswith(".py") else "main"
+                    app_ref, app_dir = f"{module_path}:app", None
+                dir_arg = f" --app-dir {app_dir}" if app_dir else ""
+                run_cmd = f"uvicorn {app_ref}{dir_arg} --host 0.0.0.0 --port {port}"
+                # Fix #117: FastAPI sunucu getirmez; gereksinimlerde ASGI sunucusu yoksa uvicorn ayni pip komutuyla kurulur.
+                fastapi_install = install_cmd if any(s in req_content for s in _ASGI_SERVERS) else f"{install_cmd} uvicorn"
                 return StackInfo(
                     framework="fastapi",
                     is_standard=True,
-                    install_command=install_cmd,
+                    install_command=fastapi_install,
                     run_command=run_cmd,
                     has_dockerfile=has_dockerfile,
                     entrypoint=fastapi_entry,
