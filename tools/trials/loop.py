@@ -42,7 +42,7 @@ API_PORT = 7199
 DETECT_TIMEOUT_S = 420
 RUN_TIMEOUT_S = 720
 POLL_S = 3
-MIN_FREE_RAM_GB = 1.3
+MIN_FREE_RAM_GB = 1.0
 MIN_FREE_DISK_GB = 8
 KEEP_FAILED_CLONES = 20
 RESTART_EVERY = 40
@@ -299,6 +299,7 @@ class Loop:
         self.backend = Backend()
         self.lock = threading.Lock()
         self.failed_clones: list[Path] = []
+        self.low_since: Optional[float] = None
 
     def next_item(self, busy: set[str]) -> Optional[tuple[dict, str]]:
         while (name := pop_queue(self.queue)) is not None:
@@ -331,19 +332,24 @@ class Loop:
         except OSError as exc:
             log(f"silinemedi {path}: {exc}")
 
-    def gates(self) -> None:
+    def gates(self) -> bool:
+        """Yeni deneme baslatilabilir mi? Disk azsa eski klonlar silinir; bellek azsa beklenir.
+
+        Bellek azken surmekte olan denemeler oldurulmez: yeni deneme baslatilmaz, bitenler beklenir.
+        WSL/Docker bellegi gec geri verdigi icin esik altinda uzun sure kalmak normaldir.
+        """
         if free_disk_gb() < MIN_FREE_DISK_GB:
             log(f"disk az ({free_disk_gb():.1f} GB): basarisiz klonlar siliniyor")
             while self.failed_clones:
                 self._remove(self.failed_clones.pop(0))
-        waited = 0
-        while free_ram_gb() < MIN_FREE_RAM_GB:
-            if waited == 0:
-                log(f"bellek az ({free_ram_gb():.2f} GB): bekleniyor")
-            time.sleep(30)
-            waited += 30
-            if waited >= 600:
-                raise MemoryError("bellek 10 dk boyunca esigin altinda")
+        ram = free_ram_gb()
+        if ram >= MIN_FREE_RAM_GB:
+            self.low_since = None
+            return True
+        if self.low_since is None:
+            self.low_since = time.monotonic()
+            log(f"bellek az ({ram:.2f} GB): yeni deneme baslatilmiyor")
+        return False
 
     def run_forever(self) -> None:
         self.backend.start()
@@ -365,13 +371,11 @@ class Loop:
                 log("backend yeniden baslatiliyor")
                 self.backend.start()
             if len(running) < self.workers:
-                try:
-                    self.gates()
-                except MemoryError as exc:
-                    log(f"{exc}; backend ve deneme surecleri kapatilip yeniden baslatiliyor")
+                if not self.gates():
                     if running:
-                        self._collect(wait(running).done, running, free_ports)
-                    self.backend.start()
+                        self._collect(wait(running, return_when=FIRST_COMPLETED).done, running, free_ports)
+                    else:
+                        time.sleep(30)
                     continue
                 nxt = self.next_item({name for name, _ in running.values()})
                 if nxt is None and not running:
