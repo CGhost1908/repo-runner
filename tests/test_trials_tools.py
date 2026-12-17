@@ -168,3 +168,20 @@ def test_disk_gate_removes_idle_clones_and_blocks_when_still_low(tmp_path, monke
     assert sorted(d.name for d in ws.iterdir()) == ["busyrepo"]
     monkeypatch.setattr(loop, "free_disk_gb", lambda: 50.0)
     assert lp.gates(set()) is True
+
+
+def test_superclass_and_rerun_progression():
+    assert classify.superclass("db_unreachable") == "insan_girdisi"
+    assert classify.superclass("missing_system_lib") == "ortam"
+    assert classify.superclass("missing_script") == "arac_siniri"
+    recs = [
+        {"repo": "a/x", "source": "sample", "commit": "c1", "verdict": "fail", "stage": "start", "class": "missing_script"},
+        {"repo": "a/x", "source": "rerun", "commit": "c2", "verdict": "success"},
+        {"repo": "b/y", "source": "sample", "commit": "c1", "verdict": "fail", "stage": "health", "class": "timeout_health"},
+        {"repo": "b/y", "source": "rerun", "commit": "c2", "verdict": "fail", "stage": "start", "class": "server_error_5xx"},
+        {"repo": "c/z", "source": "sample", "commit": "c1", "verdict": "fail", "stage": "start", "class": "x"},
+    ]
+    rows = {row[0]: row for row in report.rerun_rows(recs)}
+    assert set(rows) == {"a/x", "b/y"}
+    assert rows["a/x"][4] == "+2.0" and rows["b/y"][4] == "+0.5"
+    assert "(insan_girdisi)" not in rows["a/x"][1] and "(arac_siniri)" in rows["a/x"][1]

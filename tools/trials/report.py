@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.trials.classify import classify_log  # noqa: E402
+from tools.trials.classify import classify_log, superclass  # noqa: E402
 from tools.trials.loop import stage_of  # noqa: E402
 
 DATA = ROOT / "docs" / "trial-runs"
@@ -129,6 +129,18 @@ def render(recs: list[dict]) -> str:
              ", ".join([r["repo"] for r in fails if r["class"] == cls][:4])]
             for cls, n in Counter(r["class"] for r in fails).most_common()
         ]),
+        "## Hata üst sınıfları (son durum)",
+        "ortam: ana makine/kaynak eksikliği; insan_girdisi: gizli anahtar, veritabanı ya da dış servis gerekir; "
+        "arac_siniri: kuralla çözülebilir, Repo Runner'ın kontrolünde.",
+        table(["Üst sınıf", "Repo", "Sınıflar"], [
+            [sup, n, ", ".join(f"{k}:{c}" for k, c in Counter(
+                r["class"] for r in fails if superclass(r["class"]) == sup).most_common())]
+            for sup, n in Counter(superclass(r["class"]) for r in fails).most_common()
+        ]),
+        "## Yeniden deneme çiftleri (aşama ilerlemesi)",
+        "Seviye: algılama 0, kurulum 1, başlatma 2, sağlık 3, sunucu ayakta ama 5xx 3.5, başarı 4. "
+        "Önce: repo'nun ilk kaydı; sonra: son kaydı.",
+        table(["Repo", "Önce", "Sonra", "Sonraki commit", "Seviye farkı"], rerun_rows(recs)),
         "## Kapsam dışı nedenleri",
         table(["Sınıf", "Repo"], [[k, n] for k, n in Counter(
             r.get("framework") for r in last.values() if r["verdict"] == "out_of_scope").most_common()]),
@@ -136,6 +148,43 @@ def render(recs: list[dict]) -> str:
         table(["Commit", "Çalıştırıldı", "Başarılı", "Oran"], commit_rows(recs)),
     ]
     return "\n\n".join(parts) + "\n"
+
+
+STAGE_LEVEL = {"detect": 0, "install": 1, "start": 2, "health": 3}
+
+
+def level(r: dict) -> Optional[float]:
+    """Denemenin ulastigi en ileri asama (K6). Kapsam disi/belirsiz icin None."""
+    if r["verdict"] == "success":
+        return 4.0
+    if r["verdict"] != "fail":
+        return None
+    if r.get("class") == "server_error_5xx":
+        return 3.5
+    return float(STAGE_LEVEL.get(r.get("stage") or "", 0))
+
+
+def _state(r: dict) -> str:
+    if r["verdict"] == "fail":
+        return f"fail {r.get('stage')}/{r.get('class')} ({superclass(r.get('class'))})"
+    return r["verdict"] if r["verdict"] != "out_of_scope" else f"out_of_scope ({r.get('framework')})"
+
+
+def rerun_rows(recs: list[dict]) -> list[list]:
+    rerun_repos = {r["repo"].lower() for r in recs if r.get("source") == "rerun"}
+    by_repo: dict[str, list[dict]] = defaultdict(list)
+    for r in recs:
+        if r["repo"].lower() in rerun_repos:
+            by_repo[r["repo"].lower()].append(r)
+    rows = []
+    for runs in by_repo.values():
+        before, after = runs[0], runs[-1]
+        if before is after:
+            continue
+        lb, la = level(before), level(after)
+        diff = f"{la - lb:+.1f}" if lb is not None and la is not None else "sınıf değişti"
+        rows.append([after["repo"], _state(before), _state(after), after["commit"], diff])
+    return sorted(rows, key=lambda row: row[0].lower())
 
 
 def commit_rows(recs: list[dict]) -> list[list]:

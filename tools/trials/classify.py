@@ -80,3 +80,19 @@ def classify_log(lines: list[str], stage: Optional[str]) -> str:
         if pattern.search(text):
             return name
     return GENERIC_BY_STAGE.get(stage or "", "unclassified")
+
+
+# Arastirma-Yonu K6: son hatanin uc ust sinifi. "arac_siniri" kuralla cozulebilecek (Repo Runner'in kontrolundeki)
+# hatalardir; "ortam" ana makine/kaynak eksikligi; "insan_girdisi" gizli anahtar, veritabani ya da dis servis ister.
+SUPERCLASS: dict[str, str] = {
+    **{k: "ortam" for k in ("env_disk_full", "env_network", "clone_failed", "docker_unavailable", "oom",
+                            "port_in_use", "missing_toolchain", "missing_system_lib", "posix_only")},
+    **{k: "insan_girdisi" for k in ("db_unreachable", "missing_env_or_secret", "companion_service_down",
+                                    "integrity_check_failed", "needs_approval")},
+}
+
+
+def superclass(cls: Optional[str]) -> str:
+    """Hata sinifinin ust sinifi; listede olmayan her sinif arac_siniri sayilir."""
+    return SUPERCLASS.get(cls or "", "arac_siniri")
+
