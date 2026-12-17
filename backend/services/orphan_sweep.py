@@ -58,12 +58,14 @@ def orphan_pids(procs: Iterable[dict], root: Path, since: float, own_pid: int) -
 
 
 def _list_processes() -> list[dict]:
-    script = ("Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{pid=[int]$_.ProcessId;"
+    # Fix #139 eki: cikti varsayilan kod sayfasiyla okununca Turkce/Unicode komut satiri UnicodeDecodeError verdi ve
+    # stdout None kaldi (temizlik sessizce hic calismadi). PowerShell UTF-8 yazar, Python UTF-8 okur.
+    script = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{pid=[int]$_.ProcessId;"
               "name=$_.Name;exe=$_.ExecutablePath;cmd=$_.CommandLine;"
               "created=([DateTimeOffset]$_.CreationDate).ToUnixTimeSeconds()} } | ConvertTo-Json -Compress")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True,
-                             timeout=30, stdin=subprocess.DEVNULL, check=False).stdout
+                             encoding="utf-8", errors="replace", timeout=30, stdin=subprocess.DEVNULL, check=False).stdout
         data = json.loads(out or "[]")
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
