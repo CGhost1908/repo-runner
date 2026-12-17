@@ -3,7 +3,18 @@
 OpenReservation/OpenReservation (global.json 11.0.100) ve umbraco-community/Our-Umbraco-TagHelpers (net11.0):
 makinede en yeni SDK 10 oldugu icin NETSDK1045 / "Install the [11.0.100] .NET SDK" ile dustu. Ayni ana surumun
 daha yeni ozellik bandi (baotoq/micro-commerce: 10.0.400) bu kurala girmez; imajin bandi da tutmayabilir.
+
+Fix #153 (devam):
+- Kural A: global.json tam surumu kurulu SDK'larin hepsinden yeniyse (ayni ana surum, eski ozellik bandi:
+  baotoq/micro-commerce 10.0.400, avenvail/avenvail 10.0.404, blaizio/blaizio 10.0.302; kurulu 10.0.300) hicbir
+  rollForward degeri yardim etmez; tam surum etiketli imaj (sdk:10.0.400) kullanilir. Kurulu herhangi bir SDK
+  istenene esit ya da yeniyse yerel yol kalir (env_manager rollForward=latestMajor'a gevsetir).
+- Kural B: SDK konteynerine DOTNET_ROLL_FORWARD=Major verilir; net10.0 uygulamasi 11 calisma zamaninda acilir
+  (Our-Umbraco-TagHelpers, dotnet-pilot: sdk:11.0 imajinda Microsoft.NETCore.App 10.0.0 bulunamadi).
+- Kural C: rafaelfgx/Architecture'da global.json source/ altinda, TargetFramework (net11.0) ise
+  source/Directory.Build.props icinde; kokte ikisi de yoktu, Fix #135 devreye girmedi.
 """
+import json
 import re
 import shutil
 import subprocess
@@ -15,9 +26,15 @@ from typing import Optional
 from backend.services.stack_info import StackInfo, iter_repo_files, read_text_any
 
 SDK_IMAGE = "mcr.microsoft.com/dotnet/sdk:{major}.0"
+SDK_IMAGE_EXACT = "mcr.microsoft.com/dotnet/sdk:{version}"
+# Fix #153 kural B: modul sabiti (shell'e girer, kullanici girdisi degil)
+DOTNET_CONTAINER_ENV = ("DOTNET_ROLL_FORWARD=Major",)
 _TFM = re.compile(r"<TargetFrameworks?>([^<]+)</TargetFrameworks?>", re.IGNORECASE)
 _NET_MAJOR = re.compile(r"\bnet(\d+)\.0\b")
 _RUN = re.compile(r'^dotnet run --project "([^"]+)"')
+# Surum metni konteyner komutuna girer: yalniz bu desenle dogrulanir
+_VERSION = re.compile(r"(\d{1,3})\.(\d{1,3})\.(\d{1,5})(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?")
+_BUILD_PROPS = ("directory.build.props", "directory.build.targets")
 
 
 @lru_cache(maxsize=1)
@@ -33,40 +50,171 @@ def installed_sdk_majors() -> tuple[int, ...]:
     return tuple(sorted({int(m) for m in re.findall(r"^(\d+)\.\d+\.\d+", out, re.MULTILINE)}))
 
 
-def required_sdk_major(repo_dir: Path) -> Optional[int]:
-    """global.json sdk.version ana surumu; yoksa .csproj/.fsproj TargetFramework(s) icindeki en buyuk netN.0."""
-    gj = repo_dir / "global.json"
-    if gj.is_file():
-        m = re.search(r'"version"\s*:\s*"(\d+)\.', read_text_any(gj))
-        if m:
-            return int(m.group(1))
-    majors = [int(n) for f in iter_repo_files(repo_dir, (".csproj", ".fsproj"), max_files=200)
-              for tfm in _TFM.findall(read_text_any(f)) for n in _NET_MAJOR.findall(tfm)]
+@lru_cache(maxsize=8)
+def _list_sdks_output(exe: str) -> str:
+    # exe anahtardir: testlerde sahte yol gercek onbellegi kirletmez
+    try:
+        return subprocess.run([exe, "--list-sdks"], capture_output=True, text=True, timeout=20,
+                              stdin=subprocess.DEVNULL, check=False).stdout or ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def installed_sdk_versions() -> tuple[str, ...]:
+    """`dotnet --list-sdks` tam surumleri (10.0.300, 11.0.100-preview.1...). Alinamazsa bos: kural A kapali."""
+    exe = shutil.which("dotnet")
+    if not exe:
+        return ()
+    found = (m.group(1) for m in re.finditer(r"^(\S+)\s+\[", _list_sdks_output(exe), re.MULTILINE))
+    return tuple(v for v in found if _VERSION.fullmatch(v))
+
+
+def _version_key(version: str) -> Optional[tuple]:
+    """Siralama anahtari; onizleme (-preview.N) ayni numarali kararlidan eskidir. Gecersizse None."""
+    m = _VERSION.fullmatch(version.strip())
+    if not m:
+        return None
+    pre = m.group(4)
+    ids = tuple((0, int(i), "") if i.isdigit() else (1, 0, i) for i in pre.split(".")) if pre else ()
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), 0 if pre else 1, ids)
+
+
+def _strip_json_comments(text: str) -> str:
+    out, i, n, in_str = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 1
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+            out.append(c)
+        elif text.startswith("//", i):
+            while i < n and text[i] not in "\r\n":
+                i += 1
+            continue
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+            continue
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def read_global_json(path: Path) -> tuple[Optional[str], Optional[str]]:
+    """(sdk.version, sdk.rollForward) ham metin olarak; BOM, yorum ve sonda virgule dayanikli. Yoksa None."""
+    text = _strip_json_comments(read_text_any(path))
+    version = roll = None
+    try:
+        data = json.loads(text)
+        sdk = next((v for k, v in data.items() if k.lower() == "sdk"), None) if isinstance(data, dict) else None
+        if isinstance(sdk, dict):
+            for k, v in sdk.items():
+                if isinstance(v, str) and k.lower() == "version":
+                    version = v
+                elif isinstance(v, str) and k.lower() == "rollforward":
+                    roll = v
+            return version, roll
+    except ValueError:
+        pass
+    m = re.search(r'"version"\s*:\s*"([^"]*)"', text, re.IGNORECASE)
+    r = re.search(r'"rollForward"\s*:\s*"([^"]*)"', text, re.IGNORECASE)
+    return (m.group(1) if m else None), (r.group(1) if r else None)
+
+
+def find_global_json(repo_dir: Path, project: Optional[Path] = None) -> Optional[Path]:
+    """dotnet'in yaptigi gibi proje klasorunden yukari dogru ilk global.json (repo koku dahil, dusmez)."""
+    root = repo_dir.resolve()
+    d = (project.resolve() if project else root)
+    d = d if d.is_dir() else d.parent
+    while True:
+        gj = d / "global.json"
+        if gj.is_file():
+            return gj
+        if d == root or root not in d.parents:
+            return None
+        d = d.parent
+
+
+def _tfm_major(repo_dir: Path) -> Optional[int]:
+    """csproj/fsproj ve Directory.Build.props/targets icindeki en buyuk netN.0 (Fix #153 kural C: props)."""
+    files = list(iter_repo_files(repo_dir, (".csproj", ".fsproj"), max_files=200))
+    files += [f for f in iter_repo_files(repo_dir, (".props", ".targets"), max_files=400)
+              if f.name.lower() in _BUILD_PROPS]
+    majors = [int(n) for f in files for tfm in _TFM.findall(read_text_any(f)) for n in _NET_MAJOR.findall(tfm)]
     return max(majors) if majors else None
+
+
+def sdk_requirement(repo_dir: Path, project: Optional[Path] = None) -> tuple[Optional[int], Optional[str], Optional[str]]:
+    """(ana surum, global.json tam surumu, rollForward). Tam surum yalniz global.json ana surumu belirleyiciyse."""
+    gj_major = version = roll = None
+    gj = find_global_json(repo_dir, project)
+    if gj:
+        raw, roll = read_global_json(gj)
+        m = re.match(r"\s*(\d+)\.", raw or "")
+        if m:
+            gj_major, version = int(m.group(1)), raw.strip()
+    tfm = _tfm_major(repo_dir)
+    if tfm is not None and (gj_major is None or tfm > gj_major):
+        return tfm, None, roll  # TFM kurulu SDK'dan yeniyse global.json ne derse desin yerelde derlenmez
+    return gj_major if gj_major is not None else tfm, version, roll
+
+
+def required_sdk_major(repo_dir: Path, project: Optional[Path] = None) -> Optional[int]:
+    """global.json sdk.version ana surumu ile csproj/props TargetFramework(s) icindeki en buyuk netN.0'in enbuyugu."""
+    return sdk_requirement(repo_dir, project)[0]
+
+
+def _sdk_image(major: int, version: Optional[str], have_majors: tuple, have_versions: tuple) -> Optional[str]:
+    """None: yerel yol yeter. Aksi halde kullanilacak SDK imaji."""
+    if not have_majors or major > max(have_majors):
+        return SDK_IMAGE.format(major=major)
+    want = _version_key(version) if version else None
+    if want is None or not have_versions:
+        return None  # gecersiz surum ya da tam liste yok: kural A devre disi
+    if any((k := _version_key(v)) is not None and k >= want for v in have_versions):
+        return None  # kurulu biri esit ya da yeni (ust ana surum dahil): rollForward gevsetmesi yeter
+    if _VERSION.fullmatch(version.strip()) and want[3] == 1:  # kararli: tam etiket
+        return SDK_IMAGE_EXACT.format(version=version.strip())
+    return SDK_IMAGE.format(major=major)  # onizleme: sabitlenecek kararli etiket yok
 
 
 def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
     if info.framework != "dotnet" or not shutil.which("docker"):
         return info
-    need = required_sdk_major(repo_dir)
     have = installed_sdk_majors()
-    if need is None or (have and need <= max(have)):
-        return info
-    from backend.services.polyglot import _containerize
-    image = SDK_IMAGE.format(major=need)
-    services = []
+    have_versions = installed_sdk_versions()
+    plans = []  # (servis, port, proje, imaj|None, ana surum)
     for svc in info.services or []:
         m = _RUN.match(svc.get("run_command") or "")
         port = svc.get("port")
         if not m or not port:
             return info  # beklenmeyen bicim: dokunma
-        cmd = f"dotnet run --project {m.group(1)} --urls http://0.0.0.0:{port}"
+        need, version, _roll = sdk_requirement(repo_dir, repo_dir / m.group(1))
+        image = None if need is None else _sdk_image(need, version, have, have_versions)
+        plans.append((svc, port, m.group(1), image, need))
+    if not any(p[3] for p in plans):
+        return info
+    from backend.services.polyglot import _containerize
+    top = max(p[4] for p in plans if p[3] and p[4] is not None)
+    services, images = [], []
+    for svc, port, project, image, _need in plans:
+        image = image or SDK_IMAGE.format(major=top)  # baska servis konteynerde: hepsi ayni modda calisir
+        images.append(image)
+        cmd = f"dotnet run --project {project} --urls http://0.0.0.0:{port}"
         services.append({**svc, "framework": "dotnet_docker", "install_command": None,
-                         "run_command": _containerize(repo_dir, port, image, None, cmd, app_port=port)})
+                         "run_command": _containerize(repo_dir, port, image, None, cmd, extra_env=DOTNET_CONTAINER_ENV,
+                                                      app_port=port)})
     if not services:
         return info
-    note = (f"Fix #135: .NET {need} SDK gerekiyor, kurulu en yeni ana sürüm "
-            f"{max(have) if have else 'yok'}; resmî SDK imajı ({image}) kullanıldı")
+    note = (f"Fix #135/Fix #153: .NET SDK gereksinimi kurulu SDK'larla ({', '.join(map(str, have_versions)) or 'yok'}) "
+            f"karşılanmıyor; resmî SDK imajı ({', '.join(dict.fromkeys(images))}) ve DOTNET_ROLL_FORWARD=Major kullanıldı")
     primary = services[0]
     return replace(info, framework="dotnet_docker", install_command=None, run_command=primary["run_command"],
                    entrypoint=None, services=services, detected_files=list(info.detected_files or []) + [note])
