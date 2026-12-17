@@ -201,3 +201,12 @@ def test_port_owner_pids_parses_netstat(monkeypatch):
            "  TCP    127.0.0.1:7199  127.0.0.1:5000  ESTABLISHED  77\n")
     monkeypatch.setattr(loop.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": out})())
     assert loop.port_owner_pids(7199) == {5752}
+
+
+def test_heavy_dirs_found_up_to_depth(tmp_path):
+    from tools.trials import loop
+    for rel in ("node_modules/a", "apps/web/node_modules", "apps/web/src", "target/debug", ".git/node_modules",
+                "a/b/c/node_modules", "src"):
+        (tmp_path / rel).mkdir(parents=True)
+    found = {p.relative_to(tmp_path).as_posix() for p in loop.heavy_dirs(tmp_path)}
+    assert found == {"node_modules", "apps/web/node_modules", "target"}

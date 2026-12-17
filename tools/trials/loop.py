@@ -53,6 +53,25 @@ STATUS_STAGE = {"cloning": "detect", "analyzing": "detect", "installing": "insta
 
 # ---------------------------------------------------------------- saf yardimcilar (test edilir)
 
+HEAVY_DIR_NAMES = {"node_modules", "target", ".venv", "venv", ".next", ".nuxt", ".gradle", "vendor", "bin", "obj"}
+
+
+def heavy_dirs(root: Path, depth: int = 2) -> list[Path]:
+    """Kok ve alt klasorlerde (depth seviyeye kadar) bagimlilik/derleme klasorleri; .git'e girilmez."""
+    out: list[Path] = []
+    level = [root]
+    for _ in range(depth + 1):
+        nxt = []
+        for d in level:
+            try:
+                children = [c for c in d.iterdir() if c.is_dir() and not c.is_symlink() and c.name != ".git"]
+            except OSError:
+                continue
+            for c in children:
+                (out if c.name in HEAVY_DIR_NAMES else nxt).append(c)
+        level = nxt
+    return out
+
 def scope_verdict(detect: dict) -> tuple[str, Optional[str]]:
     """/detect yanitindan: ('out_of_scope', fw) | ('unknown', fw) | ('in_scope', fw)."""
     fw = detect.get("framework") or ""
@@ -362,6 +381,7 @@ class Loop:
                 fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
         path = Path(rec["path"]) if rec.get("path") else None
         if path and rec.get("verdict") in ("fail", "error"):
+            self._strip_heavy(path)
             self.failed_clones.append(path)
             while len(self.failed_clones) > KEEP_FAILED_CLONES:
                 self._remove(self.failed_clones.pop(0))
@@ -369,6 +389,11 @@ class Loop:
             self._remove(path)
         log(f"{rec['repo']}: {rec.get('verdict')} {rec.get('stage') or ''} {rec.get('class') or ''} "
             f"fw={rec.get('framework')} {rec.get('run_s', rec.get('detect_s'))}s")
+
+    def _strip_heavy(self, path: Path) -> None:
+        """Saklanan basarisiz klon yalniz kaynak incelemesi icindir: bagimlilik/derleme klasorleri silinir."""
+        for heavy in heavy_dirs(path):
+            self._remove(heavy)
 
     def _remove(self, path: Path) -> None:
         try:
