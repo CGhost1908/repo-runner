@@ -161,11 +161,16 @@ def test_disk_gate_removes_idle_clones_and_blocks_when_still_low(tmp_path, monke
     monkeypatch.setattr(loop, "log", lambda msg: None)
     monkeypatch.setattr(loop, "free_ram_gb", lambda: 8.0)
     lp = loop.Loop.__new__(loop.Loop)
-    lp.failed_clones, lp.low_since, lp.disk_low_logged = [], None, None
+    lp.failed_clones, lp.low_since, lp.disk_low_logged, lp.last_prune = [], None, None, None
     lp._remove = lambda d: __import__("shutil").rmtree(d)
+    prunes = []
+    monkeypatch.setattr(loop, "prune_caches", lambda: prunes.append(1))
     monkeypatch.setattr(loop, "free_disk_gb", lambda: 2.0)
     assert lp.gates({"owner/BusyRepo"}) is False
     assert sorted(d.name for d in ws.iterdir()) == ["busyrepo"]
+    assert prunes == []  # suren deneme varken onbellek budanmaz
+    assert lp.gates(set()) is False and prunes == [1]
+    assert lp.gates(set()) is False and prunes == [1]  # 20 dakikada bir
     monkeypatch.setattr(loop, "free_disk_gb", lambda: 50.0)
     assert lp.gates(set()) is True
 

@@ -208,6 +208,31 @@ def log(msg: str) -> None:
 
 # ---------------------------------------------------------------- backend
 
+CACHE_PRUNE_EVERY_S = 1200
+# 2026-12-17 05:26: pnpm deposu 15 dakikada 7,5 -> 10,1 GB, NuGet 1,8 -> 4,2 GB buyudu; klon silmek yetmedi.
+# Budama yalniz suren deneme yokken yapilir (pnpm install sirasinda depo budanmasin). uv kilidini dongu tuttugu
+# icin uv onbellegi budanamaz.
+CACHE_PRUNE_CMDS = (
+    ["corepack", "pnpm", "store", "prune"],
+    ["npm", "cache", "clean", "--force"],
+    ["dotnet", "nuget", "locals", "all", "--clear"],
+    [sys.executable, "-m", "pip", "cache", "purge"],
+)
+
+
+def prune_caches() -> None:
+    before = free_disk_gb()
+    env = {**os.environ, "COREPACK_ENABLE_DOWNLOAD_PROMPT": "0"}
+    for cmd in CACHE_PRUNE_CMDS:
+        exe = shutil.which(cmd[0]) or cmd[0]
+        try:
+            subprocess.run([exe, *cmd[1:]], capture_output=True, timeout=600, env=env, cwd=str(WORKSPACE.parent),
+                           stdin=subprocess.DEVNULL, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log(f"onbellek budama atlandi ({' '.join(cmd[:3])}): {exc}")
+    log(f"onbellekler budandi: {before:.1f} -> {free_disk_gb():.1f} GB")
+
+
 def port_owner_pids(port: int) -> set[int]:
     """Portu LISTEN durumunda tutan PID'ler (netstat; psutil gerekmez)."""
     try:
@@ -354,6 +379,7 @@ class Loop:
     def __init__(self, workers: int, sample: Path, results: Path, queue: Path) -> None:
         self.workers = workers
         self.disk_low_logged: Optional[float] = None
+        self.last_prune: Optional[float] = None
         self.sample = [json.loads(ln) for ln in sample.read_text(encoding="utf-8").splitlines() if ln.strip()]
         self.by_name = {r["full_name"].lower(): r for r in self.sample}
         self.results = results
@@ -417,6 +443,8 @@ class Loop:
             self.failed_clones.clear()
             for d in stale:
                 self._remove(d)
+            if free_disk_gb() < MIN_FREE_DISK_GB and not busy and self._may_prune():
+                prune_caches()
             if free_disk_gb() < MIN_FREE_DISK_GB:
                 if self.disk_low_logged is None or time.monotonic() - self.disk_low_logged > 600:
                     log(f"disk hala az ({free_disk_gb():.1f} GB): yeni deneme baslatilmiyor")
@@ -430,6 +458,13 @@ class Loop:
             self.low_since = time.monotonic()
             log(f"bellek az ({ram:.2f} GB): yeni deneme baslatilmiyor")
         return False
+
+    def _may_prune(self) -> bool:
+        now = time.monotonic()
+        if self.last_prune is not None and now - self.last_prune < CACHE_PRUNE_EVERY_S:
+            return False
+        self.last_prune = now
+        return True
 
     def run_forever(self) -> None:
         self.backend.start()
