@@ -97,6 +97,12 @@ def render(recs: list[dict]) -> str:
     init_ok = sum(1 for r in init.values() if r["verdict"] == "success")
     init_tried = sum(1 for r in init.values() if r["verdict"] in ("success", "fail"))
     fails = [r for r in last.values() if r["verdict"] == "fail"]
+    # Insan girdisi (veritabani, anahtar, dis servis) gereken repolar oranlara katilmaz: arac onlari tek basina
+    # ayaga kaldiramaz; olcut "insansiz calisabilen repoda ayaga kalkti mi"dir.
+    human = {k for k, r in last.items() if r["verdict"] == "fail" and superclass(r.get("class")) == "insan_girdisi"}
+    auto_tried = s["tried"] - len(human)
+    init_auto = [r for k, r in init.items() if k not in human and r["verdict"] in ("success", "fail")]
+    init_auto_ok = sum(1 for r in init_auto if r["verdict"] == "success")
     run_times = sorted(r["run_s"] for r in last.values() if r.get("run_s"))
     times = [r["at"] for r in recs if r.get("at")]
     span = (f"{datetime.fromtimestamp(min(times)):%Y-%m-%d %H:%M} – {datetime.fromtimestamp(max(times)):%Y-%m-%d %H:%M}"
@@ -112,7 +118,11 @@ def render(recs: list[dict]) -> str:
             ["Algılama/klon hatası", v["error"]],
             ["Kapsam içi, çalıştırıldı", s["tried"]],
             ["Başarılı (sağlık kontrolü geçti)", s["success"]],
-            ["Başarı oranı (son durum)", s["rate"]],
+            ["İnsan girdisi gereken (oranlardan çıkarıldı)", len(human)],
+            ["**Başarı oranı, insansız (son durum)**", f"{pct(s['success'], auto_tried)} ({s['success']}/{auto_tried})"],
+            ["**Başarı oranı, insansız (ilk deneme)**",
+             f"{pct(init_auto_ok, len(init_auto))} ({init_auto_ok}/{len(init_auto)})"],
+            ["Başarı oranı (son durum, tümü)", s["rate"]],
             ["Başarı oranı (ilk deneme)", f"{pct(init_ok, init_tried)} ({init_ok}/{init_tried})"],
             ["Medyan çalıştırma süresi (sn)", run_times[len(run_times) // 2] if run_times else "-"],
         ]),

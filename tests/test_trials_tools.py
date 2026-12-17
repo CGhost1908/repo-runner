@@ -282,3 +282,24 @@ def test_prune_caches_removes_cache_dirs_only_when_idle(monkeypatch, tmp_path):
     assert d.exists()
     loop.prune_caches(busy=False)
     assert not d.exists()
+
+
+def test_cache_env_keeps_everything_under_root(tmp_path):
+    from tools.trials import loop
+    env = loop.cache_env(tmp_path)
+    assert env["TEMP"] == env["TMP"] == str(tmp_path / "tmp")
+    assert all(v.startswith(str(tmp_path)) for v in env.values())
+    assert {"npm_config_cache", "npm_config_store_dir", "UV_CACHE_DIR", "NUGET_PACKAGES"} <= set(env)
+
+
+def test_queue_only_skips_sample(tmp_path):
+    from tools.trials import loop
+    lp = loop.Loop.__new__(loop.Loop)
+    lp.queue, lp.results, lp.by_name = tmp_path / "q.txt", tmp_path / "r.jsonl", {}
+    lp.sample = [{"full_name": "a/b", "url": "u"}]
+    lp.queue_only = True
+    assert lp.next_item(set()) is None
+    lp.queue.write_text("c/d\n", encoding="utf-8")
+    assert lp.next_item(set())[1] == "rerun"
+    lp.queue_only = False
+    assert lp.next_item(set())[0]["full_name"] == "a/b"

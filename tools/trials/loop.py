@@ -36,7 +36,10 @@ from tools.trials.classify import classify_log  # noqa: E402
 
 DATA = ROOT / "docs" / "trial-runs"
 HOME = Path.home() / ".repo-runner"
-WORKSPACE = HOME / "trial-ws"
+# C: dar; klonlar, paket onbellekleri ve gecici dosyalar REPO_RUNNER_TRIAL_ROOT'a (orn. D:/repo-runner-trials) alinir.
+TRIAL_ROOT = Path(os.environ.get("REPO_RUNNER_TRIAL_ROOT") or HOME)
+WORKSPACE = TRIAL_ROOT / "trial-ws"
+CACHE_ROOT = TRIAL_ROOT / "cache"
 LOG_DIR = HOME / "trial-logs"
 API_PORT = 7199
 DETECT_TIMEOUT_S = 420
@@ -158,7 +161,17 @@ def free_ram_gb() -> float:
 
 
 def free_disk_gb() -> float:
-    return shutil.disk_usage(HOME).free / 2**30
+    """Ev dizini (Docker diski ayni suruculer) ile deneme kokunun bulundugu surucuden bos alani az olani."""
+    roots = {HOME.anchor or str(HOME), TRIAL_ROOT.anchor or str(TRIAL_ROOT)}
+    return min(shutil.disk_usage(r).free for r in roots) / 2**30
+
+
+def cache_env(root: Path) -> dict:
+    """Denemelerin paket onbellekleri ve gecici dosyalari icin ortam degiskenleri (hepsi root altinda)."""
+    names = {"npm_config_cache": "npm", "npm_config_store_dir": "pnpm-store", "YARN_CACHE_FOLDER": "yarn",
+             "UV_CACHE_DIR": "uv", "PIP_CACHE_DIR": "pip", "NUGET_PACKAGES": "nuget", "GOMODCACHE": "gomod",
+             "GOCACHE": "gobuild", "GRADLE_USER_HOME": "gradle", "TEMP": "tmp", "TMP": "tmp"}
+    return {k: str(root / v) for k, v in names.items()}
 
 
 def git_head() -> str:
@@ -238,7 +251,7 @@ SAFE_WHILE_BUSY = ("dotnet", sys.executable)
 # 'pnpm store prune' 10 GB'lik depoda iki kez 300 sn'yi asti ve kilit birakti; yalniz guncel katmani (v11) gorur,
 # v3/v10 katmanlari hic budanmaz. Bunun yerine bostayken onbellek klasorleri silinir (indirmeyle yeniden olusur).
 CACHE_DIRS = tuple(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / d
-                   for d in ("pnpm/store", "Yarn/Cache"))
+                   for d in ("pnpm/store", "Yarn/Cache")) + ((CACHE_ROOT,) if TRIAL_ROOT != HOME else ())
 PRUNE_TIMEOUT_S = 300
 
 
@@ -257,6 +270,8 @@ def prune_caches(busy: bool = False) -> None:
     if not busy:  # kurulum suren bir denemenin altindan depo cekilmesin
         for d in CACHE_DIRS:
             shutil.rmtree(d, ignore_errors=True)
+        if TRIAL_ROOT != HOME:  # backend'in TEMP'i burada; silinince arac gecici dosya acamaz
+            (CACHE_ROOT / "tmp").mkdir(parents=True, exist_ok=True)
     log(f"onbellekler budandi: {before:.1f} -> {free_disk_gb():.1f} GB")
 
 
@@ -327,6 +342,9 @@ class Backend:
             log(f"port {API_PORT} eski surecte (pid {pid}); kapatiliyor")
             kill_tree(pid)
         env = {**os.environ, "REPO_RUNNER_WORKSPACE_DIR": str(WORKSPACE), "PYTHONIOENCODING": "utf-8"}
+        if TRIAL_ROOT != HOME:
+            env.update(cache_env(CACHE_ROOT))
+            Path(env["TEMP"]).mkdir(parents=True, exist_ok=True)
         out = (LOG_DIR / "backend.log").open("a", encoding="utf-8")
         self.commit = git_head()
         self.proc = subprocess.Popen(
@@ -440,7 +458,8 @@ class Trial:
 # ---------------------------------------------------------------- ana dongu
 
 class Loop:
-    def __init__(self, workers: int, sample: Path, results: Path, queue: Path) -> None:
+    def __init__(self, workers: int, sample: Path, results: Path, queue: Path, queue_only: bool = False) -> None:
+        self.queue_only = queue_only  # duzeltme evresi: yeni orneklem reposu alinmaz, yalniz kuyruk
         self.workers = workers
         self.disk_low_logged: Optional[float] = None
         self.last_prune: Optional[float] = None
@@ -459,6 +478,8 @@ class Loop:
             item = self.by_name.get(name.lower()) or {"full_name": name, "url": f"https://github.com/{name}"}
             if name.lower() not in busy:
                 return item, "rerun"
+        if self.queue_only:
+            return None
         done = done_keys(self.results) | busy
         for item in self.sample:
             if item["full_name"].lower() not in done:
@@ -590,10 +611,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--sample", type=Path, default=DATA / "sample-v1.jsonl")
     ap.add_argument("--results", type=Path, default=DATA / "results.jsonl")
     ap.add_argument("--queue", type=Path, default=DATA / "queue.txt")
+    ap.add_argument("--queue-only", action="store_true", help="orneklemden yeni repo alma (duzeltme evresi)")
     a = ap.parse_args(argv)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     WORKSPACE.mkdir(parents=True, exist_ok=True)
-    loop = Loop(a.workers, a.sample, a.results, a.queue)
+    loop = Loop(a.workers, a.sample, a.results, a.queue, a.queue_only)
     try:
         loop.run_forever()
     finally:
