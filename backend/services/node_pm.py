@@ -171,6 +171,24 @@ def _container_workdir(working_dir) -> str:
     return wd
 
 
+_EXACT_NODE = re.compile(r"^\s*[=v]?\s*(\d+\.\d+\.\d+)\s*$")
+
+
+def node_image_tag(pkg_dir: Path, major: int) -> str:
+    """Fix #136: engines.node tam surum ("13.12.0") ise o surumun imaji; yarn v1 engines'i yamaya kadar denetler.
+
+    shamahoque/mern-social: node:13 = 13.14.0, yarn "Expected version 13.12.0" ile durdu.
+    """
+    try:
+        engines = json.loads((pkg_dir / "package.json").read_text(encoding="utf-8", errors="ignore")).get("engines") or {}
+    except (OSError, ValueError, AttributeError):
+        return str(major)
+    m = _EXACT_NODE.match(str(engines.get("node") or "")) if isinstance(engines, dict) else None
+    if m and int(m.group(1).split(".")[0]) == major:
+        return m.group(1)
+    return str(major)
+
+
 def _pnpm_prep(major: int) -> str:
     """Fix #104: official node:<major> images ship npm + yarn but not pnpm."""
     # >=16: corepack enable | <=10: pnpm@5 | 11-13: pnpm@6 | 14-15: pnpm@7 (newest pnpm that runs on that Node)
@@ -204,7 +222,7 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int) -> dict:
     name = "rr_" + re.sub(r"[^a-z0-9]", "", f"{repo_dir.name}{wd}".lower())[:30] + f"_{port}"
     mount = repo_dir.resolve().as_posix()
     cmd = (f'docker run --rm --name {name} -p {port}:{port} -e PORT={port} -e HOST=0.0.0.0 '
-           f'-v "{mount}:/app" -w /app/{wd} node:{major} sh -c "{script}"')
+           f'-v "{mount}:/app" -w /app/{wd} node:{node_image_tag(repo_dir / wd, major)} sh -c "{script}"')
     return {**svc, "framework": f"{svc.get('framework', 'node')}_docker", "install_command": None, "run_command": cmd}
 
 
