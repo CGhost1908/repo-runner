@@ -1402,11 +1402,22 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         from backend.services.readme_args import readme_cli_plan, binary_names
         extra, readme_note = readme_cli_plan(repo_dir, binary_names(repo_dir), port)
         from backend.services.go_sum import go_sum_incomplete
-        plan = dict(framework="go", tool="go", image="golang:1", install="go mod download",
+        from backend.services.go_embed import go_embed_plan
+        notes = []
+        install = "go mod download"
+        if go_sum_incomplete(repo_dir):  # Fix #156: go.sum yok/eksik (orn. .gitignore'da) -> download yetmez, tidy yazar
+            install = "go mod tidy"
+            notes.append("Fix #156: go.sum eksik → `go mod tidy` ile tamamlanacak")
+        embed = go_embed_plan(repo_dir)  # Fix #157: eslesmeyen //go:embed hedefi (docker_pre/docker_only/note)
+        if embed.get("note"):
+            notes.append(embed["note"])
+        plan = dict(framework="go", tool="go", image="golang:1", install=install,
                     run=f"{_go_run_prefix(repo_dir, '')} {_go_main_target(repo_dir)}" + (f" {extra}" if extra else ""),
                     readme_note=readme_note, **_health(extra))
-        if go_sum_incomplete(repo_dir):  # Fix #156: go.sum yok/eksik (orn. .gitignore'da) -> download yetmez, tidy yazar
-            plan.update(install="go mod tidy", note="Fix #156: go.sum eksik → `go mod tidy` ile tamamlanacak")
+        if embed:
+            plan.update(docker_pre=embed["docker_pre"], docker_only=True)
+        if notes:
+            plan["note"] = " | ".join(notes)
         return plan
     if any(has(m) for m in PRE_MODULE_GO_MARKERS):
         from backend.services.readme_args import readme_cli_plan, binary_names
