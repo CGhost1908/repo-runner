@@ -7,11 +7,11 @@ from backend.services import polyglot
 @pytest.mark.parametrize("gemfile,ruby_version,expected", [
     ('source "https://rubygems.org"\nruby "3.4.10"\ngem "rails"\n', None, "ruby:3.4.10"),
     ("ruby '3.2'\ngem 'rails'\n", None, "ruby:3.2"),
-    ('ruby "~> 3.2"\ngem "rails"\n', None, "ruby:3"),
+    ('ruby "~> 3.2"\ngem "rails"\n', None, polyglot.RUBY_DEFAULT_IMAGE),
     ('ruby file: ".ruby-version"\ngem "rails"\n', "ruby-3.3.6\n", "ruby:3.3.6"),
     ('gem "rails"\n', "3.1.4", "ruby:3.1.4"),
-    ('gem "rails"\n', "jruby-9.4", "ruby:3"),
-    ('gem "rails"\n', None, "ruby:3"),
+    ('gem "rails"\n', "jruby-9.4", polyglot.RUBY_DEFAULT_IMAGE),
+    ('gem "rails"\n', None, polyglot.RUBY_DEFAULT_IMAGE),
 ])
 def test_ruby_image_from_pins(tmp_path, gemfile, ruby_version, expected):
     (tmp_path / "Gemfile").write_text(gemfile, encoding="utf-8")
@@ -35,7 +35,7 @@ def test_stale_ruby_version_falls_back_to_dockerfile(tmp_path):
     (tmp_path / "Dockerfile").write_text("FROM ruby:3.2.2-slim-bookworm AS bundler\n", encoding="utf-8")
     assert polyglot._ruby_image(tmp_path) == "ruby:3.2.2"
     (tmp_path / "Dockerfile").unlink()
-    assert polyglot._ruby_image(tmp_path) == "ruby:3"
+    assert polyglot._ruby_image(tmp_path) == polyglot.RUBY_DEFAULT_IMAGE
 
 
 def test_ruby_version_kept_when_bundler_compatible(tmp_path):
@@ -45,3 +45,8 @@ def test_ruby_version_kept_when_bundler_compatible(tmp_path):
     (tmp_path / "Gemfile.lock").write_text("BUNDLED WITH\n   2.1.4\n", encoding="utf-8")
     (tmp_path / ".ruby-version").write_text("2.5.5\n", encoding="utf-8")
     assert polyglot._ruby_image(tmp_path) == "ruby:2.5.5"
+
+
+def test_default_ruby_avoids_34_bundled_gem_split():
+    # Fix #134 - ItsPatrq/minimal-music-project: Jekyll 3.10 Ruby 3.4'te "cannot load such file -- base64"
+    assert polyglot.RUBY_DEFAULT_IMAGE == "ruby:3.3"

@@ -594,6 +594,12 @@ _RUBY_PIN = re.compile(r"^\s*ruby\s+['\"](\d+\.\d+(?:\.\d+)?)['\"]", re.MULTILIN
 _RUBY_VERSION_FILE = re.compile(r"^(?:ruby-)?(\d+\.\d+(?:\.\d+)?)\s*$")
 
 
+# Fix #134: surum sabitlemeyen projeler icin varsayilan Ruby. Ruby 3.4 base64, bigdecimal, csv, mutex_m, drb vb.'yi
+# varsayilan gem'den bundled gem'e cevirdi; eski Gemfile'lar (Jekyll 3.x: "cannot load such file -- base64") 3.4'te
+# kirilir. 3.3 bu gem'leri hala varsayilan olarak getirir ve Rails 8 / Jekyll 4 ile de calisir.
+RUBY_DEFAULT_IMAGE = "ruby:3.3"
+
+
 def _ruby_image(repo_dir: Path) -> str:
     """Fix #115: Gemfile `ruby "x.y.z"` ya da .ruby-version sabitse ayni surumun resmi imaji kullanilir.
 
@@ -619,7 +625,7 @@ def _ruby_image(repo_dir: Path) -> str:
                       read_text_any(df), re.MULTILINE | re.IGNORECASE)
         if m and _ver_tuple(m.group(1)) >= floor:
             return f"ruby:{m.group(1)}"
-    return "ruby:3"
+    return RUBY_DEFAULT_IMAGE
 
 
 # Bundler surumu -> calistigi en dusuk Ruby (rubygems.org bundler gemspec required_ruby_version)
