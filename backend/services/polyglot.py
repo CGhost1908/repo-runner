@@ -876,6 +876,77 @@ def _bundle_install(repo_dir: Path, image: str) -> str:
     return f"gem install bundler -v {m.group(1)}.{m.group(2)}.{m.group(3)} --no-document && bundle install"
 
 
+# Fix #149: bu gem'ler Linux sistem kutuphanesi ister; resmi ruby imajinda yoktur. Paket adlari bookworm ve trixie'de
+# ortak olmali (libvips42 / libvips42t64 gibi t64 gecisinden etkilenen calisma zamani adlari kullanilmaz); -dev
+# paketleri dogru calisma zamani kutuphanesini bagimlilik olarak ceker. Tek gecersiz ad butun apt komutunu dusurur.
+RUBY_GEM_APT_PACKAGES = {
+    "ruby-vips": "libvips-dev",          # vips.so.42 (lylo/pagecord, yshmarov/moneygun, lobsters, alchemy_cms ...)
+    "ffi-libarchive": "libarchive-dev",  # libarchive.so.13 (manyfold3d/manyfold)
+    "libarchive": "libarchive-dev",
+    "execjs": "nodejs",                  # 'Could not find a JavaScript runtime' (ElixirTeSS/TeSS, openSUSE/osem)
+}
+_EMBEDDED_JS_GEMS = ("mini_racer", "therubyracer", "duktape", "therubyrhino")
+WEBRICK_VERSION = "1.9.1"
+WEBRICK_DIR = "/opt/rr_webrick"  # /app disinda: kullanicinin Gemfile'i ve klasoru degismez
+
+
+def _lock_has_gem(lock_text: str, *names: str) -> bool:
+    """Gemfile.lock'ta gem girdisi tam 4 bosluklu satirdir (`    ad (surum)`); 6 bosluklu bagimlilik satirlari sayilmaz."""
+    if not lock_text or not names:
+        return False
+    alt = "|".join(re.escape(n) for n in names)
+    return re.search(rf"^ {{4}}(?:{alt}) \(", lock_text, re.MULTILINE | re.IGNORECASE) is not None
+
+
+def _gem_declared(repo_dir: Path, gemfile: str, *names: str) -> bool:
+    lock = repo_dir / "Gemfile.lock"
+    return _has_gem(gemfile, *names) or (lock.is_file() and _lock_has_gem(read_text_any(lock), *names))
+
+
+def _ruby_apt_packages(repo_dir: Path, gemfile: str) -> list:
+    """Fix #149: Gemfile ya da Gemfile.lock'taki gemlerin istedigi Debian paketleri (sirali, tekrarsiz)."""
+    pkgs = set()
+    for gem, pkg in RUBY_GEM_APT_PACKAGES.items():
+        if gem == "execjs" and _gem_declared(repo_dir, gemfile, *_EMBEDDED_JS_GEMS):
+            continue  # gomulu JS calisma zamani (mini_racer ...) varsa nodejs gerekmez
+        if _gem_declared(repo_dir, gemfile, gem):
+            pkgs.add(pkg)
+    return sorted(pkgs)
+
+
+def _jekyll_needs_webrick(repo_dir: Path, gemfile: str, image: str) -> bool:
+    """Fix #149: Ruby >= 3'te webrick varsayilan gem degildir; Jekyll < 4.3 onu bagimlilik olarak getirmez
+    (Mabbs/mabbs.github.io: 'cannot load such file -- webrick'). Kilitte jekyll surumu varsa ona bakilir; kilit
+    yoksa github-pages (Jekyll 3.x sabitler) ya da Gemfile'da 2.x/3.x isaret eden jekyll kisiti webrick gerektirir."""
+    m = re.match(r"ruby:(\d+)", image)
+    if not m or int(m.group(1)) < 3 or _gem_declared(repo_dir, gemfile, "webrick"):
+        return False
+    lock = repo_dir / "Gemfile.lock"
+    if lock.is_file():
+        jm = re.search(r"^ {4}jekyll \((\d+)\.(\d+)", read_text_any(lock), re.MULTILINE)
+        if jm:
+            return (int(jm.group(1)), int(jm.group(2))) < (4, 3)
+    if _has_gem(gemfile, "github-pages"):
+        return True
+    jl = re.search(r"""^\s*gem\s+["']jekyll["']\s*,\s*["'][~<>=\s]*([23])\.""", gemfile, re.MULTILINE)
+    return jl is not None
+
+
+def _ruby_docker_prelude(packages: list, webrick: bool) -> str:
+    """Yalniz Docker yolu: bundle install'dan once calisan kabuk parcasi. Parcada cift tirnak ve dolar isareti yok
+    (_containerize betigi sh -c "..." icine koyar). `||` yalniz kendi grubunu kapsar; apt/gem hatasi uyari yazar,
+    kurulum surer."""
+    parts = []
+    if packages:
+        parts.append("(apt-get update && apt-get install -y --no-install-recommends " + " ".join(packages)
+                     + " || echo 'UYARI: apt ile sistem kutuphaneleri kurulamadi, kuruluma devam ediliyor')")
+    if webrick:
+        parts.append(f"(gem install webrick -v {WEBRICK_VERSION} --no-document --install-dir {WEBRICK_DIR}"
+                     " || echo 'UYARI: webrick kurulamadi, kuruluma devam ediliyor')")
+        parts.append(f"export RUBYLIB={WEBRICK_DIR}/gems/webrick-{WEBRICK_VERSION}/lib")
+    return "; ".join(parts)
+
+
 def _plan(repo_dir: Path, port: int) -> Optional[dict]:
     """(framework, tool, image, install, run) for the first ecosystem marker found at repo root."""
     def has(name: str) -> bool:
@@ -935,16 +1006,21 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
     if has("Gemfile"):
         gemfile = read("Gemfile")
         if _has_gem(gemfile, "jekyll", "github-pages") or _jekyll_theme(repo_dir, gemfile):
-            # shortcut: Jekyll < 4.3 on Ruby 3 lacks webrick; add `bundle add webrick` if such a site shows up
-            return dict(framework="jekyll", tool="bundle", image=_ruby_image(repo_dir), install="bundle install",
-                        run=f"bundle exec jekyll serve --host 0.0.0.0 --port {port}")
+            # Fix #149: Jekyll < 4.3 + Ruby 3 webrick'siz kalir. `bundle add` kullanicinin Gemfile'ini degistirirdi;
+            # bunun yerine webrick konteynerde /opt altina kurulur, RUBYLIB ile verilir (yalniz Docker yolu: docker_pre)
+            image = _ruby_image(repo_dir)
+            return dict(framework="jekyll", tool="bundle", image=image, install="bundle install",
+                        run=f"bundle exec jekyll serve --host 0.0.0.0 --port {port}",
+                        docker_pre=_ruby_docker_prelude(_ruby_apt_packages(repo_dir, gemfile),
+                                                        _jekyll_needs_webrick(repo_dir, gemfile, image)))
         rails = _has_gem(gemfile, "rails") or (repo_dir / "bin" / "rails").exists()
         run = f"bundle exec rails server -b 0.0.0.0 -p {port}" if rails else _rack_run(repo_dir, gemfile, port)
         if rails and _rails_sqlite_prepare(repo_dir):  # Fix #130
             run = f"bundle exec rails db:prepare && {run}"
         image = _ruby_image(repo_dir)
         return dict(framework="ruby_rails" if rails else "ruby_rack", tool="bundle", image=image,
-                    install=_bundle_install(repo_dir, image), run=run)
+                    install=_bundle_install(repo_dir, image), run=run,
+                    docker_pre=_ruby_docker_prelude(_ruby_apt_packages(repo_dir, gemfile), False))  # Fix #149
     sinatra_rb = next((f.name for f in sorted(repo_dir.glob("*.rb"))
                        if re.search(r"require\s+['\"]sinatra", f.read_text(encoding="utf-8", errors="ignore"))), None)
     if sinatra_rb or has("config.ru"):
@@ -1000,11 +1076,13 @@ RUST_LEAN_ENV = ("CARGO_PROFILE_DEV_DEBUG=0", "CARGO_INCREMENTAL=0")
 
 
 def _containerize(repo_dir: Path, port: int, image: str, install: Optional[str], run: str,
-                  extra_env: tuple = (), app_port: Optional[int] = None) -> str:
+                  extra_env: tuple = (), app_port: Optional[int] = None, pre: str = "") -> str:
     # Commands that pass the port explicitly listen on it; otherwise guess the app's hardcoded port
     if app_port is None:
         app_port = port if str(port) in run else (infer_app_port(repo_dir) or port)
     script = f"{install} && {run}" if install else run
+    if pre:  # Fix #149: apt/webrick hazirligi bundle install'dan once; `;` ile ayrilir, hatasi kurulumu durdurmaz
+        script = f"{pre}; {script}"
     # The script is wrapped in sh -c "..."; nested double quotes (go -ldflags "...") would break it.
     # go_ldflags values only contain whitelisted characters, so single quotes are safe here.
     script = script.replace('"', "'")
@@ -1210,7 +1288,7 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
             extra_env = tuple(extra_env) + cargo_env + RUST_LEAN_ENV
             found_markers = list(found_markers) + cargo_notes
         run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"], extra_env,
-                            app_port=plan.get("health_port"))
+                            app_port=plan.get("health_port"), pre=plan.get("docker_pre") or "")
         if plan.get("health_note"):  # Fix #66: container port from README curl example, health check on host port
             found_markers = list(found_markers) + [plan["health_note"]]
     elif has_dockerfile and not prebuilt and shutil.which("docker"):
