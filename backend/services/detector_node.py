@@ -147,6 +147,67 @@ _RUN_SCRIPTS = ("dev", "start", "serve")
 _APP_DIR_PREF = ("web", "app", "frontend", "front", "client", "site", "www", "website", "server", "api", "backend")
 _NON_APP_HINTS = ("sdk", "lib", "shared", "common", "utils", "util", "types", "config", "eslint", "tsconfig", "ui",
                   "components", "core", "docs", "example", "examples", "test", "e2e", "storybook", "cli", "plugin")
+_ENV_PREFIX_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+")
+_PM_RUN_RE = re.compile(r"^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([\w:.-]+)(?:\s|$)")
+_NODE_VALUE_FLAGS = {"-r", "--require", "--import", "--loader", "--watch", "-w", "--ext", "-e", "--env-file",
+                     "--max-old-space-size", "--inspect-port", "--delay"}
+
+
+def _node_entry_file(scripts: dict, script: str, depth: int = 0) -> Optional[str]:
+    """Fix #159: betigin (yonlendirmeler dahil) calistirdigi goreli 'node/nodemon <dosya>' girisi; ilk adimda degilse ya da belirsizse None."""
+    body = scripts.get(script)
+    if not isinstance(body, str) or depth > 3 or f"pre{script}" in scripts:
+        return None  # pre<betik> kancasi derleme yapiyor olabilir: komut degismez
+    segments = [seg.strip() for seg in body.split("&&")]
+    first = _ENV_PREFIX_RE.sub("", segments[0])
+    first = re.sub(r"^cross-env\s+", "", first)
+    first = _ENV_PREFIX_RE.sub("", first)
+    redirect = _PM_RUN_RE.match(first)
+    if redirect and redirect.group(1) != "build" and redirect.group(1) in scripts:
+        return _node_entry_file(scripts, redirect.group(1), depth + 1) if len(segments) == 1 else None
+    tokens = first.split()
+    if len(tokens) < 2 or tokens[0] not in ("node", "nodemon") or any(c in first for c in "|;<>`$()"):
+        return None
+    i = 1
+    while i < len(tokens) and tokens[i].startswith("-"):
+        if tokens[i] == "--exec" or tokens[i] in ("-x",):
+            return None
+        i += 2 if tokens[i] in _NODE_VALUE_FLAGS else 1
+    if i >= len(tokens):
+        return None
+    rel = tokens[i]
+    while rel.startswith("./"):
+        rel = rel[2:]
+    if not _SAFE_REL_PATH.match(rel) or ".." in rel.split("/") or not rel.lower().endswith((".js", ".cjs", ".mjs")):
+        return None
+    return rel
+
+
+def _with_build_step(pkg_dir: Path, pm: str, run_cmd: Optional[str]) -> Optional[str]:
+    """Fix #159: calistirilan betik pakette olmayan bir .js dosyasini calistiriyor ve 'build' betigi varsa komutun basina derleme eklenir."""
+    if not run_cmd or "&&" in run_cmd:
+        return run_cmd
+    env = _ENV_PREFIX_RE.match(run_cmd)
+    rest = run_cmd[env.end():] if env else run_cmd
+    m = _PM_RUN_RE.match(rest)
+    if not m:
+        return run_cmd
+    script = m.group(1)
+    scripts, _ = _run_scripts(pkg_dir / "package.json")
+    if script == "build" or not isinstance(scripts.get("build"), str) or not scripts["build"].strip():
+        return run_cmd
+    entry = _node_entry_file(scripts, script)
+    if not entry:
+        return run_cmd
+    try:
+        target = (pkg_dir / entry).resolve()
+        if not target.is_relative_to(pkg_dir.resolve()) or target.exists():
+            return run_cmd
+    except (OSError, ValueError):
+        return run_cmd
+    return f"{env.group(0) if env else ''}{pm} run build && {rest}"
+
+
 _NON_APP_PATH = {"node_modules", ".git", "example", "examples", "docs", "doc", "test", "tests", "e2e", "fixtures",
                  "fixture", "template", "templates", "playground", "playgrounds", "sandbox", "demo", "demos", "bench"}
 _WEB_DEPS = ("next", "vite", "react-scripts", "nuxt", "@sveltejs/kit", "astro", "express", "fastify", "@nestjs/core",
@@ -542,7 +603,14 @@ class NodeInspectMixin:
     def _inspect_package_json(self, pkg_path: Path, default_port: int) -> dict:
         from backend.services.node_pm import adapt_commands, detect_package_manager
         info = _http_server_port(pkg_path, _orchestrator_port_env(pkg_path, self._inspect_package_json_npm(pkg_path, default_port)))
-        return adapt_commands(info, detect_package_manager(pkg_path.parent))
+        pm = detect_package_manager(pkg_path.parent)
+        info = adapt_commands(info, pm)
+        # Fix #159: kendi derlenmemis cikti dosyasini calistiran paket baslatmadan once derlenir
+        run = _with_build_step(pkg_path.parent, pm, info.get("run_command"))
+        if run != info.get("run_command"):
+            info = {**info, "run_command": run,
+                    "note": (info.get("note", "") + " Fix #159: çalıştırılan dosya yok; başlatmadan önce 'build' betiği çalışır.").strip()}
+        return info
 
     def _inspect_package_json_npm(self, pkg_path: Path, default_port: int) -> dict:
         """

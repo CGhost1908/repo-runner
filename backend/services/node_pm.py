@@ -96,10 +96,37 @@ def with_corepack_shims(env: dict) -> dict:
     return {**env, "PATH": f"{d}{os.pathsep}{path}" if path else str(d)}
 
 
+_CHAIN_RUNNER = (
+    "import json,subprocess,sys\n"
+    "for s in json.loads(sys.argv[1]):\n"
+    "    print('[Fix #159] ' + ' '.join(s), flush=True)\n"
+    "    rc = subprocess.call(s)\n"
+    "    if rc:\n"
+    "        print('[Fix #159] adim basarisiz (cikis %d): %s' % (rc, ' '.join(s)), flush=True)\n"
+    "        sys.exit(rc)\n"
+)
+
+
+def _chain_argv(tokens: list) -> list:
+    """`A && B` -> tek argv: Python sarmalayici adimlari sirayla (kabuksuz) calistirir, biri basarisizsa durur."""
+    import sys
+    steps, cur = [], []
+    for t in tokens:
+        if t == "&&":
+            steps.append(cur)
+            cur = []
+        else:
+            cur.append(t)
+    steps.append(cur)
+    return [sys.executable, "-c", _CHAIN_RUNNER, json.dumps([resolve_node_cmd(s) for s in steps if s])]
+
+
 def resolve_node_cmd(tokens: list) -> list:
     """Make pnpm/yarn runnable without a global install (via corepack) and add Windows .cmd shims."""
     if not tokens:
         return tokens
+    if "&&" in tokens:  # Fix #159: "<pm> run build && <baslat>" -- kabuk yok, adimlar sirayla bir Python sarmalayicisinda
+        return _chain_argv(tokens)
     out = list(tokens)
     if out[0] in ("pnpm", "yarn") and not shutil.which(out[0]):
         out = ["corepack", *out]
@@ -217,7 +244,12 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int) -> dict:
     wd = _container_workdir(svc.get("working_dir"))
     run = re.sub(r"^(?:[A-Z_]+=\S+\s+)+", "", svc["run_command"])
     install = svc.get("install_command") or "npm install"
-    run = expand_chained_script(run, repo_dir / wd / "package.json")
+    build, sep, tail = run.partition(" && ")  # Fix #159: "<pm> run build && <baslat>" -- derleme adimi korunur
+    if not (sep and re.fullmatch(r"(?:npm|pnpm|yarn|bun) run build", build)):
+        build, tail = "", run
+    run = expand_chained_script(tail, repo_dir / wd / "package.json")
+    if build:
+        run = f"{build} && {run}"
     # Fix #104: `{pm} dev` (Fix #87) and `{pm} run dev` both; start/serve untouched
     if re.search(r"\b(?:run\s+)?dev\b", run) and "--host" not in run and " -H " not in run:
         # dev servers bind localhost by default: unreachable through the container port mapping
