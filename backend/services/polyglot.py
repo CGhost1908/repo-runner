@@ -894,8 +894,13 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
                     install="gem install sinatra puma rackup", run=run)
     hugo_cfg = any(has(f) for f in ("hugo.toml", "hugo.yaml", "hugo.json", "config.toml", "config.yaml", "config.json"))
     if hugo_cfg and (repo_dir / "content").is_dir() and (has("layouts") or has("themes")):
-        return dict(framework="hugo", tool="hugo", image=_hugo_image(repo_dir), install=None,
-                    run=f"hugo server --bind 0.0.0.0 --port {port} --baseURL http://localhost:{port}/ --appendPort=false")
+        run = f"hugo server --bind 0.0.0.0 --port {port} --baseURL http://localhost:{port}/ --appendPort=false"
+        if has("package.json"):
+            # Fix #144: PostCSS/Tailwind gibi Hugo Pipes araclari node_modules ister (felipecordero.github.io:
+            # "Cannot find module 'tailwindcss'"). hugomods exts imaji node/npm icerir.
+            npm = "npm ci" if has("package-lock.json") else "npm install"
+            run = f"{npm} --no-audit --no-fund && {run}"
+        return dict(framework="hugo", tool="hugo", image=_hugo_image(repo_dir), install=None, run=run)
     if has("composer.json") or has("index.php"):
         if has("artisan"):
             run = f"php artisan serve --host=0.0.0.0 --port={port}"

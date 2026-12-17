@@ -32,3 +32,15 @@ def test_unpublished_or_too_old_pin_falls_back(tmp_path):
     assert not polyglot._hugo_image(tmp_path).startswith("hugomods/hugo:exts-0.167")
     _site(tmp_path, "netlify.toml", 'HUGO_VERSION = "0.80.0"\n')
     assert "0.80.0" not in polyglot._hugo_image(tmp_path)
+
+
+def test_hugo_site_with_package_json_installs_node_modules(tmp_path):
+    # Fix #144 - felipecordero.github.io: PostCSS 'Cannot find module tailwindcss'
+    _site(tmp_path, "hugo.toml", "baseURL = '/'\n")
+    (tmp_path / "content").mkdir()
+    (tmp_path / "layouts").mkdir()
+    plan = polyglot._plan(tmp_path, 9000)
+    assert plan["framework"] == "hugo" and plan["run"].startswith("hugo server")
+    _site(tmp_path, "package.json", '{"devDependencies": {"tailwindcss": "3"}}')
+    _site(tmp_path, "package-lock.json", "{}")
+    assert polyglot._plan(tmp_path, 9000)["run"].startswith("npm ci --no-audit --no-fund && hugo server")
