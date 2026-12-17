@@ -186,6 +186,20 @@ def kill_tree(pid: int) -> None:
                    check=False)
 
 
+def run_tree_timeout(cmd: list[str], timeout: float, **kw) -> Optional[int]:
+    """subprocess.run gibi, ama zaman asiminda tum agac oldurulur ve cikti borusu beklenmez.
+
+    07:04: corepack.CMD -> node -> pnpm-native zincirinde run(timeout=300) yalniz cmd.exe'yi oldurdu; pnpm-native
+    oksuz kalip depo kilidini tutmaya devam etti. Cikti DEVNULL'a gider (boru torunlar yuzunden kapanmaz).
+    """
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, **kw)
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill_tree(proc.pid)
+        return None
+
+
 def remove_trial_containers() -> None:
     if not shutil.which("docker"):
         return
@@ -233,9 +247,9 @@ def prune_caches(busy: bool = False) -> None:
             continue
         exe = shutil.which(cmd[0]) or cmd[0]
         try:
-            subprocess.run([exe, *cmd[1:]], capture_output=True, timeout=PRUNE_TIMEOUT_S, env=env, cwd=str(WORKSPACE.parent),
-                           stdin=subprocess.DEVNULL, check=False)
-        except (OSError, subprocess.SubprocessError) as exc:
+            if run_tree_timeout([exe, *cmd[1:]], PRUNE_TIMEOUT_S, env=env, cwd=str(WORKSPACE.parent)) is None:
+                log(f"onbellek budama zaman asimi, agac olduruldu ({' '.join(cmd[:3])})")
+        except OSError as exc:
             log(f"onbellek budama atlandi ({' '.join(cmd[:3])}): {exc}")
     log(f"onbellekler budandi: {before:.1f} -> {free_disk_gb():.1f} GB")
 

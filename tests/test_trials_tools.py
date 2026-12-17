@@ -244,7 +244,7 @@ def test_prune_caches_skips_package_manager_stores_while_busy(monkeypatch):
     monkeypatch.setattr(loop, "log", lambda msg: None)
     monkeypatch.setattr(loop, "free_disk_gb", lambda: 3.0)
     monkeypatch.setattr(loop.shutil, "which", lambda name: name)
-    monkeypatch.setattr(loop.subprocess, "run", lambda cmd, **kw: ran.append(cmd[:2]))
+    monkeypatch.setattr(loop, "run_tree_timeout", lambda cmd, timeout, **kw: ran.append(cmd[:2]) or 0)
     loop.prune_caches(busy=True)
     assert all(c[0] in loop.SAFE_WHILE_BUSY for c in ran) and len(ran) == 2
     ran.clear()
@@ -259,3 +259,13 @@ def test_report_skips_harness_invalidated_records(tmp_path):
         {"repo": "a/x", "commit": "c", "verdict": "fail", "harness_note": "kilit"},
         {"repo": "b/y", "commit": "c", "verdict": "success"}]), encoding="utf-8")
     assert [r["repo"] for r in report.load(f)] == ["b/y"]
+
+
+def test_run_tree_timeout_kills_tree(monkeypatch):
+    import sys as _sys
+    from tools.trials import loop
+    killed = []
+    monkeypatch.setattr(loop, "kill_tree", lambda pid: killed.append(pid) or __import__("os").kill(pid, 9))
+    assert loop.run_tree_timeout([_sys.executable, "-c", "pass"], 30) == 0
+    assert loop.run_tree_timeout([_sys.executable, "-c", "import time; time.sleep(30)"], 0.5) is None
+    assert len(killed) == 1
