@@ -217,10 +217,11 @@ def remove_trial_containers() -> None:
     if not shutil.which("docker"):
         return
     try:
-        ids = subprocess.run(["docker", "ps", "-aq", "--filter", "name=rr_"], capture_output=True, text=True,
+        ids = subprocess.run(["docker", "ps", "-aq", "--filter", "name=^rr_"], capture_output=True, text=True,
                              timeout=30, stdin=subprocess.DEVNULL, check=False).stdout.split()
         if ids:
-            subprocess.run(["docker", "rm", "-f", *ids], capture_output=True, timeout=120,
+            # Fix #150: -v anonim vendor birimlerini de siler; filtre ^rr_ ile adi rr_ ile baslayanlarla sinirli
+            subprocess.run(["docker", "rm", "-f", "-v", *ids], capture_output=True, timeout=120,
                            stdin=subprocess.DEVNULL, check=False)
     except (OSError, subprocess.TimeoutExpired):
         pass

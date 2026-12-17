@@ -8,6 +8,7 @@ Strategy per repo:
 """
 import json
 import os
+import posixpath
 import re
 import shutil
 from collections import Counter
@@ -663,6 +664,43 @@ def _php_image(repo_dir: Path) -> str:
     return "php:8.4-cli"
 
 
+_PHP_VENDOR_DIR_OK = re.compile(r"[A-Za-z0-9_./-]+")
+
+
+def _php_vendor_volumes(repo_dir: Path) -> tuple:
+    """Fix #150: Composer'in vendor klasorunu anonim Docker birimine tasir (konteyner yolu, /app altinda).
+
+    Binlerce kucuk vendor dosyasini yavas Windows baglama noktasina yazmak `composer install`'i 720 sn'yi asirtiyor
+    (HIPOTEZ, olculmedi). Guvenli degilse ya da hedef klasorde dosya varsa birim eklenmez: dolu bir vendor
+    birimin altinda gizlenir. Hicbir hata istisna firlatmaz; kuskuda () doner.
+    """
+    try:
+        cj_path = repo_dir / "composer.json"
+        if not cj_path.is_file():
+            return ()
+        data = json.loads(read_text_any(cj_path))
+        if not isinstance(data, dict):
+            return ()
+        rel = "vendor"
+        config = data.get("config")
+        if isinstance(config, dict) and "vendor-dir" in config:
+            raw = config["vendor-dir"]
+            if not isinstance(raw, str) or not raw or not _PHP_VENDOR_DIR_OK.fullmatch(raw) or ".." in raw:
+                return ()  # guvensiz deger: varsayilan vendor'a da dusulmez
+            if raw.startswith("/"):
+                return ()
+            rel = posixpath.normpath(raw)  # bastaki ./, sondaki /, cift egik cizgi
+            if rel in ("", ".") or rel.startswith(("/", "..")):
+                return ()  # /app'in kendisi: birim tum repoyu gizlerdi
+        target = repo_dir / rel
+        if target.exists():
+            if not target.is_dir() or any(target.iterdir()):
+                return ()
+        return (f"/app/{rel}",)
+    except Exception:  # bozuk JSON, okuma hatasi, izin hatasi: birimsiz devam
+        return ()
+
+
 def _has_gem(gemfile_text: str, *names: str) -> bool:
     """Gemfile satirlarinda `#` yorumunu soyarak tam gem bildirimini esler (kismi ad/yorum haric)."""
     if not gemfile_text or not names:
@@ -1053,8 +1091,10 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             install = (f"curl -sSLf -o /usr/local/bin/install-php-extensions {PHP_EXT_INSTALLER} && "
                        f"chmod +x /usr/local/bin/install-php-extensions && "
                        f"install-php-extensions {' '.join(exts)} @composer && {install}")
-            return dict(framework="php", tool="php", image=image, install=install, run=run)
-        return dict(framework="php", tool="php", image="composer:2", install=install, run=run)
+            return dict(framework="php", tool="php", image=image, install=install, run=run,
+                        volumes=_php_vendor_volumes(repo_dir))  # Fix #150
+        return dict(framework="php", tool="php", image="composer:2", install=install, run=run,
+                    volumes=_php_vendor_volumes(repo_dir))  # Fix #150
     deno_entry = None
     if not has("package.json"):
         deno_entry = next((f.name for f in sorted(repo_dir.glob("*.ts"))
@@ -1076,7 +1116,8 @@ RUST_LEAN_ENV = ("CARGO_PROFILE_DEV_DEBUG=0", "CARGO_INCREMENTAL=0")
 
 
 def _containerize(repo_dir: Path, port: int, image: str, install: Optional[str], run: str,
-                  extra_env: tuple = (), app_port: Optional[int] = None, pre: str = "") -> str:
+                  extra_env: tuple = (), app_port: Optional[int] = None, pre: str = "",
+                  volumes: tuple = ()) -> str:
     # Commands that pass the port explicitly listen on it; otherwise guess the app's hardcoded port
     if app_port is None:
         app_port = port if str(port) in run else (infer_app_port(repo_dir) or port)
@@ -1089,8 +1130,10 @@ def _containerize(repo_dir: Path, port: int, image: str, install: Optional[str],
     mount = repo_dir.resolve().as_posix()
     name = f"rr_{re.sub(r'[^a-z0-9]', '', repo_dir.name.lower())[:30]}_{port}"
     env = "".join(f"-e {e} " for e in extra_env)  # callers pass module constants only
+    # Fix #150: anonim birimler (yalniz konteyner yolu; callers pass validated /app/... paths)
+    anon = "".join(f" -v {v}" for v in volumes)
     return (f'docker run --rm --name {name} -p {port}:{app_port} -e PORT={app_port} {env}'
-            f'-v "{mount}:/app" -w /app {image} sh -c "{script}"')
+            f'-v "{mount}:/app"{anon} -w /app {image} sh -c "{script}"')
 
 
 def _dockerfile_cmds(repo_dir: Path, port: int) -> tuple:
@@ -1288,7 +1331,8 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
             extra_env = tuple(extra_env) + cargo_env + RUST_LEAN_ENV
             found_markers = list(found_markers) + cargo_notes
         run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"], extra_env,
-                            app_port=plan.get("health_port"), pre=plan.get("docker_pre") or "")
+                            app_port=plan.get("health_port"), pre=plan.get("docker_pre") or "",
+                            volumes=tuple(plan.get("volumes") or ()))  # Fix #150
         if plan.get("health_note"):  # Fix #66: container port from README curl example, health check on host port
             found_markers = list(found_markers) + [plan["health_note"]]
     elif has_dockerfile and not prebuilt and shutil.which("docker"):

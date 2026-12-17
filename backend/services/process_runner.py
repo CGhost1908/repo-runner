@@ -119,7 +119,10 @@ class ProcessRunner:
         return None
 
     def _remove_container(self, name: str) -> None:
-        subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
+        # Fix #150: Repo Runner'in rr_ konteynerleri anonim vendor birimi tasir; `docker rm -f` onu geride birakir,
+        # `-v` yalniz bu konteynerin anonim birimlerini siler (adli birimlere ve genel temizlige dokunmaz).
+        flags = ["-f", "-v"] if name.startswith("rr_") else ["-f"]
+        subprocess.run(["docker", "rm", *flags, name], capture_output=True, check=False)
 
     def _get_process_names(self) -> dict[int, str]:
         """Returns a mapping of PID -> process image name on Windows/POSIX."""

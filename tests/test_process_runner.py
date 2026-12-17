@@ -176,9 +176,9 @@ def test_stop_removes_tracked_containers_for_stopped_keys(fake_popen, monkeypatc
     assert runner.stop("r-cnt") is True
     docker_rms = [c for c in run_calls if c[:3] == ["docker", "rm", "-f"]]
     assert docker_rms == [
-        ["docker", "rm", "-f", "rr_main"],
-        ["docker", "rm", "-f", "rr_sidecar"],
-        ["docker", "rm", "-f", "rr_be"],
+        ["docker", "rm", "-f", "-v", "rr_main"],  # Fix #150: rr_ adlarinda anonim birimler de silinir
+        ["docker", "rm", "-f", "-v", "rr_sidecar"],
+        ["docker", "rm", "-f", "-v", "rr_be"],
     ]
     assert "r-cnt" not in runner._containers
     assert "r-cnt:backend" not in runner._containers
@@ -199,7 +199,7 @@ def test_stop_cleans_sidecar_containers_even_without_active_process(monkeypatch)
     runner = ProcessRunner()
     runner.track_containers("sidecar-only", ["rr_pod_app"])
     assert runner.stop("sidecar-only") is True
-    assert rm_calls == [["docker", "rm", "-f", "rr_pod_app"]]
+    assert rm_calls == [["docker", "rm", "-f", "-v", "rr_pod_app"]]
     assert "sidecar-only" not in runner._containers
 
 
@@ -255,7 +255,7 @@ def test_stop_cleans_subkey_container_without_process(monkeypatch):
     runner = ProcessRunner()
     runner.track_containers("run1:backend", ["rr_be_only"])
     assert runner.stop("run1") is True
-    assert calls == [["docker", "rm", "-f", "rr_be_only"]]
+    assert calls == [["docker", "rm", "-f", "-v", "rr_be_only"]]
     assert runner._containers == {}
 
 
