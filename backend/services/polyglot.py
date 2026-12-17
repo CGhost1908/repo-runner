@@ -1401,9 +1401,13 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             return hugo
         from backend.services.readme_args import readme_cli_plan, binary_names
         extra, readme_note = readme_cli_plan(repo_dir, binary_names(repo_dir), port)
-        return dict(framework="go", tool="go", image="golang:1", install="go mod download",
+        from backend.services.go_sum import go_sum_incomplete
+        plan = dict(framework="go", tool="go", image="golang:1", install="go mod download",
                     run=f"{_go_run_prefix(repo_dir, '')} {_go_main_target(repo_dir)}" + (f" {extra}" if extra else ""),
                     readme_note=readme_note, **_health(extra))
+        if go_sum_incomplete(repo_dir):  # Fix #156: go.sum yok/eksik (orn. .gitignore'da) -> download yetmez, tidy yazar
+            plan.update(install="go mod tidy", note="Fix #156: go.sum eksik → `go mod tidy` ile tamamlanacak")
+        return plan
     if any(has(m) for m in PRE_MODULE_GO_MARKERS):
         from backend.services.readme_args import readme_cli_plan, binary_names
         extra, readme_note = readme_cli_plan(repo_dir, binary_names(repo_dir), port)
