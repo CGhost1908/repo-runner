@@ -354,6 +354,9 @@ class ProcessRunner:
 
         actual_cmd = resolve_node_cmd(actual_cmd)
         env.setdefault("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
+        # Fix #148: create-react-app ve benzerleri dev sunucusu acilinca tarayici sekmesi acar (mamgad/DVBLab,
+        # 'VulnerableBank Login' sekmesi). Tarayiciyi Repo Runner kendi dugmesiyle acar; uygulama acmamali.
+        env.setdefault("BROWSER", "none")
         env = with_corepack_shims(env)  # Fix #123: betik icindeki ic pnpm/yarn cagrilari
 
         # Fix #46 (BatBadBut): CreateProcess .cmd/.bat'i cmd.exe ile calistirir; kacirmak guvenilmez, reddet.

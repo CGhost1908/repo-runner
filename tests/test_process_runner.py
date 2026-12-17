@@ -80,6 +80,7 @@ def test_start_sets_pwd_clears_init_cwd_and_merges_extra_env(fake_popen, monkeyp
     assert "INIT_CWD" not in env
     assert env["CUSTOM_FLAG"] == "yes"
     assert env["PORT"] == "8123"
+    assert env["BROWSER"] == "none"  # Fix #148: dev sunucusu tarayici sekmesi acmaz
 
 
 def test_start_stops_existing_run_id_before_starting_new_process(fake_popen, monkeypatch, tmp_path):
