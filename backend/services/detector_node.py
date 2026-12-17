@@ -208,6 +208,124 @@ def _with_build_step(pkg_dir: Path, pm: str, run_cmd: Optional[str]) -> Optional
     return f"{env.group(0) if env else ''}{pm} run build && {rest}"
 
 
+_WS_PKG_NAME = re.compile(r"^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$")
+_SOURCE_EXT = (".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte")
+
+
+def _ws_build_cmd(pm: str, name: str) -> str:
+    return {"npm": f"npm run build -w {name}", "yarn": f"yarn workspace {name} run build",
+            "pnpm": f"pnpm --filter {name} run build"}[pm]
+
+
+def _ws_json(pkg: Path) -> dict:
+    try:
+        data = json.loads(read_text_any(pkg))
+    except (OSError, ValueError, TypeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _ws_entry_paths(data: dict) -> list[str]:
+    """Fix #160: main/module ve exports icindeki import/default/require (alt yol anahtarlari dahil) dosya yollari."""
+    out: list[str] = []
+    for key in ("main", "module"):
+        if isinstance(data.get(key), str) and data[key].strip():
+            out.append(data[key].strip())
+
+    def walk(node: object, depth: int = 0) -> None:
+        if isinstance(node, str):
+            out.append(node)
+        elif isinstance(node, list) and depth < 6:
+            for item in node:
+                walk(item, depth + 1)
+        elif isinstance(node, dict) and depth < 6:
+            for k, v in node.items():
+                if k.startswith(".") or k in ("import", "default", "require", "node"):
+                    walk(v, depth + 1)
+
+    walk(data.get("exports"))
+    return [p for p in out if "*" not in p]
+
+
+def _ws_needs_build(pkg: Path) -> Optional[bool]:
+    """True: giris diskte yok ve build betigi var; False: gerekmez; None: guvensiz yol."""
+    data = _ws_json(pkg)
+    scripts = data.get("scripts") if isinstance(data.get("scripts"), dict) else {}
+    root = pkg.parent.resolve()
+    missing = False
+    for rel in _ws_entry_paths(data):
+        rel = rel[2:] if rel.startswith("./") else rel
+        if not _SAFE_REL_PATH.match(rel) or ".." in rel.split("/"):
+            return None
+        if rel.lower().endswith(_SOURCE_EXT):
+            return False
+        if not (root / rel).exists():
+            missing = True
+    build = scripts.get("build")
+    return bool(missing and isinstance(build, str) and build.strip())
+
+
+def _ws_root(pkg_dir: Path) -> Optional[Path]:
+    for d in [pkg_dir, *list(pkg_dir.parents)[:4]]:
+        if (d / "pnpm-workspace.yaml").is_file() or ((d / "package.json").is_file() and _ws_json(d / "package.json").get("workspaces")):
+            return d
+    return None
+
+
+def _with_workspace_builds(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> Optional[str]:
+    """Fix #160: calistirilan paketin yerel workspace bagimliliklarindan girisi diskte olmayanlar (build betigi varsa)
+    bagimlilik sirasiyla, ad ad derlenir; komutun basina eklenir. Cozulemeyen/guvensiz durumda komut ayni kalir."""
+    if not run_cmd or pm not in ("npm", "yarn", "pnpm"):
+        return run_cmd
+    env = _ENV_PREFIX_RE.match(run_cmd)
+    rest = run_cmd[env.end():] if env else run_cmd
+    own = f"{pm} run build && "  # Fix #159 oneki: bagimliliklardan sonra calisir, tekrar eklenmez
+    if rest.startswith(own):
+        rest = rest[len(own):]
+    else:
+        own = ""
+    m = _PM_RUN_RE.match(rest)
+    if not m or m.group(1) == "build" or "&&" in rest:
+        return run_cmd
+    ws_root = _ws_root(pkg_path.parent)
+    if ws_root is None:
+        return run_cmd
+    members = _workspace_package_jsons(ws_root)
+    by_name = {n: p for p in members if (n := _pkg_name(p))}
+    target = pkg_path
+    scripts, _ = _run_scripts(pkg_path)
+    ws_targets = _extract_workspace_targets(_follow_root_script(scripts, m.group(1)))
+    if ws_targets:  # kok betik baska pakete yonleniyor: cozulemezse komut degismez
+        resolved = _resolve_target_package_json(ws_root, ws_targets[0], members)
+        if resolved is None:
+            return run_cmd
+        target = resolved
+    visited: set[Path] = {target.resolve()}
+    order: list[tuple[str, Path]] = []
+
+    def visit(pkg: Path, depth: int = 0) -> None:
+        _, deps = _run_scripts(pkg)
+        for name, spec in deps.items():
+            dep = by_name.get(name)
+            if dep is None or dep.resolve() in visited or depth > 20 or (isinstance(spec, str) and spec.startswith("npm:")):
+                continue
+            visited.add(dep.resolve())
+            visit(dep, depth + 1)
+            order.append((name, dep))
+
+    visit(target)
+    cmds: list[str] = []
+    for name, dep in order:
+        need = _ws_needs_build(dep)
+        if need is None or (need and not _WS_PKG_NAME.match(name)):
+            return run_cmd
+        if need:
+            cmds.append(_ws_build_cmd(pm, name))
+    if not cmds:
+        return run_cmd
+    return f"{env.group(0) if env else ''}{' && '.join(cmds)} && {own}{rest}"
+
+
 _NON_APP_PATH = {"node_modules", ".git", "example", "examples", "docs", "doc", "test", "tests", "e2e", "fixtures",
                  "fixture", "template", "templates", "playground", "playgrounds", "sandbox", "demo", "demos", "bench"}
 _WEB_DEPS = ("next", "vite", "react-scripts", "nuxt", "@sveltejs/kit", "astro", "express", "fastify", "@nestjs/core",
@@ -610,6 +728,11 @@ class NodeInspectMixin:
         if run != info.get("run_command"):
             info = {**info, "run_command": run,
                     "note": (info.get("note", "") + " Fix #159: çalıştırılan dosya yok; başlatmadan önce 'build' betiği çalışır.").strip()}
+        # Fix #160: derlenmemis yerel workspace bagimliliklari (#159 oneki varsa onun oncesine)
+        ws_run = _with_workspace_builds(pkg_path, pm, run)
+        if ws_run != run:
+            info = {**info, "run_command": ws_run,
+                    "note": (info.get("note", "") + " Fix #160: derlenmemiş workspace bağımlılıkları başlatmadan önce 'build' ile derlenir.").strip()}
         return info
 
     def _inspect_package_json_npm(self, pkg_path: Path, default_port: int) -> dict:
