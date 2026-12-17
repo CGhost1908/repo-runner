@@ -716,6 +716,19 @@ def _rails_sqlite_prepare(repo_dir: Path) -> bool:
     return m is None or int(m.group(1)) >= 6  # db:prepare Rails 6.0 ile geldi
 
 
+def _jekyll_theme(repo_dir: Path, gemfile: str) -> bool:
+    """Fix #133: Jekyll temasi Jekyll'i Gemfile'da degil gemspec'te bildirir (ItsPatrq/minimal-music-project:
+    Gemfile = 'gemspec' + jekyll-* eklentileri). _config.yml varken gemspec Jekyll'e bagimliysa ya da Gemfile
+    jekyll- eklentisi iceriyorsa site Jekyll'dir; aksi halde 'bundle exec rackup' denenip 'rackup' bulunamiyordu.
+    """
+    if not (repo_dir / "_config.yml").is_file():
+        return False
+    if re.search(r"""^\s*gem\s+["']jekyll-""", gemfile, re.MULTILINE):
+        return True
+    return any(re.search(r"""add_(?:runtime_)?dependency\s*\(?\s*["']jekyll["']""", read_text_any(g))
+               for g in sorted(repo_dir.glob("*.gemspec"))[:5])
+
+
 def _bundle_install(repo_dir: Path, image: str) -> str:
     """Fix #120: Ruby < 2.7 imajlari Bundler 1.x ile gelir; Gemfile.lock 'BUNDLED WITH 2.x' ise o surum once kurulur.
 
@@ -787,7 +800,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
                     install=f"{gradle} build -x test", run=run)
     if has("Gemfile"):
         gemfile = read("Gemfile")
-        if _has_gem(gemfile, "jekyll", "github-pages"):
+        if _has_gem(gemfile, "jekyll", "github-pages") or _jekyll_theme(repo_dir, gemfile):
             # shortcut: Jekyll < 4.3 on Ruby 3 lacks webrick; add `bundle add webrick` if such a site shows up
             return dict(framework="jekyll", tool="bundle", image=_ruby_image(repo_dir), install="bundle install",
                         run=f"bundle exec jekyll serve --host 0.0.0.0 --port {port}")
