@@ -118,6 +118,31 @@ def _orchestrator_port_env(pkg_path: Path, info: dict) -> dict:
     return {**info, "run_command": f"PORT={port} {base}" if port else base, "note": info.get("note") or note}
 
 
+_HTTP_SERVER = re.compile(r"^\s*(?:python3?|py)(?:\s+-\S+)*\s+-m\s+http\.server\b(.*)$")
+
+
+def _http_server_port(pkg_path: Path, info: dict) -> dict:
+    """Fix #141: betik 'python -m http.server' ise port konum argumani olarak verilir.
+
+    unytics/bi-components: serve = 'python -m http.server'; sona eklenen '--port 8315' "unrecognized arguments" ile
+    dustu. Betikte zaten bir port sayisi varsa bayrak eklenmez; port kesfi uygulamanin portunu bulur.
+    """
+    m = _NPM_SCRIPT_CMD.match(info.get("run_command") or "")
+    if not m or not m.group(3):
+        return info
+    script_name = m.group(1) or m.group(2)
+    scripts, _ = _run_scripts(pkg_path)
+    hs = _HTTP_SERVER.match(str(scripts.get(script_name) or ""))
+    if not hs:
+        return info
+    base = f"npm run {script_name}" if m.group(1) else "npm start"
+    if re.search(r"(?<![\w.-])\d{2,5}(?![\w.-])", hs.group(1)):
+        return {**info, "run_command": base}
+    port = info.get("port")
+    note = f"Fix #141: '{script_name}' betiği python -m http.server; port konum argümanı olarak verildi"
+    return {**info, "run_command": f"{base} -- {port}" if port else base, "note": info.get("note") or note}
+
+
 _RUN_SCRIPTS = ("dev", "start", "serve")
 _APP_DIR_PREF = ("web", "app", "frontend", "front", "client", "site", "www", "website", "server", "api", "backend")
 _NON_APP_HINTS = ("sdk", "lib", "shared", "common", "utils", "util", "types", "config", "eslint", "tsconfig", "ui",
@@ -461,7 +486,7 @@ class NodeInspectMixin:
 
     def _inspect_package_json(self, pkg_path: Path, default_port: int) -> dict:
         from backend.services.node_pm import adapt_commands, detect_package_manager
-        info = _orchestrator_port_env(pkg_path, self._inspect_package_json_npm(pkg_path, default_port))
+        info = _http_server_port(pkg_path, _orchestrator_port_env(pkg_path, self._inspect_package_json_npm(pkg_path, default_port)))
         return adapt_commands(info, detect_package_manager(pkg_path.parent))
 
     def _inspect_package_json_npm(self, pkg_path: Path, default_port: int) -> dict:

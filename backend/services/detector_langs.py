@@ -194,6 +194,13 @@ class LanguageAnalyzeMixin:
                     found_markers.append(_FIX75_NOTE)
             elif fastapi_entry is None and not req_name and _fastapi_app_target(repo_dir, None) is None:
                 pass  # Fix #127: bagimlilik yalniz pyproject'ten geldi, FastAPI nesnesi yok -> hayalet main:app yok
+            elif (fastapi_entry and _fastapi_app_target(repo_dir, fastapi_entry) is None
+                  and "fastapi" not in read_text_any(repo_dir / fastapi_entry).lower()
+                  and not re.search(r"^app\s*=", read_text_any(repo_dir / fastapi_entry), re.MULTILINE)):
+                # Fix #140: mason369/AI-RVC - fastapi yalniz bagimlilik, app.py Gradio baslatiyor; 'uvicorn app:app'
+                # "Attribute app not found" ile dustu. FastAPI nesnesi yok ve giris dosyasi FastAPI'yi anmiyorsa
+                # algilama diger dallara (Gradio, genel Python) birakilir. Ust duzey 'app =' (fabrika) varsa korunur.
+                pass
             else:
                 found = _fastapi_app_target(repo_dir, fastapi_entry)
                 if found:

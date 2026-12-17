@@ -14,7 +14,8 @@ CHECK_WINDOW_S = 10.0
 EXIT0_PORT_GRACE_S = 60.0  # 0 ile cikan baslatici (start /b, -d) icin portun acilmasini bekleme suresi
 CRASH_WAITING = re.compile(
     r"app crashed - waiting for file changes|Application startup failed\. Exiting\."
-    r"|Waiting for file changes before restarting|Failed running '[^']+'", re.IGNORECASE)
+    r"|Waiting for file changes before restarting|Failed running '[^']+'"
+    r"|exited \(code=[1-9]\d*[^)]*\); waiting for file changes", re.IGNORECASE)  # mx-space/core
 _LOG_WINDOW = 30
 POLL_S = 1.0
 _TASKS: set = set()  # create_task referanslari (cop toplayici gorevi erken silmesin)
