@@ -4,6 +4,8 @@ import shlex
 import sys
 import time
 import threading
+import tomllib
+import fnmatch
 import shutil
 import subprocess
 from pathlib import Path
@@ -19,6 +21,136 @@ TEMPORAL_MIN_AGE_DAYS = 120
 
 DOCKER_MISSING_MSG = ("[ERROR] Ortamsal: Docker bulunamadı (docker komutu PATH'te yok); "
                       "Docker Desktop kurulu ve çalışır olmalı.")
+
+
+# Fix #152: setuptools'un flat-layout kesfinde kendiliginden disladigi adlar (setuptools.discovery)
+_FLAT_EXCLUDE_DIRS = (
+    "ci", "bin", "debian", "doc", "docs", "documentation", "manpages", "news", "newsfragments",
+    "changelog", "changelogs", "example", "examples", "scripts", "tools", "util", "utils", "python",
+    "test", "tests", "venv", "env", "requirements", "tasks", "fabfile", "site_scons", "build", "dist",
+    "benchmark", "benchmarks", "exercise", "exercises", "htmlcov", "[._]*",
+)
+_FLAT_EXCLUDE_MODULES = (
+    "setup", "conftest", "test", "tests", "example", "examples", "build", "toxfile", "noxfile",
+    "pavement", "dodo", "tasks", "fabfile", "[Ss][Cc]onstruct", "conanfile", "manage", "benchmark",
+    "benchmarks", "exercise", "exercises", "htmlcov", "[._]*",
+)
+# Arac klasorleri setuptools'ta aday sayilsa da yanlis pozitif uretmesin (kuralin guvenli yonu: aday azalir)
+_FLAT_TOOL_DIRS = frozenset({"node_modules", "site-packages", "__pycache__", "vendor", "obj", "target"})
+_FIX152_REQ_NAME = "repo-runner-fix152-requirements.txt"
+
+
+def _read_pyproject(repo_dir: Path) -> Optional[dict]:
+    """pyproject.toml'u oku; dosya yok/okunamaz/bozuksa None (bugunku davranis korunur)."""
+    try:
+        return tomllib.loads((repo_dir / "pyproject.toml").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, ValueError):
+        return None
+
+
+def _plain_pip_install_extras(tokens: list[str]) -> Optional[list[str]]:
+    """`pip install .` (+ duz ek paket adlari) ise ek paketleri dondur; baska her bicim icin None."""
+    if not tokens:
+        return None
+    head = tokens[0].lower()
+    if head in ("pip", "pip3"):
+        pip_args = tokens[1:]
+    elif head in ("python", "python3", "py") and len(tokens) >= 3 and tokens[1] == "-m" and tokens[2].lower() in ("pip", "pip3"):
+        pip_args = tokens[3:]
+    else:
+        return None
+    if not pip_args or pip_args[0].lower() != "install":
+        return None
+    rest = pip_args[1:]
+    if rest.count(".") != 1 or any(t.startswith("-") for t in rest):
+        return None
+    extras = [t for t in rest if t != "."]
+    if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._\-\[\],<>=!~;]*", t) for t in extras):
+        return None
+    return extras
+
+
+def _flat_layout_top_level(repo_dir: Path) -> tuple[list[str], list[str]]:
+    """setuptools flat-layout'un kokte bulacagi (paketler, moduller); __init__.py aranmaz (PEP 420)."""
+    pkgs: list[str] = []
+    mods: list[str] = []
+    try:
+        entries = sorted(repo_dir.iterdir(), key=lambda e: e.name)
+    except OSError:
+        return pkgs, mods
+    for e in entries:
+        name = e.name
+        try:
+            is_dir, is_file = e.is_dir(), e.is_file()
+        except OSError:
+            continue
+        if is_dir:
+            if name.lower() in REPO_SKIP_DIRS or name.lower() in _FLAT_TOOL_DIRS:
+                continue
+            if "." in name or not name.isidentifier():
+                continue
+            if any(fnmatch.fnmatchcase(name, pat) for pat in _FLAT_EXCLUDE_DIRS):
+                continue
+            pkgs.append(name)
+        elif is_file and name.endswith(".py"):
+            mod = name[:-3]
+            if mod.isidentifier() and not any(fnmatch.fnmatchcase(mod, pat) for pat in _FLAT_EXCLUDE_MODULES):
+                mods.append(mod)
+    return pkgs, mods
+
+
+def _declares_non_package(data: dict) -> bool:
+    """[tool.uv] package=false ya da [tool.poetry] package-mode=false: tek basina paket degil."""
+    tool = data.get("tool") if isinstance(data.get("tool"), dict) else {}
+    uv_cfg = tool.get("uv") if isinstance(tool.get("uv"), dict) else {}
+    poetry_cfg = tool.get("poetry") if isinstance(tool.get("poetry"), dict) else {}
+    return uv_cfg.get("package") is False or poetry_cfg.get("package-mode") is False
+
+
+def _is_non_package_project(repo_dir: Path, data: dict) -> tuple[bool, str]:
+    """(paket degil mi, kisa neden). Belirsizlikte False: bugunku `pip install .` korunur."""
+    if _declares_non_package(data):
+        return True, "package=false / package-mode=false"
+    build = data.get("build-system")
+    backend = build.get("build-backend") if isinstance(build, dict) else None
+    if isinstance(backend, str) and backend.strip() and not backend.strip().startswith("setuptools"):
+        return False, ""
+    if (repo_dir / "setup.py").exists() or (repo_dir / "setup.cfg").exists():
+        return False, ""
+    tool = data.get("tool") if isinstance(data.get("tool"), dict) else {}
+    st = tool.get("setuptools") if isinstance(tool.get("setuptools"), dict) else {}
+    if any(k in st for k in ("packages", "py-modules", "py_modules", "package-dir", "package_dir")):
+        return False, ""
+    if (repo_dir / "src").is_dir():
+        return False, ""
+    pkgs, mods = _flat_layout_top_level(repo_dir)
+    if len(pkgs) > 1:
+        return True, f"flat-layout'ta {len(pkgs)} üst düzey paket adayı"
+    if not pkgs and len(mods) > 1:
+        return True, f"flat-layout'ta {len(mods)} üst düzey modül adayı"
+    return False, ""
+
+
+def _project_dependencies(data: dict) -> tuple[Optional[list[str]], str]:
+    """[project].dependencies (statik, guvenli) ya da (None, neden)."""
+    project = data.get("project")
+    if not isinstance(project, dict):
+        tool = data.get("tool") if isinstance(data.get("tool"), dict) else {}
+        if isinstance(tool.get("poetry"), dict):
+            return None, "bağımlılıklar yalnız Poetry biçiminde"
+        return None, "[project] tablosu yok"
+    dynamic = project.get("dynamic")
+    if isinstance(dynamic, list) and "dependencies" in dynamic:
+        return None, "dependencies `dynamic` içinde"
+    deps = project.get("dependencies")
+    if not isinstance(deps, list) or not deps:
+        return None, "[project].dependencies boş ya da yok"
+    clean: list[str] = []
+    for d in deps:
+        if not isinstance(d, str) or not d.strip() or d.lstrip().startswith("-") or "\n" in d or "\r" in d:
+            return None, "bağımlılık satırı güvenle çevrilemedi"
+        clean.append(d.strip())
+    return clean, ""
 
 
 class EnvManager:
@@ -333,6 +465,10 @@ class EnvManager:
 
         venv_cmd = self._build_python_venv_cmd(python_bin, tokens)
 
+        np_result = self._try_non_package_install(repo_dir, python_bin, tokens, log_cb, run_id)
+        if np_result is not None:
+            return np_result
+
         if self._try_temporal_install(repo_dir, python_bin, install_command, log_cb, run_id):
             self._install_undeclared_imports(repo_dir, python_bin, log_cb, run_id)
             self.ensure_ollama_service(repo_dir, log_cb)
@@ -392,6 +528,67 @@ class EnvManager:
                             log_cb(f"[WARN] Skipped incompatible package: {pkg}")
                 return installed_any
 
+        return False
+
+    def _try_non_package_install(
+        self,
+        repo_dir: Path,
+        python_bin: Path,
+        tokens: list[str],
+        log_cb: Optional[Callable[[str], None]],
+        run_id: str
+    ) -> Optional[bool]:
+        """Fix #152: paket olmayan uygulamada `pip install .` derlenemez (flat-layout); projeyi derlemeden
+        yalniz bagimliliklari kurar. None = kural uygulanmaz (bugunku komut calisir), True/False = sonuc."""
+        extras = _plain_pip_install_extras(tokens)
+        if extras is None:
+            return None
+        data = _read_pyproject(repo_dir)
+        if data is None:
+            return None
+        non_pkg, why = _is_non_package_project(repo_dir, data)
+        if not non_pkg:
+            return None
+
+        req_path = repo_dir / ".venv" / _FIX152_REQ_NAME
+        used = ""
+        try:
+            req_path.unlink()
+        except OSError:
+            pass
+        if (repo_dir / "uv.lock").is_file() and shutil.which("uv"):
+            export_cmd = ["uv", "export", "--frozen", "--no-emit-project", "--no-hashes", "-o", str(req_path)]
+            rc_e = self._run_pip_cmd(export_cmd, repo_dir, log_cb, run_id=run_id)
+            if rc_e < 0 or (run_id and run_id not in self._active_procs and rc_e == 15):
+                return False
+            try:
+                body = req_path.read_text(encoding="utf-8") if rc_e == 0 else ""
+            except OSError:
+                body = ""
+            if any(ln.strip() and not ln.lstrip().startswith("#") for ln in body.splitlines()):
+                used = "uv export (uv.lock)"
+            elif log_cb:
+                log_cb("[ENV] Fix #152: uv export boş/başarısız; [project].dependencies denenecek.")
+        if not used:
+            deps, reason = _project_dependencies(data)
+            if not deps:
+                if log_cb:
+                    log_cb(f"[ENV] Fix #152: paket olmayan proje ({why}) ama bağımlılıklar çevrilemedi ({reason}); "
+                           "`pip install .` komutu aynen çalışıyor.")
+                return None
+            req_path.parent.mkdir(parents=True, exist_ok=True)
+            req_path.write_text("\n".join(deps) + "\n", encoding="utf-8")
+            used = "[project].dependencies"
+        if log_cb:
+            log_cb(f"[ENV] Fix #152: paket olmayan proje ({why}); proje derlenmiyor, bağımlılıklar kuruluyor ({used}).")
+        cmd = [str(python_bin), "-m", "pip", "install", "--progress-bar", "off", "-r", str(req_path)] + extras
+        if log_cb:
+            log_cb(f"Running installation: {' '.join(cmd)}")
+        rc = self._run_pip_cmd(cmd, repo_dir, log_cb, run_id=run_id)
+        if rc == 0:
+            self._install_undeclared_imports(repo_dir, python_bin, log_cb, run_id)
+            self.ensure_ollama_service(repo_dir, log_cb)
+            return True
         return False
 
     @staticmethod
