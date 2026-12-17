@@ -13,7 +13,7 @@ import re
 import shutil
 from collections import Counter
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from backend.services.detector import StackInfo
 from backend.services.stack_info import REPO_SKIP_DIRS, iter_repo_files, read_text_any
@@ -91,6 +91,50 @@ def _go_module_short_name(repo_dir: Path) -> str:
 
 
 def _go_main_target(repo_dir: Path) -> str:
+    """`go run` hedefi. go.mod varsa aday taramasi (`_go_scan_packages`) kullanilir (Fix #154); go.mod'suz
+    (dep/glide) repolar eski davranisi korur."""
+    if not (repo_dir / "go.mod").is_file():
+        return _go_main_target_legacy(repo_dir)
+    pkgs = _go_scan_packages(repo_dir).pkgs
+    if "." in pkgs and pkgs["."][1]:  # kokte `package main` var (dosya adi main.go olmak zorunda degil)
+        return "."
+    mod_path = _go_module_path(repo_dir)
+    mod_name = _go_module_short_name(repo_dir)
+
+    def _pick(dirs: list[str]) -> str:
+        if len(dirs) > 1:
+            def _key(rel: str) -> tuple[int, int, str]:
+                name = rel.rsplit("/", 1)[-1]
+                low = name.lower()
+                mod_tie = 0 if (mod_name and low == mod_name and not _is_go_non_server(low)) else 1
+                return (-_go_pkg_score(repo_dir / rel, mod_path), mod_tie, name)
+
+            dirs = sorted(dirs, key=_key)
+        return "./" + dirs[0]
+
+    def _depth_ok(rel: str, pattern: str) -> bool:
+        parts = rel.split("/")
+        return {"cmd/*": len(parts) == 2 and parts[0] == "cmd", "cmd": rel == "cmd", "*": len(parts) == 1}[pattern]
+
+    # 1) eski oncelik: <desen>/main.go (aday klasorlerde main.go adli main dosyasi)
+    for pattern in ("cmd/*", "cmd", "*"):
+        hits = sorted(r for r, (_app, files) in pkgs.items() if r != "." and "main.go" in files and _depth_ok(r, pattern))
+        if hits:
+            return _pick(hits)
+    # 2) main.go adli dosya yoksa: ayni oncelikle, dosya adi fark etmez; yalniz ornek/arac disi klasorler
+    apps = {r: files for r, (app, files) in pkgs.items() if r != "." and app and files}
+    for pattern in ("cmd/*", "cmd", "*"):
+        hits = sorted(r for r in apps if _depth_ok(r, pattern))
+        if hits:
+            return _pick(hits)
+    deeper = sorted(apps, key=lambda r: (r.count("/"), r))
+    if deeper:
+        same_depth = [r for r in deeper if r.count("/") == deeper[0].count("/")]
+        return _pick(same_depth)
+    return "."  # aday yok: `_go_library_reason` repoyu kutuphane sayar; Dockerfile'li repolar eskisi gibi
+
+
+def _go_main_target_legacy(repo_dir: Path) -> str:
     if (repo_dir / "main.go").exists():
         return "."
     mod_path = _go_module_path(repo_dir)
@@ -1438,23 +1482,85 @@ def _rust_library_reason(repo_dir: Path) -> Optional[str]:
     return f"Fix #125: Rust kütüphanesi ({name}: kök paket binary üretmiyor, web sunucusu binary'si yok)"
 
 
-def _go_app_scan(repo_dir: Path) -> tuple:
-    """(uygulama .go dosyasi goruldu mu, `package main` var mi). Ornek/test klasorleri ve _test.go sayilmaz.
+class _GoScan(NamedTuple):
+    pkgs: dict  # goreli klasor ("." = kok) -> (uygulama klasoru mu, [`package main` dosya adlari]); yalniz main'li klasorler
+    seen_go: bool  # ornek/test klasorleri disinda _test olmayan bir .go dosyasi goruldu mu
+    truncated: bool  # _GO_MAX_FILES siniri asildi, tarama eksik
 
-    Fix #118 taramasi; Fix #151 Hugo karari da kullanir. `package main` bulununca tarama durur."""
+
+_GO_BUILD_IGNORE = re.compile(r"^\s*//\s*(?:go:build|\+build)\s+ignore\s*$", re.M)
+
+
+def _go_main_file(path: Path, strict: bool) -> Optional[bool]:
+    """Dosya `package main` mi? Okunamazsa None. strict: `//go:build ignore` / `// +build ignore` main kaniti degildir."""
+    try:
+        with path.open("r", encoding="utf-8", errors="ignore") as fh:
+            head = fh.read(4000)
+    except OSError:
+        return None
+    m = _GO_MAIN_PKG.search(head)
+    if not m:
+        # paket bildirimi hic okunamayan `main.go` (kirpik/sablon dosya) eski davranisla main sayilir
+        if path.name == "main.go" and not re.search(r"^package\s+\w+", head, re.M):
+            return not (strict and _GO_BUILD_IGNORE.search(head))
+        return False
+    return not (strict and _GO_BUILD_IGNORE.search(head[:m.start()]))
+
+
+def _go_scan_packages(repo_dir: Path) -> _GoScan:
+    """Fix #154: hedef secimi (`_go_main_target`) ile kutuphane karari (`_go_library_reason`) ayni aday taramasini kullanir.
+
+    go.mod varken (strict): `_`/`.` ile baslayan klasorler (`_example`...), `vendor`/`testdata` ve kendi go.mod'u olan
+    alt modul klasorleri taranmaz; `_test.go` ve ignore etiketli dosyalar main kaniti degildir. go.mod yoksa (dep/glide)
+    yalniz Fix #118 kurallari gecerlidir."""
+    strict = (repo_dir / "go.mod").is_file()
+    skip = {s.lower() for s in REPO_SKIP_DIRS}
+    pkgs: dict = {}
     seen_go = False
-    for path in iter_repo_files(repo_dir, (".go",), max_files=_GO_MAX_FILES):
-        rel_parts = path.relative_to(repo_dir).parts[:-1]
-        if path.name.endswith("_test.go") or any(p.lower() in _GO_NON_APP_DIRS for p in rel_parts):
-            continue
-        seen_go = True
-        try:
-            head = path.read_text(encoding="utf-8", errors="ignore")[:4000]
-        except OSError:
-            continue
-        if _GO_MAIN_PKG.search(head):
-            return True, True
-    return seen_go, False
+    count = 0
+    truncated = False
+    for root, dirs, files in os.walk(repo_dir, topdown=True, followlinks=False, onerror=lambda _e: None):
+        root_path = Path(root)
+        keep = []
+        for d in sorted(dirs):
+            low = d.lower()
+            if low in skip or (d.startswith(".") and low != ".github"):
+                continue
+            if strict and (d.startswith("_") or low in ("vendor", "testdata") or (root_path / d / "go.mod").is_file()):
+                continue
+            keep.append(d)
+        dirs[:] = keep
+        rel = root_path.relative_to(repo_dir).as_posix()
+        rel_parts = [] if rel == "." else rel.split("/")
+        app = not any(p.lower() in _GO_NON_APP_DIRS for p in rel_parts)
+        mains: list = []
+        for fname in sorted(files):
+            if not fname.lower().endswith(".go"):
+                continue
+            count += 1
+            if count > _GO_MAX_FILES:
+                truncated = True
+                break
+            if fname.endswith("_test.go"):
+                continue
+            is_main = _go_main_file(root_path / fname, strict)
+            if app and is_main is not None:
+                seen_go = True
+            if is_main:
+                mains.append(fname)
+        if mains:
+            pkgs[rel] = (app, mains)
+        if truncated:
+            break
+    return _GoScan(pkgs, seen_go, truncated)
+
+
+def _go_app_scan(repo_dir: Path) -> tuple:
+    """(uygulama .go dosyasi goruldu mu, ornek/test disinda `package main` var mi). Ornek/test klasorleri ve _test.go sayilmaz.
+
+    Fix #118 taramasi; Fix #151 Hugo karari da kullanir. Fix #154: `_go_scan_packages` ile ortak aday taramasi."""
+    scan = _go_scan_packages(repo_dir)
+    return scan.seen_go, any(app for app, _files in scan.pkgs.values())
 
 
 def _go_library_reason(repo_dir: Path) -> Optional[str]:
