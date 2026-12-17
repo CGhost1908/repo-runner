@@ -230,12 +230,15 @@ CACHE_PRUNE_EVERY_S = 1200
 # ardindan baslayan iki 'pnpm install' 12 dakika bekleyip zaman asimina ugradi. Paket yoneticisi depolari yalniz
 # suren deneme yokken budanir; kritik modda yalniz kurulumlarla kilit paylasmayan NuGet ve pip temizlenir.
 CACHE_PRUNE_CMDS = (
-    ["corepack", "pnpm", "store", "prune"],
     ["npm", "cache", "clean", "--force"],
     ["dotnet", "nuget", "locals", "all", "--clear"],
     [sys.executable, "-m", "pip", "cache", "purge"],
 )
 SAFE_WHILE_BUSY = ("dotnet", sys.executable)
+# 'pnpm store prune' 10 GB'lik depoda iki kez 300 sn'yi asti ve kilit birakti; yalniz guncel katmani (v11) gorur,
+# v3/v10 katmanlari hic budanmaz. Bunun yerine bostayken onbellek klasorleri silinir (indirmeyle yeniden olusur).
+CACHE_DIRS = tuple(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / d
+                   for d in ("pnpm/store", "Yarn/Cache"))
 PRUNE_TIMEOUT_S = 300
 
 
@@ -251,6 +254,9 @@ def prune_caches(busy: bool = False) -> None:
                 log(f"onbellek budama zaman asimi, agac olduruldu ({' '.join(cmd[:3])})")
         except OSError as exc:
             log(f"onbellek budama atlandi ({' '.join(cmd[:3])}): {exc}")
+    if not busy:  # kurulum suren bir denemenin altindan depo cekilmesin
+        for d in CACHE_DIRS:
+            shutil.rmtree(d, ignore_errors=True)
     log(f"onbellekler budandi: {before:.1f} -> {free_disk_gb():.1f} GB")
 
 

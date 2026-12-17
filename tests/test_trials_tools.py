@@ -269,3 +269,16 @@ def test_run_tree_timeout_kills_tree(monkeypatch):
     assert loop.run_tree_timeout([_sys.executable, "-c", "pass"], 30) == 0
     assert loop.run_tree_timeout([_sys.executable, "-c", "import time; time.sleep(30)"], 0.5) is None
     assert len(killed) == 1
+
+
+def test_prune_caches_removes_cache_dirs_only_when_idle(monkeypatch, tmp_path):
+    from tools.trials import loop
+    d = tmp_path / "store"
+    (d / "v10").mkdir(parents=True)
+    monkeypatch.setattr(loop, "CACHE_DIRS", (d,))
+    monkeypatch.setattr(loop, "CACHE_PRUNE_CMDS", ())
+    monkeypatch.setattr(loop, "free_disk_gb", lambda: 10.0)
+    loop.prune_caches(busy=True)
+    assert d.exists()
+    loop.prune_caches(busy=False)
+    assert not d.exists()
