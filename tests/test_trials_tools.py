@@ -229,3 +229,10 @@ def test_stale_trial_images_only_this_session_unused_unprotected():
             "axllent/mailpit:latest 2026-12-13 10:00:00.0 +0000 UTC",  # oturumdan once
             "<none>:<none> 2026-12-17 03:00:00.0 +0000 UTC"]
     assert loop.stale_trial_images(rows, {"mongo:8"}) == ["maven:3-eclipse-temurin-17"]
+
+
+def test_sqlite_cannot_open_is_db_unreachable():
+    # Gaeuly/shorty-api (Fix #142 sonrasi)
+    tail = ["! Unable to load application: Sequel::DatabaseConnectionError: SQLite3::CantOpenException: "
+            "unable to open database file"]
+    assert classify.classify_log(tail, "start") == "db_unreachable"
