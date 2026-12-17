@@ -615,8 +615,40 @@ def _has_gem(gemfile_text: str, *names: str) -> bool:
     return False
 
 
+_HUGO_PIN = re.compile(r"""(?:HUGO_VERSION|hugo[-_]version)["']?\s*[:=]\s*["']?v?(\d+\.\d+\.\d+)""", re.IGNORECASE)
+HUGO_LATEST_TAG = (0, 154, 5)  # 2026-12-17: hugomods/hugo:exts = 0.154.5; exts-0.155.0 ve sonrasi yayimlanmamis
+_HUGO_PIN_FILES = ("netlify.toml", "vercel.json", ".gitlab-ci.yml", "wrangler.toml", "amplify.yml", ".tool-versions")
+
+
+def _hugo_declared_version(repo_dir: Path) -> Optional[str]:
+    """Fix #143: sitenin dagitim yapilandirmasinda bildirdigi Hugo surumu (netlify.toml HUGO_VERSION,
+    peaceiris/actions-hugo 'hugo-version', .tool-versions 'hugo X'). 'latest' sayilmaz."""
+    files = [repo_dir / f for f in _HUGO_PIN_FILES]
+    wf = repo_dir / ".github" / "workflows"
+    if wf.is_dir():
+        files += sorted(wf.glob("*.y*ml"))[:20]
+    for f in files:
+        if not f.is_file():
+            continue
+        text = read_text_any(f)
+        m = _HUGO_PIN.search(text) or (re.search(r"^hugo\s+(?:extended_)?v?(\d+\.\d+\.\d+)", text, re.MULTILINE)
+                                       if f.name == ".tool-versions" else None)
+        if m:
+            return m.group(1)
+    return None
+
+
 def _hugo_image(repo_dir: Path) -> str:
-    """Themes break on newer Hugo (removed template APIs): use the Hugo of the commit's era."""
+    """Themes break on newer Hugo (removed template APIs): use the Hugo of the commit's era.
+
+    Fix #143: bildirilmis surum donemden once gelir. rladies/rladiesguide netlify.toml'da 0.167.0 bildiriyor; yerel
+    'exts' etiketi 0.154.5'te kalmisti ve yeni tema eski Hugo'da 'can't evaluate field Locale' ile kirildi.
+    """
+    pinned = _hugo_declared_version(repo_dir)
+    ver = tuple(int(x) for x in pinned.split(".")) if pinned else None
+    # hugomods 0.111 oncesini yayimlamaz; HUGO_LATEST_TAG'den yeni etiket yoktur (o durumda en yakini 'exts')
+    if ver and (0, 111, 0) <= ver < HUGO_LATEST_TAG:
+        return f"hugomods/hugo:exts-{pinned}"
     from backend.services.env_manager import EnvManager
     year = int((EnvManager.repo_commit_date(repo_dir) or "9999")[:4])
     # shortcut: hugomods has no tags older than 0.111; pre-2023 sites may need klakegg/hugo (entrypoint differs)
