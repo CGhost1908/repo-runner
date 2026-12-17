@@ -233,6 +233,43 @@ def prune_caches() -> None:
     log(f"onbellekler budandi: {before:.1f} -> {free_disk_gb():.1f} GB")
 
 
+CRITICAL_DISK_GB = 5
+# Varsayilan arac imajlari silinmez (her denemede yeniden cekilmesinler)
+KEEP_IMAGES = {"ruby:3", "ruby:3.3", "golang:1", "rust:1", "maven:3-eclipse-temurin-21", "gradle:8-jdk21",
+               "composer:2", "hugomods/hugo:exts", "alpine:3", "postgres:16-alpine", "redis:7-alpine"}
+SESSION_START_UTC = "2026-12-16 20:58"  # dongunun ilk denemesi (yerel 23:58); oncesinde cekilen imajlar kullanicinin
+
+
+def stale_trial_images(rows: list[str], in_use: set[str], since_utc: str = SESSION_START_UTC) -> list[str]:
+    """rows: 'repo:tag LastTagTime' satirlari. Bu oturumda cekilmis, kullanilmayan, koruma listesinde olmayanlar."""
+    out = []
+    for row in rows:
+        parts = row.split(" ", 1)
+        if len(parts) != 2 or parts[0] in ("<none>:<none>", "") or parts[0] in KEEP_IMAGES or parts[0] in in_use:
+            continue
+        if parts[1][:16] >= since_utc:
+            out.append(parts[0])
+    return out
+
+
+def prune_trial_images() -> None:
+    def docker(*args: str) -> str:
+        try:
+            return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=300,
+                                  stdin=subprocess.DEVNULL, check=False).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    ids = docker("images", "-q").split()
+    if not ids:
+        return
+    rows = docker("image", "inspect", "--format", "{{index .RepoTags 0}} {{.Metadata.LastTagTime}}", *sorted(set(ids)))
+    in_use = set(docker("ps", "--format", "{{.Image}}").split())
+    stale = stale_trial_images([r for r in rows.splitlines() if r.strip()], in_use)
+    if stale:
+        docker("rmi", *stale)
+        log(f"{len(stale)} deneme imaji silindi: {', '.join(stale[:8])}{' ...' if len(stale) > 8 else ''}")
+
+
 def port_owner_pids(port: int) -> set[int]:
     """Portu LISTEN durumunda tutan PID'ler (netstat; psutil gerekmez)."""
     try:
@@ -443,8 +480,10 @@ class Loop:
             self.failed_clones.clear()
             for d in stale:
                 self._remove(d)
-            if free_disk_gb() < MIN_FREE_DISK_GB and not busy and self._may_prune():
-                prune_caches()
+            critical = free_disk_gb() < CRITICAL_DISK_GB
+            if free_disk_gb() < MIN_FREE_DISK_GB and (critical or not busy) and self._may_prune():
+                prune_caches()  # kritikte suren deneme olsa da (dolu disk her seyi bozar)
+                prune_trial_images()
             if free_disk_gb() < MIN_FREE_DISK_GB:
                 if self.disk_low_logged is None or time.monotonic() - self.disk_low_logged > 600:
                     log(f"disk hala az ({free_disk_gb():.1f} GB): yeni deneme baslatilmiyor")

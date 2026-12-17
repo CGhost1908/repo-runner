@@ -165,12 +165,16 @@ def test_disk_gate_removes_idle_clones_and_blocks_when_still_low(tmp_path, monke
     lp._remove = lambda d: __import__("shutil").rmtree(d)
     prunes = []
     monkeypatch.setattr(loop, "prune_caches", lambda: prunes.append(1))
-    monkeypatch.setattr(loop, "free_disk_gb", lambda: 2.0)
+    monkeypatch.setattr(loop, "prune_trial_images", lambda: None)
+    monkeypatch.setattr(loop, "free_disk_gb", lambda: 6.0)
     assert lp.gates({"owner/BusyRepo"}) is False
     assert sorted(d.name for d in ws.iterdir()) == ["busyrepo"]
-    assert prunes == []  # suren deneme varken onbellek budanmaz
+    assert prunes == []  # kritik degilken suren deneme varsa onbellek budanmaz
     assert lp.gates(set()) is False and prunes == [1]
     assert lp.gates(set()) is False and prunes == [1]  # 20 dakikada bir
+    lp.last_prune = None
+    monkeypatch.setattr(loop, "free_disk_gb", lambda: 2.0)
+    assert lp.gates({"owner/BusyRepo"}) is False and prunes == [1, 1]  # kritik: suren deneme olsa da
     monkeypatch.setattr(loop, "free_disk_gb", lambda: 50.0)
     assert lp.gates(set()) is True
 
@@ -215,3 +219,13 @@ def test_heavy_dirs_found_up_to_depth(tmp_path):
         (tmp_path / rel).mkdir(parents=True)
     found = {p.relative_to(tmp_path).as_posix() for p in loop.heavy_dirs(tmp_path)}
     assert found == {"node_modules", "apps/web/node_modules", "target"}
+
+
+def test_stale_trial_images_only_this_session_unused_unprotected():
+    from tools.trials import loop
+    rows = ["maven:3-eclipse-temurin-17 2026-12-17 02:51:14.6 +0000 UTC",
+            "maven:3-eclipse-temurin-21 2026-12-17 02:51:14.6 +0000 UTC",  # koruma listesi
+            "mongo:8 2026-12-17 02:32:04.3 +0000 UTC",  # kullanimda
+            "axllent/mailpit:latest 2026-12-13 10:00:00.0 +0000 UTC",  # oturumdan once
+            "<none>:<none> 2026-12-17 03:00:00.0 +0000 UTC"]
+    assert loop.stale_trial_images(rows, {"mongo:8"}) == ["maven:3-eclipse-temurin-17"]
