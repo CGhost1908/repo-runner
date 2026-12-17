@@ -968,7 +968,9 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         else:
             docroot = "public" if (repo_dir / "public").is_dir() else "."
             run = f"php -S 0.0.0.0:{port} -t {docroot}"
-        install = "composer install --no-interaction" if has("composer.json") else None
+        # Fix #147: Windows baglama noktasina arsiv acmak yavas; serveroshq/panel'de laravel/framework'un unzip'i
+        # Composer'in 300 sn surec sinirini asti. Sinir 1800 sn'ye cikarilir.
+        install = "COMPOSER_PROCESS_TIMEOUT=1800 composer install --no-interaction" if has("composer.json") else None
         exts = _php_missing_exts(repo_dir) if install else []
         if exts:  # Fix #146
             image = _php_image(repo_dir)

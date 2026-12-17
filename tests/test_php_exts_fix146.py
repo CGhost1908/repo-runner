@@ -18,13 +18,15 @@ def test_extensions_from_json_and_lock(tmp_path):
     plan = polyglot._plan(tmp_path, 9000)
     assert plan["image"] == "php:8.4-cli"
     assert "releases/download/2.13.4/install-php-extensions" in plan["install"]
-    assert "install-php-extensions bcmath intl pcntl zip @composer && composer install" in plan["install"]
+    assert "install-php-extensions bcmath intl pcntl zip @composer && COMPOSER_PROCESS_TIMEOUT=1800 composer install" \
+        in plan["install"]
 
 
 def test_builtin_only_keeps_composer_image(tmp_path):
     _w(tmp_path, "composer.json", {"require": {"ext-json": "*", "ext-mbstring": "*", "slim/slim": "^4"}})
     plan = polyglot._plan(tmp_path, 9000)
-    assert plan["image"] == "composer:2" and plan["install"] == "composer install --no-interaction"
+    assert plan["image"] == "composer:2"
+    assert plan["install"] == "COMPOSER_PROCESS_TIMEOUT=1800 composer install --no-interaction"  # Fix #147
 
 
 def test_php7_constraint_selects_74(tmp_path):

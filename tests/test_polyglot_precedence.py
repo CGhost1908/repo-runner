@@ -164,7 +164,7 @@ def test_precedence_laravel_artisan_with_vite_package_json(tmp_path, no_subproce
     plan = _plan(_write(tmp_path, files), PORT)
     assert plan["framework"] == "php"
     assert plan["run"].startswith("php artisan serve")
-    assert plan["install"] == "composer install --no-interaction"
+    assert plan["install"] == "COMPOSER_PROCESS_TIMEOUT=1800 composer install --no-interaction"  # Fix #147
 
 
 # (10) Yalnız index.php: kurulum yok, belge kökü "." (:678-680).
