@@ -200,6 +200,8 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                              has_dockerfile=False, detected_files=[native[1]], services=[], env_vars=[])
         self._fix68_notes = []
         info = self._analyze_raw(repo_dir, port)
+        from backend.services.dotnet_docker import maybe_containerize
+        info = maybe_containerize(info, repo_dir)  # Fix #135: kurulu olmayan .NET SDK ana surumu -> resmi imaj
         fix86 = fix86_root_note(repo_dir)  # Fix #86: kök araç-yalnız requirements.txt atlandı notu
         for note in self._fix68_notes + ([fix86] if fix86 else []):  # Fix #68: atlanan .NET projesi notu
             if note not in info.detected_files:
