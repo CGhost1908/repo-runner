@@ -191,3 +191,13 @@ def test_sql_server_localdb_is_db_unreachable():
     # OpenReservation (Fix #135 sonrasi): EF Core LocalDB baglanti dizesi Linux imajinda
     tail = ["Unhandled exception. System.PlatformNotSupportedException: LocalDB is not supported on this platform."]
     assert classify.classify_log(tail, "start") == "db_unreachable"
+
+
+def test_port_owner_pids_parses_netstat(monkeypatch):
+    from tools.trials import loop
+    out = ("  Proto  Local Address  Foreign Address  State  PID\n"
+           "  TCP    127.0.0.1:7199  0.0.0.0:0  LISTENING  5752\n"
+           "  TCP    127.0.0.1:71990  0.0.0.0:0  LISTENING  11\n"
+           "  TCP    127.0.0.1:7199  127.0.0.1:5000  ESTABLISHED  77\n")
+    monkeypatch.setattr(loop.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": out})())
+    assert loop.port_owner_pids(7199) == {5752}

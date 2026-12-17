@@ -189,6 +189,22 @@ def log(msg: str) -> None:
 
 # ---------------------------------------------------------------- backend
 
+def port_owner_pids(port: int) -> set[int]:
+    """Portu LISTEN durumunda tutan PID'ler (netstat; psutil gerekmez)."""
+    try:
+        out = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, timeout=30,
+                             stdin=subprocess.DEVNULL, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    pids = set()
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[3].upper() == "LISTENING" and parts[1].rsplit(":", 1)[-1] == str(port):
+            if parts[4].isdigit() and int(parts[4]) not in (0, os.getpid()):
+                pids.add(int(parts[4]))
+    return pids
+
+
 class Backend:
     def __init__(self) -> None:
         self.proc: Optional[subprocess.Popen] = None
@@ -197,6 +213,11 @@ class Backend:
 
     def start(self) -> None:
         self.stop()
+        # 2026-12-17 04:13: dongu sureci olduruldugunde cocuk backend yasamaya devam etti; yeni backend porta
+        # baglanamadi ama saglik kontrolu eskisinden yanit aldi (Fix #136-#138 devreye girmedi). Portu once bosalt.
+        for pid in port_owner_pids(API_PORT):
+            log(f"port {API_PORT} eski surecte (pid {pid}); kapatiliyor")
+            kill_tree(pid)
         env = {**os.environ, "REPO_RUNNER_WORKSPACE_DIR": str(WORKSPACE), "PYTHONIOENCODING": "utf-8"}
         out = (LOG_DIR / "backend.log").open("a", encoding="utf-8")
         self.commit = git_head()
@@ -205,6 +226,8 @@ class Backend:
             cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         for _ in range(60):
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"backend sureci cikti (kod {self.proc.returncode}); backend.log'a bakin")
             if self.healthy():
                 self.served = 0
                 log(f"backend hazir (commit {self.commit}, pid {self.proc.pid})")
