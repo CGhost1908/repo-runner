@@ -282,7 +282,7 @@ class Trial:
             s = str(st.get("status") or "")
             if not statuses or statuses[-1] != s:
                 statuses.append(s)
-            if st.get("is_healthy") or s in ("failed", "stopped") or st.get("app_error"):  # Fix #131
+            if st.get("is_healthy") or s in ("failed", "stopped") or st.get("app_error") or st.get("health_timeout"):  # Fix #131, #138
                 timed_out = False
                 break
         logs = [str(x) for x in st.get("logs") or []]

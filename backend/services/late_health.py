@@ -1,0 +1,81 @@
+"""Fix #138: ilk saglik kontrolunden sonra portu arka planda izlemeye devam eder.
+
+Docker'siz calistirmalarda ilk kontrol 40 sn surer; ardindan "Awaiting port response" yazilir ve is_healthy bir daha
+guncellenmezdi. 40 sn'den yavas acilan uygulama hicbir zaman basarili, coken surec (una-ui: 'echo No start script'
+0 ile cikti; saccofrancesco/supremebot: uvicorn 'Application startup failed. Exiting.'; nodemon 'app crashed') hicbir
+zaman basarisiz gorunmuyordu; kullanici ve deneme dongusu sonsuza kadar bekliyordu.
+"""
+import asyncio
+import re
+from typing import Awaitable, Callable, Optional
+
+LATE_HEALTH_S = 300.0  # ilk kontrolden sonra ek izleme suresi
+CHECK_WINDOW_S = 10.0
+EXIT0_PORT_GRACE_S = 60.0  # 0 ile cikan baslatici (start /b, -d) icin portun acilmasini bekleme suresi
+CRASH_WAITING = re.compile(
+    r"app crashed - waiting for file changes|Application startup failed\. Exiting\."
+    r"|Waiting for file changes before restarting|Failed running '[^']+'", re.IGNORECASE)
+_LOG_WINDOW = 30
+POLL_S = 1.0
+_TASKS: set = set()  # create_task referanslari (cop toplayici gorevi erken silmesin)
+
+
+def start(coro) -> None:
+    task = asyncio.create_task(coro)
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+
+
+def crash_line(logs: list) -> Optional[str]:
+    """Son gunluk satirlarinda 'izleyici ayakta ama uygulama coktu' kalibi varsa o satir."""
+    for line in reversed([str(x) for x in logs[-_LOG_WINDOW:]]):
+        if CRASH_WAITING.search(line):
+            return line.strip()
+    return None
+
+
+async def watch(
+    run: dict,
+    run_id: str,
+    proc,
+    port: int,
+    check_health: Callable[..., Awaitable[bool]],
+    log: Callable[[str], None],
+    on_healthy: Callable[[], None],
+    on_failed: Callable[[str], None],
+    budget_s: float = LATE_HEALTH_S,
+    window_s: float = CHECK_WINDOW_S,
+    clock: Callable[[], float] = None,
+) -> str:
+    """Sonuc: 'healthy' | 'crashed' | 'exited' | 'exited0' | 'timeout' | 'stopped'."""
+    clock = clock or asyncio.get_running_loop().time
+    deadline = clock() + budget_s
+    exit0_deadline: Optional[float] = None
+    while clock() < deadline:
+        status = run.get("status")
+        if str(getattr(status, "value", status) or "").lower() in ("stopped", "failed"):
+            return "stopped"
+        code = proc.poll()
+        if code is not None and code != 0:
+            on_failed(f"[ERROR] Application process exited unexpectedly (Exit code: {code}).")
+            return "exited"
+        if code == 0:
+            exit0_deadline = exit0_deadline if exit0_deadline is not None else clock() + EXIT0_PORT_GRACE_S
+            if clock() >= exit0_deadline:
+                on_failed("[ERROR] Başlatma komutu 0 koduyla bitti ve port açılmadı: sunucu başlatılmadı. / The start "
+                          "command exited with code 0 and no port opened: no server was started.")
+                return "exited0"
+        line = crash_line(run.get("logs") or [])
+        if line:
+            on_failed(f"[ERROR] Uygulama çöktü; izleyici süreç dosya değişikliği bekliyor: {line[:200]} / The app "
+                      "crashed and its watcher is waiting for file changes.")
+            return "crashed"
+        # 0 ile cikan baslaticida surec yok: run_id verilirse check_health hemen False doner
+        if await check_health(port, timeout_seconds=window_s, run_id=None if code == 0 else run_id):
+            on_healthy()
+            return "healthy"
+        await asyncio.sleep(POLL_S)
+    log(f"[ERROR] {int(budget_s)} sn ek beklemeye rağmen :{port} portu yanıt vermedi. / No response on :{port} "
+        f"after {int(budget_s)} more seconds.")
+    run["health_timeout"] = True
+    return "timeout"

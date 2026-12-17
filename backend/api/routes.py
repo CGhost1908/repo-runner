@@ -16,6 +16,7 @@ from backend.models import (
 )
 from backend.services import command_risk, path_guard, recipes
 from backend.services.config_templates import provision_config_templates
+from backend.services import late_health
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -1026,7 +1027,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             request.port = live_port
             active_runs[run_id]["port"] = live_port
         active_runs[run_id]["is_healthy"] = healthy
-        if healthy:
+
+        def _record_success() -> None:
+            active_runs[run_id]["is_healthy"] = True
             log(f"[SUCCESS] Application is live at http://localhost:{request.port}")
             if stack_info.framework != "generic_http":
                 ProjectMetaManager.record_run_result(
@@ -1045,6 +1048,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     repo_url=request.repo_url
                 )
                 log("[INFO] Execution instructions automatically saved to 'My Repos' profile.")
+
+        if healthy:
+            _record_success()
         elif proc.poll() is not None and proc.returncode != 0:
             active_runs[run_id]["status"] = StatusEnum.FAILED
             log(f"[ERROR] Application process exited unexpectedly (Exit code: {proc.returncode}).")
@@ -1058,8 +1064,18 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 status="FAILED",
                 repo_url=request.repo_url
             )
-        else:
+        elif not active_runs[run_id].get("app_error"):
             log(f"[INFO] Process spawned (PID active). Awaiting port response: http://localhost:{request.port}")
+
+            def _late_failed(msg: str) -> None:
+                log(msg)
+                active_runs[run_id]["status"] = StatusEnum.FAILED
+                ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
+
+            # Fix #138: port acilinca basari, surec olunce/izleyici cokunce basarisizlik arka planda kaydedilir
+            late_health.start(late_health.watch(
+                active_runs[run_id], run_id, proc, request.port, process_runner.check_health, log,
+                on_healthy=_record_success, on_failed=_late_failed))
 
     except UnsafeShimArgsError as e:
         # Fix #57: Fix #46 reddi (kurulum ya da baslatma) Turkce hata olarak durum kaydina ulasir
