@@ -32,6 +32,8 @@ def load(path: Path) -> list[dict]:
         except ValueError:
             continue
         rec["repo"] = rec["repo"].lstrip("\ufeff")  # 2026-12-17 00:16 BOM'lu kuyruk satiri (duzeltildi)
+        if rec.get("harness_note"):  # duzenek kaynakli gecersiz deneme (gunlukte aciklandi); repo yeniden denenir
+            continue
         recs.append(rec)
     for r in recs:
         if r.get("verdict") == "fail" and r.get("log_tail") is not None:

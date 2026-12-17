@@ -250,3 +250,12 @@ def test_prune_caches_skips_package_manager_stores_while_busy(monkeypatch):
     ran.clear()
     loop.prune_caches(busy=False)
     assert len(ran) == len(loop.CACHE_PRUNE_CMDS)
+
+
+def test_report_skips_harness_invalidated_records(tmp_path):
+    import json as _json
+    f = tmp_path / "r.jsonl"
+    f.write_text("\n".join(_json.dumps(r) for r in [
+        {"repo": "a/x", "commit": "c", "verdict": "fail", "harness_note": "kilit"},
+        {"repo": "b/y", "commit": "c", "verdict": "success"}]), encoding="utf-8")
+    assert [r["repo"] for r in report.load(f)] == ["b/y"]
