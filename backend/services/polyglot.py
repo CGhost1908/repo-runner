@@ -162,8 +162,20 @@ _GO_NAME_SERVER = re.compile(r"^(server|api|web|serve)$|d$")
 _GO_NON_SERVER = ("ctl", "cli", "client", "tool", "gen", "migrat", "bench", "example")
 
 
+def _go_dockerfile_exposes(repo_dir: Path) -> bool:
+    df = repo_dir / "Dockerfile"
+    if not df.is_file():
+        return False
+    try:
+        df_text = df.read_text(encoding="utf-8", errors="ignore")[:50_000]
+    except OSError:
+        return False
+    return bool(re.search(r"^\s*EXPOSE\b", df_text, re.M | re.I))
+
+
 def _go_cli_reason(repo_dir: Path) -> Optional[str]:
-    """Fix #59: go.mod bilinen bir Go CLI catisi iceriyor ve ne kodda ne Dockerfile'da sunucu sinyali yoksa gerekce dondurur."""
+    """Go CLI karari. Once Fix #59 (go.mod CLI catisi + hicbir sunucu sinyali yok); olmazsa Fix #155 (secilen main
+    paketi ve yerel paketleri uzerinden dinleme cagrisi yok)."""
     gomod = repo_dir / "go.mod"
     if not gomod.is_file():
         return None
@@ -171,20 +183,18 @@ def _go_cli_reason(repo_dir: Path) -> Optional[str]:
         mod_text = gomod.read_text(encoding="utf-8", errors="ignore")[:100_000]
     except OSError:
         return None
+    return _go_cli_reason_gomod(repo_dir, mod_text) or _go_cli_reason_main(repo_dir)
+
+
+def _go_cli_reason_gomod(repo_dir: Path, mod_text: str) -> Optional[str]:
+    """Fix #59: go.mod bilinen bir Go CLI catisi iceriyor ve ne kodda ne Dockerfile'da sunucu sinyali yoksa gerekce dondurur."""
     cli_match = _GO_CLI_DEPS.search(mod_text)
     if not cli_match:
         return None
     if _GO_MOD_SERVER_DEPS.search(mod_text):
         return None
-
-    df = repo_dir / "Dockerfile"
-    if df.is_file():
-        try:
-            df_text = df.read_text(encoding="utf-8", errors="ignore")[:50_000]
-        except OSError:
-            df_text = ""
-        if re.search(r"^\s*EXPOSE\b", df_text, re.M | re.I):
-            return None
+    if _go_dockerfile_exposes(repo_dir):
+        return None
 
     scanned = 0
     for f in iter_repo_files(repo_dir, (".go",), skip_dirs=SKIP_DIRS):
@@ -202,6 +212,163 @@ def _go_cli_reason(repo_dir: Path) -> Optional[str]:
             return None
 
     return f"Go CLI aracı ({cli_match.group(0)}); HTTP/gRPC sunucu sinyali yok"
+
+
+# --- Fix #155: karar yalniz secilen main paketi ve onun yerel (ayni modul) paketleri uzerinden verilir ------------
+_GO_TOKENS = re.compile(
+    r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|`[^`]*`|'(?:\\.|[^'\\\n])+'", re.S)
+_GO_LISTEN_CALL = re.compile(
+    r"\bListen\w*\s*\(|\.Serve(?:TLS|Conn|Unix|Listener)?\s*\(|\bhttp\.Serve(?:TLS)?\s*\(|\bgrpc\w*\.NewServer\s*\(")
+_GO_FRAMEWORK_CALL = re.compile(
+    r"\.(?:Run|RunTLS|RunUnix|RunFd|Start|StartTLS|StartAutoTLS|StartServer|Spin|Serve\w*|Listen\w*)\s*\(")
+_GO_WEB_FRAMEWORKS = re.compile(
+    r"gin-gonic/gin|labstack/echo|gofiber/fiber|cloudwego/hertz|kataras/iris|beego/|gobuffalo/buffalo|go-martini|"
+    r"valyala/fasthttp|emicklei/go-restful|revel/revel|zeromicro/go-zero|gogf/gf|goravel/|urfave/negroni|"
+    r"go\.uber\.org/fx|caddyserver/|gofr\.dev|go-chi/chi|gorilla/mux|julienschmidt/httprouter|labstack/")
+_GO_CLI_IMPORT = re.compile(
+    r"^(?:flag|github\.com/(?:spf13/(?:cobra|pflag)|urfave/cli(?:/v\d+)?|alecthomas/(?:kong|kingpin)(?:/v\d+)?|"
+    r"jessevdk/go-flags|peterbourgon/ff(?:/v\d+)?|mitchellh/cli|docopt/docopt-go|integrii/flaggy))$")
+_GO_EXTERNAL_SERVER_HINT = re.compile(r"(?:^|/)(?:server|servers|serve|httpserver|webserver|endless|graceful|autotls|ngrok)(?:/|$)")
+_GO_SERVE_SUBCOMMAND = re.compile(
+    r"""(?:\bUse\s*:\s*|\bcase\s+|\.Command\(\s*|NewFlagSet\(\s*|==\s*|\bcmd:\s*)"""
+    r"""["`](?:serve|server|runserver|listen|daemon|dashboard)\b[^"`]*["`]""", re.I)
+_GO_SERVE_NAME = re.compile(r"""\bName\s*:\s*["`](?:serve|server|runserver|listen|daemon|dashboard)\b[^"`]*["`]""", re.I)
+_GO_NAMED_CMD_LIBS = re.compile(r"urfave/cli|mitchellh/cli|peterbourgon/ff|google/subcommands|integrii/flaggy")  # `Name:` komut adi
+_GO_SERVE_FIELD = re.compile(r"^\s*Serve\w*\s+\*?\w*(?:Cmd|Command)\b", re.M)  # kong: `Serve ServeCmd`
+_GO_CLOSURE_MAX_PKGS = 150
+_GO_CLOSURE_MAX_FILES = 600
+_GO_CLOSURE_MAX_BYTES = 300_000
+
+
+def _go_split_source(text: str) -> tuple[str, str]:
+    """(yorumsuz metin: ham dizge icerikleri bos, "..." dizgeleri duruyor; yorumsuz + tum dizgeleri bosaltilmis kod).
+    Dizge/kod sablonlari ve yorumlar dinleme sinyali sayilmaz."""
+    def _nocomment(m: re.Match) -> str:
+        t = m.group(0)
+        if t.startswith("/"):
+            return "\n" * t.count("\n") + " "
+        # ham (`...`) dizgeler kod sablonudur: icindeki `import "..."` satirlari gercek import degildir
+        return "\n" * t.count("\n") + "``" if t[0] == "`" else t
+
+    def _code(m: re.Match) -> str:
+        t = m.group(0)
+        if t.startswith("/"):
+            return "\n" * t.count("\n") + " "
+        return "\n" * t.count("\n") + ('""' if t[0] in "\"`" else "''")
+
+    return _GO_TOKENS.sub(_nocomment, text), _GO_TOKENS.sub(_code, text)
+
+
+def _go_imports(nocomment: str) -> list[str]:
+    imports = [m.group(1) for m in re.finditer(r'^\s*import\s+(?:[.\w]+\s+)?"([^"]+)"', nocomment, re.M)]
+    for m in re.finditer(r"^\s*import\s*\((.*?)\)", nocomment, re.M | re.S):
+        imports.extend(re.findall(r'"([^"]+)"', m.group(1)))
+    return imports
+
+
+def _go_pkg_files(pkg_dir: Path) -> Optional[list[Path]]:
+    """Klasorun _test olmayan, ignore etiketsiz .go dosyalari; okunamazsa None."""
+    try:
+        names = sorted(n for n in os.listdir(pkg_dir) if n.endswith(".go") and not n.endswith("_test.go"))
+    except OSError:
+        return None
+    out = []
+    for n in names:
+        try:
+            with (pkg_dir / n).open("r", encoding="utf-8", errors="ignore") as fh:
+                head = fh.read(4000)
+        except OSError:
+            return None
+        m = re.search(r"^package\s+\w+", head, re.M)
+        if not (m and _GO_BUILD_IGNORE.search(head[:m.start()])):
+            out.append(pkg_dir / n)
+    return out
+
+
+def _go_dockerfile_serves(repo_dir: Path) -> bool:
+    """Dockerfile CMD/ENTRYPOINT'i `serve`/`server` alt komutu calistiriyor mu (Fix #155: sunucu kalir)."""
+    df = repo_dir / "Dockerfile"
+    try:
+        text = df.read_text(encoding="utf-8", errors="ignore")[:50_000] if df.is_file() else ""
+    except OSError:
+        return False
+    return bool(re.search(r"^\s*(?:CMD|ENTRYPOINT)\b[^\n]*\b(?:serve|server|runserver)\b", text, re.M | re.I))
+
+
+def _go_cli_reason_main(repo_dir: Path) -> Optional[str]:
+    """Fix #155: secilen main paketi ve onun yerel paketleri (gecisli, ayni modul) dinleme cagrisi icermiyor ve CLI
+    kanitina (CLI catisi, `flag`, os.Args) sahipse Go CLI/kod uretici aracidir. Kuskuda None (bugunku sonuc)."""
+    if _go_dockerfile_exposes(repo_dir) or _go_dockerfile_serves(repo_dir):
+        return None
+    mod = _go_module_path(repo_dir)
+    if not mod:
+        return None
+    scan = _go_scan_packages(repo_dir)
+    if scan.truncated:
+        return None
+    target = _go_main_target(repo_dir)
+    key = "." if target == "." else target[2:]
+    if key not in scan.pkgs or not scan.pkgs[key][1]:
+        return None
+    mod_prefix = mod + "/"
+    queue = [key]
+    seen = {key}
+    files_read = 0
+    cli_evidence = False
+    fw_imported = False
+    framework_calls = False
+    while queue:
+        rel = queue.pop()
+        pkg_dir = repo_dir if rel == "." else repo_dir / rel
+        files = _go_pkg_files(pkg_dir)
+        if not files:
+            return None  # yerel paket okunamiyor/cozulemiyor
+        for f in files:
+            files_read += 1
+            if files_read > _GO_CLOSURE_MAX_FILES:
+                return None
+            try:
+                if f.stat().st_size > _GO_CLOSURE_MAX_BYTES:
+                    return None
+                text = f.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                return None
+            nocomment, code = _go_split_source(text)
+            imports = _go_imports(nocomment)
+            if _GO_LISTEN_CALL.search(code) or _GO_SERVE_SUBCOMMAND.search(nocomment) or _GO_SERVE_FIELD.search(code):
+                return None
+            if _GO_SERVE_NAME.search(nocomment) and any(_GO_NAMED_CMD_LIBS.search(i) for i in imports):
+                return None  # urfave/cli: `Name: "serve"` alt komutu (Name baska yerlerde sablon ayari olabilir)
+            if _GO_FRAMEWORK_CALL.search(code):
+                framework_calls = True
+            if re.search(r"\bos\.Args\b", code):
+                cli_evidence = True
+            for imp in imports:
+                if imp == mod or imp.startswith(mod_prefix):
+                    sub = "." if imp == mod else imp[len(mod_prefix):].strip("/")
+                    if sub in seen:
+                        continue
+                    # alt modul (kendi go.mod'u olan klasor) ya da olmayan klasor: cozulemedi
+                    parts = [] if sub == "." else sub.split("/")
+                    if any((repo_dir.joinpath(*parts[:i]) / "go.mod").is_file() for i in range(1, len(parts) + 1)):
+                        return None
+                    seen.add(sub)
+                    if len(seen) > _GO_CLOSURE_MAX_PKGS:
+                        return None
+                    queue.append(sub)
+                    continue
+                if _GO_CLI_IMPORT.match(imp):
+                    cli_evidence = True
+                if _GO_WEB_FRAMEWORKS.search(imp):
+                    fw_imported = True
+                if "." in imp.split("/")[0] and _GO_EXTERNAL_SERVER_HINT.search(imp):
+                    return None  # dinlemeyi dis bir kitaplik ustleniyor olabilir
+    if fw_imported and framework_calls:
+        return None
+    if not cli_evidence:
+        return None
+    return (f"Fix #155: Go CLI aracı; seçilen main paketi ({target}) ve yerel paketleri ({len(seen)}) "
+            "dinleme çağrısı içermiyor")
 
 
 _GO_LOCAL_SERVER_SEGMENTS = frozenset({
