@@ -185,3 +185,9 @@ def test_superclass_and_rerun_progression():
     assert set(rows) == {"a/x", "b/y"}
     assert rows["a/x"][4] == "+2.0" and rows["b/y"][4] == "+0.5"
     assert "(insan_girdisi)" not in rows["a/x"][1] and "(arac_siniri)" in rows["a/x"][1]
+
+
+def test_sql_server_localdb_is_db_unreachable():
+    # OpenReservation (Fix #135 sonrasi): EF Core LocalDB baglanti dizesi Linux imajinda
+    tail = ["Unhandled exception. System.PlatformNotSupportedException: LocalDB is not supported on this platform."]
+    assert classify.classify_log(tail, "start") == "db_unreachable"

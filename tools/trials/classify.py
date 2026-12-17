@@ -49,7 +49,8 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
     ("db_unreachable", r"ECONNREFUSED [^\n]*:(5432|3306|27017|6379)|could not connect to server|connection to server at"
                        r"|MongooseServerSelectionError|MongoNetworkError|OperationalError|Can't connect to MySQL"
                        r"|Connection refused[^\n]*(postgres|mysql|mongo|redis)|SQLSTATE"
-                       r"|dial tcp [^\n]*:(5432|3306|27017|6379)[^\n]*connection refused|failed to connect to `user="),
+                       r"|dial tcp [^\n]*:(5432|3306|27017|6379)[^\n]*connection refused|failed to connect to `user="
+                       r"|LocalDB is not supported|A network-related or instance-specific error occurred while establishing a connection to SQL Server"),
     ("companion_service_down", r"ECONNREFUSED (::1|127\.0\.0\.1|localhost):\d{2,5}"),
     ("missing_env_or_secret", r"KeyError: '[A-Z][A-Z0-9_]+'|environment variable[^\n]*(not set|missing|required|undefined)"
                               r"|Missing (required )?(env|environment)|API[_ ]?KEY[^\n]*(not|missing|required|undefined)"
