@@ -1,16 +1,20 @@
 import asyncio
 import csv
 import io
+import logging
 import os
 import re
 import subprocess
 import threading
+import time
 import httpx
 from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services.node_pm import posix_script_env, resolve_node_cmd, with_corepack_shims
 from backend.services import port_guard
+
+logger = logging.getLogger(__name__)
 
 # Geriye uyumluluk icin taban kume; guncel kume cagri aninda port_guard.protected_ports() ile kurulur.
 PROTECTED_PORTS = set(port_guard.BASE_PROTECTED_PORTS)
@@ -59,6 +63,7 @@ class ProcessRunner:
         self._pid_details_cache: dict[int, dict] = {}
         self._containers: dict[str, list[str]] = {}  # run key -> docker containers to remove on stop
         self._server_errors: dict[str, int] = {}  # Fix #131: run key -> sunucunun israrla dondurdugu HTTP 5xx
+        self._started: dict[str, tuple[Path, float]] = {}  # Fix #139: run key -> (cwd, baslangic zamani)
 
     def _descendant_pids(self, root_pid: int) -> set[int]:
         """root_pid plus every process spawned beneath it (npm -> node, cargo -> app.exe, ...)."""
@@ -378,6 +383,7 @@ class ProcessRunner:
             env=env
         )
         self._processes[run_id] = process
+        self._started[run_id] = (Path(cwd), time.time() - 1.0)
 
         if log_cb and process.stdout:
             def _stream_output():
@@ -430,6 +436,14 @@ class ProcessRunner:
         for key in container_keys:
             for container in self._containers.pop(key, []):
                 self._remove_container(container)
+        for key in keys_to_stop:
+            started = self._started.pop(key, None)
+            if started:
+                from backend.services.orphan_sweep import sweep
+                try:
+                    sweep(*started)  # Fix #139: taskkill /T'den kacan torunlar
+                except Exception:  # temizlik durdurmayi asla bozmamali
+                    logger.exception("artik surec temizligi basarisiz")
         return True
 
     def get_process(self, run_id: str) -> Optional[subprocess.Popen]:

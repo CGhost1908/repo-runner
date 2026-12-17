@@ -271,6 +271,8 @@ def test_stop_without_any_record_returns_false_and_runs_nothing(monkeypatch):
 def test_start_stop_name_equals_removes_container(fake_popen, monkeypatch, tmp_path):
     calls: list[list[str]] = []
     _record_run(monkeypatch, calls)
+    from backend.services import orphan_sweep
+    monkeypatch.setattr(orphan_sweep, "sweep", lambda cwd, since: [])  # Fix #139 ayri testte
     runner = ProcessRunner()
     proc = runner.start("dk4", ["docker", "run", "--name=app-2", "alpine"], tmp_path)
     calls.clear()
