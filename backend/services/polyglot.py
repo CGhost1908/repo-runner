@@ -923,6 +923,12 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
     return None
 
 
+# Fix #145: calistirmak icin hata ayiklama bilgisi ve artimli derleme onbellegi gerekmez; ikisi target/'in buyuk
+# kismidir (sora-to-ki: tek derleme 4,7 GB). Yalniz Docker yolunda: kurulum ve calistirma ayni betikte, ayni
+# ortamla calisir. Yerel yolda kurulum ayri surecte oldugundan farkli profil ortami her seyi yeniden derletir.
+RUST_LEAN_ENV = ("CARGO_PROFILE_DEV_DEBUG=0", "CARGO_INCREMENTAL=0")
+
+
 def _containerize(repo_dir: Path, port: int, image: str, install: Optional[str], run: str,
                   extra_env: tuple = (), app_port: Optional[int] = None) -> str:
     # Commands that pass the port explicitly listen on it; otherwise guess the app's hardcoded port
@@ -1131,7 +1137,7 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
             found_markers = list(found_markers) + [C_NOERROR_NOTE]
         if plan["framework"] == "rust":
             cargo_env, cargo_notes = _cargo_config_overrides(repo_dir)
-            extra_env = tuple(extra_env) + cargo_env
+            extra_env = tuple(extra_env) + cargo_env + RUST_LEAN_ENV
             found_markers = list(found_markers) + cargo_notes
         run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"], extra_env,
                             app_port=plan.get("health_port"))

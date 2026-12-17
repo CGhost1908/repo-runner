@@ -50,8 +50,8 @@ def test_pure_rust_lock_has_no_cflags(tmp_path, monkeypatch):
     assert info.framework == "rust_docker"
     assert "CFLAGS" not in info.run_command
     assert NOTE not in info.detected_files
-    # Default output of _containerize is unchanged
-    assert "-e PORT=8000 -v " in info.run_command
+    # Default output of _containerize: only PORT plus the Fix #145 lean-build env, no C flags
+    assert "-e PORT=8000 " + "".join(f"-e {e} " for e in polyglot.RUST_LEAN_ENV) + "-v " in info.run_command
 
 
 def test_local_cargo_path_unchanged(tmp_path, monkeypatch):
