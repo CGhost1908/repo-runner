@@ -371,11 +371,67 @@ def _calls_tool_directly(script: str, tool: str) -> bool:
     return bool(re.search(rf"(?:^|\s|/|\\)(?:npx\s+)?{re.escape(tool)}(?:\s|$)", script))
 
 
-def _resolve_js_framework_run(scripts: dict, tool: str, default_port: int, host_flag: bool) -> tuple[str, int]:
-    """Fix #77: scripts dolu ama 'dev' yoksa hayalet npm run dev yerine start/serve/arac betigini secer."""
+_LISTEN_RE = re.compile(r"\blisten\s*\(|\bcreateServer\s*\(|\bBun\.serve\s*\(")
+_SAFE_REL_PATH = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
+# arac -> (gerekli bagimlilik, uygulama girisi olarak sayilan yollar, komut sablonu); {p} = port
+_LOCAL_TOOLS = {
+    "vite": ("vite", ("index.html",), "npx --no-install vite --host 0.0.0.0 --port {p}"),
+    "next": ("next", ("app", "pages", "src/app", "src/pages"), "npx --no-install next dev -p {p}"),
+    "astro": ("astro", ("src/pages",), "npx --no-install astro dev --host 0.0.0.0 --port {p}"),
+    "ng": ("@angular/cli", ("angular.json",), "npx --no-install ng serve --host 0.0.0.0 --port {p}"),
+    "react-scripts": ("react-scripts", ("public/index.html",), "PORT={p} npx --no-install react-scripts start"),
+    "vue-cli-service": ("@vue/cli-service", ("public/index.html",),
+                        "npx --no-install vue-cli-service serve --host 0.0.0.0 --port {p}"),
+}
+
+
+def _safe_main_file(pkg_dir: Path, main: object) -> Optional[str]:
+    """Fix #158: 'main' alani paket klasoru icinde kalan, guvenli karakterli, gercekten var olan .js/.cjs/.mjs dosyasi mi."""
+    if not isinstance(main, str):
+        return None
+    rel = main.strip()
+    while rel.startswith("./"):
+        rel = rel[2:]
+    if not rel or not _SAFE_REL_PATH.match(rel) or ".." in rel.split("/") or not rel.lower().endswith((".js", ".cjs", ".mjs")):
+        return None
+    try:
+        target = (pkg_dir / rel).resolve()
+        if not target.is_relative_to(pkg_dir.resolve()) or not target.is_file():
+            return None
+        return rel if _LISTEN_RE.search(read_text_any(target)[:300_000]) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _no_script_run(pkg_dir: Path, data: dict, dep_keys: set, tool: Optional[str], port: int) -> tuple[Optional[str], str]:
+    """Fix #158: paketin dev/start/serve betigi yokken (sirayla) yerel arac, server.js, gecerli main; hicbiri yoksa (None, neden).
+
+    Yalniz bagimlilik yetmez (kutuphaneler vite'i test icin de tasir): uygulama girisi de gerekir. Arac cagrisi
+    'npx --no-install' ile ag uzerinden paket indirmez; adapt_commands pnpm/yarn/bun bicimine cevirir.
+    """
+    if tool in _LOCAL_TOOLS:
+        dep, entries, template = _LOCAL_TOOLS[tool]
+        entry = next((e for e in entries if (pkg_dir / e).exists()), None) if dep in dep_keys else None
+        if entry:
+            return template.format(p=port), (f"Fix #158: package.json'da çalıştırma betiği yok; '{dep}' bağımlılığı ve "
+                                             f"uygulama girişi '{entry}' bulundu, yerel araç doğrudan çağrıldı.")
+    if (pkg_dir / "server.js").is_file():
+        return f"PORT={port} npm start", ""
+    main = _safe_main_file(pkg_dir, data.get("main"))
+    if main:
+        return f"PORT={port} node {main}", (f"Fix #158: package.json'da çalıştırma betiği yok; 'main' dosyası '{main}' "
+                                            f"dinleme çağrısı içeriyor, doğrudan çalıştırıldı.")
+    return None, ("Fix #158: package.json'da dev/start/serve betiği, yerel araç için uygulama girişi ya da dinleyen "
+                  "sunucu dosyası yok; çalıştırma komutu üretilmedi.")
+
+
+def _resolve_js_framework_run(scripts: dict, tool: str, default_port: int, host_flag: bool,
+                              dev_needs_tool: bool = False) -> Optional[tuple[str, int]]:
+    """Fix #77: scripts dolu ama 'dev' yoksa start/serve/arac betigini secer. Fix #158: hicbiri yoksa None (npm run dev uydurulmaz)."""
     dev_script = str(scripts.get("dev") or "")
-    if not scripts or "dev" in scripts:
-        base_cmd, script_val, inject_flags = "npm run dev", dev_script, True
+    if "dev" in scripts:
+        base_cmd, script_val = "npm run dev", dev_script
+        inject_flags = _calls_tool_directly(dev_script, tool) if dev_needs_tool else True
     elif "start" in scripts:
         base_cmd = "npm start"
         script_val = str(scripts.get("start") or "")
@@ -396,11 +452,10 @@ def _resolve_js_framework_run(scripts: dict, tool: str, default_port: int, host_
             ),
             None,
         )
-        if matched:
-            base_cmd, script_val = f"npm run {matched[0]}", matched[1]
-            inject_flags = True
-        else:
-            base_cmd, script_val, inject_flags = "npm run dev", "", True
+        if not matched:
+            return None
+        base_cmd, script_val = f"npm run {matched[0]}", matched[1]
+        inject_flags = True
 
     fixed = _extract_script_port(script_val)
     if not inject_flags:
@@ -498,8 +553,12 @@ class NodeInspectMixin:
             data = json.loads(pkg_path.read_text(encoding="utf-8", errors="ignore"))
         except Exception:
             data = {}
+        if not isinstance(data, dict):  # Fix #158: gecerli JSON ama sozluk degil ('[]', '"x"')
+            data = {}
 
-        scripts = data.get("scripts") or {}
+        raw_scripts = data.get("scripts")
+        scripts = {k: v for k, v in raw_scripts.items() if isinstance(v, str)} if isinstance(raw_scripts, dict) else {}
+        pkg_dir = pkg_path.parent
         deps = {}
         if isinstance(data.get("dependencies"), dict):
             deps.update(data["dependencies"])
@@ -551,98 +610,99 @@ class NodeInspectMixin:
         is_express = any(k in dep_keys for k in ("express", "fastify", "@nestjs/core", "koa"))
         is_angular = "@angular/cli" in dep_keys or "@angular/core" in dep_keys
 
+        def no_cmd(tool: Optional[str]) -> tuple[Optional[str], str]:
+            return _no_script_run(pkg_dir, data, dep_keys, tool, default_port)
+
+        def finish(base: dict, run_cmd: Optional[str], port: Optional[int], note: str = "") -> dict:
+            out = {**base, "run_command": run_cmd, "port": port}
+            if note:
+                out["note"] = note
+            return out
+
         if is_angular:
             # ng serve ignores $PORT and binds localhost unless told otherwise
-            fixed = _extract_script_port(start_script)
-            return {
-                "role": "frontend",
-                "name": "Frontend Client (Angular)",
-                "framework": "angular",
-                "install_command": "npm install",
-                "run_command": "npm start -- --host 0.0.0.0" if fixed else f"npm start -- --host 0.0.0.0 --port {default_port}",
-                "port": fixed or default_port,
-            }
+            base = {"role": "frontend", "name": "Frontend Client (Angular)", "framework": "angular",
+                    "install_command": "npm install"}
+            if "start" in scripts:
+                fixed = _extract_script_port(start_script)
+                return finish(base, "npm start -- --host 0.0.0.0" if fixed else f"npm start -- --host 0.0.0.0 --port {default_port}",
+                              fixed or default_port)
+            alt = _resolve_js_framework_run(scripts, "ng", default_port, host_flag=True, dev_needs_tool=True)  # Fix #158: start yoksa dev/serve
+            if alt:
+                return finish(base, alt[0], alt[1])
+            cmd, note = no_cmd("ng")
+            return finish(base, cmd, default_port, note)
+
+        _BASES = {
+            "vite": {"role": "frontend", "name": "Frontend Client (Vite)", "framework": "vite", "install_command": "npm install"},
+            "next": {"role": "frontend", "name": "Frontend Web (Next.js)", "framework": "nextjs", "install_command": "npm install"},
+            "astro": {"role": "frontend", "name": "Frontend Client (Astro)", "framework": "astro", "install_command": "npm install"},
+        }
+
+        def js_tool(tool: str, host_flag: bool) -> dict:
+            res = _resolve_js_framework_run(scripts, tool, default_port, host_flag=host_flag)
+            if res:
+                return finish(_BASES[tool], res[0], res[1])
+            cmd, note = no_cmd(tool)
+            return finish(_BASES[tool], cmd, default_port, note)
 
         if is_vite:
-            run_cmd, port = _resolve_js_framework_run(scripts, "vite", default_port, host_flag=True)
-            return {
-                "role": "frontend",
-                "name": "Frontend Client (Vite)",
-                "framework": "vite",
-                "install_command": "npm install",
-                "run_command": run_cmd,
-                "port": port,
-            }
+            return js_tool("vite", True)
         if is_next:
-            run_cmd, port = _resolve_js_framework_run(scripts, "next", default_port, host_flag=False)
-            return {
-                "role": "frontend",
-                "name": "Frontend Web (Next.js)",
-                "framework": "nextjs",
-                "install_command": "npm install",
-                "run_command": run_cmd,
-                "port": port,
-            }
+            return js_tool("next", False)
         if is_cra:
-            fixed = _extract_script_port(start_script)
-            return {
-                "role": "frontend",
-                "name": "Frontend Client (React)",
-                "framework": "react",
-                "install_command": "npm install",
-                "run_command": "npm start" if fixed else f"PORT={default_port} npm start",
-                "port": fixed or default_port,
-            }
+            base = {"role": "frontend", "name": "Frontend Client (React)", "framework": "react", "install_command": "npm install"}
+            if "start" in scripts:
+                fixed = _extract_script_port(start_script)
+                return finish(base, "npm start" if fixed else f"PORT={default_port} npm start", fixed or default_port)
+            alt = next((k for k in ("dev", "serve") if k in scripts), None)  # Fix #158
+            if alt:
+                fixed = _extract_script_port(str(scripts[alt]))
+                return finish(base, f"npm run {alt}" if fixed else f"PORT={default_port} npm run {alt}", fixed or default_port)
+            cmd, note = no_cmd("react-scripts")
+            return finish(base, cmd, default_port, note)
         if is_astro:
-            run_cmd, port = _resolve_js_framework_run(scripts, "astro", default_port, host_flag=True)
-            return {
-                "role": "frontend",
-                "name": "Frontend Client (Astro)",
-                "framework": "astro",
-                "install_command": "npm install",
-                "run_command": run_cmd,
-                "port": port,
-            }
+            return js_tool("astro", True)
         if is_vue:
-            use_dev = "dev" in scripts
-            fixed = _extract_script_port(dev_script if use_dev else serve_script)
-            base_cmd = "npm run dev" if use_dev else "npm run serve"
-            return {
-                "role": "frontend",
-                "name": "Frontend Client (Vue)",
-                "framework": "vue",
-                "install_command": "npm install",
-                "run_command": base_cmd if fixed else f"{base_cmd} -- --port {default_port}",
-                "port": fixed or default_port,
-            }
+            base = {"role": "frontend", "name": "Frontend Client (Vue)", "framework": "vue", "install_command": "npm install"}
+            if "dev" in scripts or "serve" in scripts:
+                use_dev = "dev" in scripts
+                fixed = _extract_script_port(dev_script if use_dev else serve_script)
+                base_cmd = "npm run dev" if use_dev else "npm run serve"
+                return finish(base, base_cmd if fixed else f"{base_cmd} -- --port {default_port}", fixed or default_port)
+            alt = _resolve_js_framework_run(scripts, "vue-cli-service", default_port, host_flag=True)  # Fix #158: start / arac betigi
+            if alt:
+                return finish(base, alt[0], alt[1])
+            cmd, note = no_cmd("vue-cli-service")
+            return finish(base, cmd, default_port, note)
         if is_express and "react" not in dep_keys:
-            use_start = "start" in scripts or "dev" not in scripts
-            fixed = _extract_script_port(start_script if use_start else dev_script)
-            base_cmd = "npm start" if use_start else "npm run dev"
-            return {
-                "role": "backend",
-                "name": "Backend API (Node.js)",
-                "framework": "node",
-                "install_command": "npm install",
-                "run_command": base_cmd if fixed else f"PORT={default_port} {base_cmd}",
-                "port": fixed or default_port,
-            }
+            base = {"role": "backend", "name": "Backend API (Node.js)", "framework": "node", "install_command": "npm install"}
+            key = next((k for k in ("start", "dev", "serve") if k in scripts), None)
+            if key:
+                fixed = _extract_script_port(str(scripts[key]))
+                base_cmd = {"start": "npm start", "dev": "npm run dev", "serve": "npm run serve"}[key]
+                return finish(base, base_cmd if fixed else f"PORT={default_port} {base_cmd}", fixed or default_port)
+            cmd, note = no_cmd(None)
+            return finish(base, cmd, default_port, note)
 
         # Fallback Node package.json
-        if "dev" in scripts and "start" not in scripts:
-            fixed = _extract_script_port(dev_script)
-            run_cmd = "npm run dev" if fixed else f"npm run dev -- --port {default_port}"
-        else:
-            fixed = _extract_script_port(start_script)
-            run_cmd = "npm start" if fixed else f"PORT={default_port} npm start"
-        return {
+        base = {
             "role": "frontend" if ("react" in dep_keys or "vite" in dev_script) else "backend",
             "name": "Node.js Service",
             "framework": "node",
             "install_command": "npm install",
-            "run_command": run_cmd,
-            "port": fixed or default_port,
         }
+        if "start" in scripts:
+            fixed = _extract_script_port(start_script)
+            return finish(base, "npm start" if fixed else f"PORT={default_port} npm start", fixed or default_port)
+        if "dev" in scripts:
+            fixed = _extract_script_port(dev_script)
+            return finish(base, "npm run dev" if fixed else f"npm run dev -- --port {default_port}", fixed or default_port)
+        if "serve" in scripts:  # Fix #158: start/dev yoksa gercek serve betigi
+            fixed = _extract_script_port(serve_script)
+            return finish(base, "npm run serve" if fixed else f"PORT={default_port} npm run serve", fixed or default_port)
+        cmd, note = no_cmd(None)
+        return finish(base, cmd, default_port, note)
 
     def _detect_frontend_subservice(self, repo_dir: Path, fe_port: int) -> Optional[dict]:
         """Checks common frontend subdirectories or root package.json for a frontend tier."""
@@ -664,3 +724,60 @@ class NodeInspectMixin:
             return info
 
         return None
+
+    @staticmethod
+    def _frontend_service_entry(fe_service: Optional[dict], notes: list) -> Optional[dict]:
+        """Fix #158: frontend alt servisi komutsuzsa servis eklenmez; nedeni notes'a (kullaniciya gorunen) yazilir."""
+        if not fe_service:
+            return None
+        note = fe_service.get("note")
+        if not fe_service.get("run_command"):
+            if note and note not in notes:
+                notes.append(note)
+            return None
+        svc = {
+            "id": "frontend",
+            "role": "frontend",
+            "name": fe_service["name"],
+            "framework": fe_service["framework"],
+            "working_dir": fe_service["working_dir"],
+            "install_command": fe_service["install_command"],
+            "run_command": fe_service["run_command"],
+            "port": fe_service["port"],
+            "enabled": True,
+        }
+        if note:
+            svc["note"] = note
+        return svc
+
+    @staticmethod
+    def _node_library_marker(repo_dir: Path, pkg_path: Path) -> Optional[tuple[str, str]]:
+        """Fix #158: komutsuz Node paketinde kutuphane/CLI isareti: (cli|library, neden) ya da None.
+
+        bin -> cli; main/module/exports -> library; workspace kokunde ise calistirilabilir betigi olmayan
+        workspace paketlerinden birinde bu isaretler varsa library. Isaret yoksa None (kapsam disina alinmaz).
+        """
+        def marker(pkg: Path) -> Optional[str]:
+            try:
+                data = json.loads(read_text_any(pkg))
+            except (OSError, ValueError, TypeError):
+                return None
+            if not isinstance(data, dict):
+                return None
+            b = data.get("bin")
+            if (isinstance(b, str) and b.strip()) or (isinstance(b, dict) and any(isinstance(v, str) and v.strip() for v in b.values())):
+                return "bin"
+            return next((k for k in ("main", "module", "exports") if data.get(k)), None)
+
+        found = marker(pkg_path)
+        where = "package.json"
+        if found is None:
+            for ws in _workspace_package_jsons(repo_dir):
+                found = marker(ws)
+                if found:
+                    where = ws.relative_to(repo_dir).as_posix()
+                    break
+        if found is None:
+            return None
+        return ("cli" if found == "bin" else "library"), f"Fix #158: {where} '{found}' alanı var, çalıştırılacak betik yok"
+

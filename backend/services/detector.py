@@ -465,7 +465,9 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             data = json.loads(read_text_any(pkg))
         except ValueError:
             return False
-        scripts = data.get("scripts") or {}
+        if not isinstance(data, dict):  # Fix #158: gecerli JSON ama sozluk degil
+            return False
+        scripts = data.get("scripts") if isinstance(data.get("scripts"), dict) else {}
         runnable = any(k in scripts for k in ("start", "dev", "serve", "preview", "develop"))
         publishable = any(k in data for k in ("main", "module", "exports", "files")) and not data.get("private")
         if not publishable and isinstance(data.get("workspaces"), list):
@@ -540,6 +542,8 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
         date = EnvManager.repo_commit_date(repo_dir)
         changed = []
         for svc in info.services or []:
+            if not svc.get("run_command"):  # Fix #158: komutsuz servis konteynerlenmez
+                continue
             if not (svc.get("install_command") or "").split()[:1] in (["npm"], ["yarn"], ["pnpm"]):
                 continue
             pkg_dir = (repo_dir / (svc.get("working_dir") or ".")).resolve()
@@ -613,19 +617,12 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
 
             # Check if there is ALSO a Frontend service (e.g. frontend/package.json or root package.json)
             fe_default_port = 5173 if port != 5173 else 3000
-            fe_service = self._detect_frontend_subservice(repo_dir, fe_default_port)
-            if fe_service:
-                services.append({
-                    "id": "frontend",
-                    "role": "frontend",
-                    "name": fe_service["name"],
-                    "framework": fe_service["framework"],
-                    "working_dir": fe_service["working_dir"],
-                    "install_command": fe_service["install_command"],
-                    "run_command": fe_service["run_command"],
-                    "port": fe_service["port"],
-                    "enabled": True
-                })
+            fe_notes: list = []
+            fe_svc = self._frontend_service_entry(self._detect_frontend_subservice(repo_dir, fe_default_port), fe_notes)
+            if fe_svc:
+                services.append(fe_svc)
+            elif fe_notes:  # Fix #158: komutsuz frontend dusurulur, nedeni kullaniciya gorunen notta kalir
+                py_stack.detected_files = list(py_stack.detected_files or []) + fe_notes
 
             py_stack.services = services
             py_stack.env_vars = detected_env_vars
@@ -646,6 +643,7 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             return poly_stack
 
         # 3. Check Node.js (root or frontend/client subfolders)
+        node_no_cmd_note: Optional[str] = None  # Fix #158
         package_json = repo_dir / "package.json"
         if package_json.exists():
             from backend.services.desktop_runner import is_tauri_repo
@@ -654,8 +652,10 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             pkg_info = self._inspect_package_json(app_pkg or package_json, port)
             svc_dir = app_pkg.parent.relative_to(repo_dir).as_posix() if app_pkg else "."
             if app_pkg:
-                pkg_info = {**pkg_info, "note": (f"Fix #121/#137: kök package.json'da dev/start/serve yok ya da CLI paketine yönleniyor; "
-                                                 f"monorepo uygulama paketi '{svc_dir}' seçildi.")}
+                app_note = (f"Fix #121/#137: kök package.json'da dev/start/serve yok ya da CLI paketine yönleniyor; "
+                            f"monorepo uygulama paketi '{svc_dir}' seçildi.")
+                # Fix #158: paketin kendi notu (ornegin yerel arac notu) ezilmez
+                pkg_info = {**pkg_info, "note": " ".join(n for n in (app_note, pkg_info.get("note")) if n)}
             if pkg_info.get("framework") == "desktop" or is_tauri_repo(repo_dir):
                 notes = [pkg_info["note"]] if pkg_info.get("note") else (
                     ["desktop: Tauri (src-tauri)"] if is_tauri_repo(repo_dir) else []
@@ -672,33 +672,47 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                     ai_requirements=detected_ai_reqs,
                 )
             run_cmd = pkg_info["run_command"]
-            svc = {
-                "id": pkg_info["role"],
-                "role": pkg_info["role"],
-                "name": pkg_info["name"],
-                "framework": pkg_info["framework"],
-                "working_dir": svc_dir,
-                "install_command": pkg_info["install_command"],
-                "run_command": run_cmd,
-                "port": port,
-                "enabled": True
-            }
-            if pkg_info.get("note"):
-                svc["note"] = pkg_info["note"]
-            notes = [pkg_info["note"]] if pkg_info.get("note") else []
-            return StackInfo(
-                framework="node",
-                is_standard=True,
-                install_command=pkg_info["install_command"],
-                run_command=run_cmd,
-                has_dockerfile=has_dockerfile,
-                detected_files=found_markers + notes,
-                services=[svc],
-                env_vars=detected_env_vars,
-                ai_requirements=detected_ai_reqs
-            )
+            if run_cmd:
+                svc = {
+                    "id": pkg_info["role"],
+                    "role": pkg_info["role"],
+                    "name": pkg_info["name"],
+                    "framework": pkg_info["framework"],
+                    "working_dir": svc_dir,
+                    "install_command": pkg_info["install_command"],
+                    "run_command": run_cmd,
+                    "port": port,
+                    "enabled": True
+                }
+                if pkg_info.get("note"):
+                    svc["note"] = pkg_info["note"]
+                notes = [pkg_info["note"]] if pkg_info.get("note") else []
+                return StackInfo(
+                    framework="node",
+                    is_standard=True,
+                    install_command=pkg_info["install_command"],
+                    run_command=run_cmd,
+                    has_dockerfile=has_dockerfile,
+                    detected_files=found_markers + notes,
+                    services=[svc],
+                    env_vars=detected_env_vars,
+                    ai_requirements=detected_ai_reqs
+                )
+            # Fix #158: package.json'da calistirilabilir betik/giris yok -> komut uydurulmaz
+            no_cmd_note = pkg_info.get("note") or "Fix #158: çalıştırma komutu üretilmedi."
+            lib = self._node_library_marker(repo_dir, app_pkg or package_json)
+            if lib and not has_dockerfile:  # Dockerfile varsa Dockerfile yolu korunur
+                return StackInfo(framework=lib[0], is_standard=True, install_command=None, run_command=None,
+                                 has_dockerfile=has_dockerfile, detected_files=found_markers + [lib[1], no_cmd_note],
+                                 services=[], env_vars=detected_env_vars, ai_requirements=detected_ai_reqs)
+            node_no_cmd_note = no_cmd_note
+            found_markers = found_markers + [no_cmd_note]
 
-        fe_sub = self._detect_frontend_subservice(repo_dir, port)
+        fe_sub = self._detect_frontend_subservice(repo_dir, port) if not node_no_cmd_note else None
+        if fe_sub and not fe_sub.get("run_command"):  # Fix #158
+            found_markers = found_markers + ([fe_sub["note"]] if fe_sub.get("note") else [])
+            node_no_cmd_note = fe_sub.get("note") or "Fix #158: çalıştırma komutu üretilmedi."
+            fe_sub = None
         if fe_sub:
             return StackInfo(
                 framework=fe_sub["framework"],
@@ -743,6 +757,19 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
         if poly_stack:  # only a Dockerfile was recognisable
             poly_stack.ai_requirements = detected_ai_reqs
             return poly_stack
+
+        if node_no_cmd_note:  # Fix #158: Node paketi var ama calistirilabilir komut yok -> 'komut bulunamadi'
+            return StackInfo(
+                framework="node",
+                is_standard=True,
+                install_command=None,
+                run_command=None,
+                has_dockerfile=has_dockerfile,
+                detected_files=found_markers,
+                services=[],
+                env_vars=detected_env_vars,
+                ai_requirements=detected_ai_reqs
+            )
 
         # 4. Unknown / Deep AI Mode
         return StackInfo(

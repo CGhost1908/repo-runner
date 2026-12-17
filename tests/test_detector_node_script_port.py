@@ -105,7 +105,8 @@ def test_empty_or_missing_scripts_safe(tmp_path, pkg_data):
     pkg = _write_pkg(tmp_path, pkg_data)
     info = StackDetector()._inspect_package_json(pkg, 3000)
     assert info["port"] == 3000
-    assert info["run_command"] == "PORT=3000 npm start"
+    # Fix #158: start betigi ve server.js yok -> 'npm start' uydurulmaz
+    assert info["run_command"] is None
 
 
 def test_extract_script_port_helper_boundaries_and_non_port_vars():

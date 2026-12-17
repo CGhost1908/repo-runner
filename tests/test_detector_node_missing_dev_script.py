@@ -121,7 +121,7 @@ def test_vite_with_start_fixed_port_preserves_port_without_double_flag(tmp_path:
     assert "--port" not in info["run_command"]
 
 
-def test_vite_with_empty_scripts_preserves_existing_behavior(tmp_path: Path):
+def test_vite_with_empty_scripts_has_no_phantom_command(tmp_path: Path):
     pkg = _write_pkg(
         tmp_path,
         {
@@ -131,4 +131,5 @@ def test_vite_with_empty_scripts_preserves_existing_behavior(tmp_path: Path):
         },
     )
     info = StackDetector()._inspect_package_json(pkg, 8000)
-    assert info["run_command"] == "npm run dev -- --host 0.0.0.0 --port 8000"
+    # Fix #158: scripts bos ve index.html yok -> 'npm run dev' uydurulmaz
+    assert info["run_command"] is None

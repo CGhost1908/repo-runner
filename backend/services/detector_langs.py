@@ -707,19 +707,12 @@ class LanguageAnalyzeMixin:
             # Also check if there is a Node/SPA frontend in frontend/, client/, ClientApp/, etc.
             if not any(s["role"] == "frontend" for s in services):
                 fe_default_port = 5173 if port != 5173 else 3000
-                fe_service = self._detect_frontend_subservice(repo_dir, fe_default_port)
-                if fe_service:
-                    services.append({
-                        "id": "frontend",
-                        "role": "frontend",
-                        "name": fe_service["name"],
-                        "framework": fe_service["framework"],
-                        "working_dir": fe_service["working_dir"],
-                        "install_command": fe_service["install_command"],
-                        "run_command": fe_service["run_command"],
-                        "port": fe_service["port"],
-                        "enabled": True
-                    })
+                fe_notes: list = []
+                fe_svc = self._frontend_service_entry(self._detect_frontend_subservice(repo_dir, fe_default_port), fe_notes)
+                if fe_svc:
+                    services.append(fe_svc)
+                elif fe_notes:  # Fix #158: komutsuz frontend dusurulur, nedeni notta kalir
+                    dotnet_markers = list(dotnet_markers) + fe_notes
 
             primary = web_candidates[0]
             primary_svc = services[0]

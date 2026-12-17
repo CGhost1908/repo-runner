@@ -14,7 +14,8 @@ WIN_SHIMS = ("npm", "npx", "yarn", "pnpm", "corepack")
 
 def detect_package_manager(pkg_dir: Path) -> str:
     try:
-        declared = str(json.loads((pkg_dir / "package.json").read_text(encoding="utf-8", errors="ignore")).get("packageManager") or "")
+        data = json.loads((pkg_dir / "package.json").read_text(encoding="utf-8", errors="ignore"))
+        declared = str(data.get("packageManager") or "") if isinstance(data, dict) else ""  # Fix #158: sozluk olmayan JSON
     except (OSError, ValueError):
         declared = ""
     for pm in ("pnpm", "yarn", "bun"):
@@ -35,7 +36,7 @@ def detect_package_manager(pkg_dir: Path) -> str:
 
 def adapt_commands(info: dict, pm: str) -> dict:
     """Rewrite npm-style install/run commands for pm (pnpm/yarn/bun take script args without '--')."""
-    if pm == "npm":
+    if pm not in ("pnpm", "yarn", "bun"):
         return info
 
     def conv(cmd):
@@ -44,7 +45,10 @@ def adapt_commands(info: dict, pm: str) -> dict:
         # Fix #103: only a real `npm` token (not the tail of pnpm/yarn paths, not npx); `npm ci` is kept as-is
         cmd = re.sub(r"(?<![\w@/-])npm (install|start|run )", rf"{pm} \1", cmd)
         # pnpm>=7 forwards a literal '--' to the script: drop it for every script, not only dev/serve
-        return re.sub(rf"(\b{re.escape(pm)} (?:run [\w:.-]+|start)) -- ", r"\1 ", cmd)
+        cmd = re.sub(rf"(\b{re.escape(pm)} (?:run [\w:.-]+|start)) -- ", r"\1 ", cmd)
+        # Fix #158: yerel arac cagrisi (ag uzerinden indirmeyen 'npx --no-install <arac>') pm'in exec bicimine cevrilir
+        exec_form = {"pnpm": "pnpm exec", "yarn": "yarn run", "bun": "bun run"}[pm]
+        return re.sub(r"(?<![\w@/-])npx --no-install (?=[\w@])", exec_form + " ", cmd)
 
     return {**info, "install_command": conv(info.get("install_command")), "run_command": conv(info.get("run_command"))}
 
@@ -152,7 +156,7 @@ def expand_chained_script(run: str, pkg_json: Path) -> str:
         return run
     try:
         body = json.loads(pkg_json.read_text(encoding="utf-8")).get("scripts", {}).get(m.group(1), "")
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
         return run
     head, sep, last = body.rpartition("&&")
     if not sep or not re.fullmatch(r"\s*npm run [\w:.-]+\s*", last):
@@ -207,9 +211,11 @@ def _pnpm_prep(major: int) -> str:
 def containerize_node_service(svc: dict, repo_dir: Path, major: int) -> dict:
     """Run install + dev server inside node:<major>; node_modules is rebuilt once for Linux (marker file)."""
     import re
+    if not svc.get("run_command"):  # Fix #158: komut yoksa 'npm start' uydurulmaz, konteyner komutu uretilmez
+        return dict(svc)
     port = svc["port"]
     wd = _container_workdir(svc.get("working_dir"))
-    run = re.sub(r"^(?:[A-Z_]+=\S+\s+)+", "", svc.get("run_command") or "npm start")
+    run = re.sub(r"^(?:[A-Z_]+=\S+\s+)+", "", svc["run_command"])
     install = svc.get("install_command") or "npm install"
     run = expand_chained_script(run, repo_dir / wd / "package.json")
     # Fix #104: `{pm} dev` (Fix #87) and `{pm} run dev` both; start/serve untouched
