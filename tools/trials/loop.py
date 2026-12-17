@@ -212,21 +212,28 @@ CACHE_PRUNE_EVERY_S = 1200
 # 2026-12-17 05:26: pnpm deposu 15 dakikada 7,5 -> 10,1 GB, NuGet 1,8 -> 4,2 GB buyudu; klon silmek yetmedi.
 # Budama yalniz suren deneme yokken yapilir (pnpm install sirasinda depo budanmasin). uv kilidini dongu tuttugu
 # icin uv onbellegi budanamaz.
+# 06:17 kritik modda suren denemelerle birlikte calisan 'pnpm store prune' asili kaldi ve depo kilidini tuttu;
+# ardindan baslayan iki 'pnpm install' 12 dakika bekleyip zaman asimina ugradi. Paket yoneticisi depolari yalniz
+# suren deneme yokken budanir; kritik modda yalniz kurulumlarla kilit paylasmayan NuGet ve pip temizlenir.
 CACHE_PRUNE_CMDS = (
     ["corepack", "pnpm", "store", "prune"],
     ["npm", "cache", "clean", "--force"],
     ["dotnet", "nuget", "locals", "all", "--clear"],
     [sys.executable, "-m", "pip", "cache", "purge"],
 )
+SAFE_WHILE_BUSY = ("dotnet", sys.executable)
+PRUNE_TIMEOUT_S = 300
 
 
-def prune_caches() -> None:
+def prune_caches(busy: bool = False) -> None:
     before = free_disk_gb()
     env = {**os.environ, "COREPACK_ENABLE_DOWNLOAD_PROMPT": "0"}
     for cmd in CACHE_PRUNE_CMDS:
+        if busy and cmd[0] not in SAFE_WHILE_BUSY:
+            continue
         exe = shutil.which(cmd[0]) or cmd[0]
         try:
-            subprocess.run([exe, *cmd[1:]], capture_output=True, timeout=600, env=env, cwd=str(WORKSPACE.parent),
+            subprocess.run([exe, *cmd[1:]], capture_output=True, timeout=PRUNE_TIMEOUT_S, env=env, cwd=str(WORKSPACE.parent),
                            stdin=subprocess.DEVNULL, check=False)
         except (OSError, subprocess.SubprocessError) as exc:
             log(f"onbellek budama atlandi ({' '.join(cmd[:3])}): {exc}")
@@ -482,7 +489,7 @@ class Loop:
                 self._remove(d)
             critical = free_disk_gb() < CRITICAL_DISK_GB
             if free_disk_gb() < MIN_FREE_DISK_GB and (critical or not busy) and self._may_prune():
-                prune_caches()  # kritikte suren deneme olsa da (dolu disk her seyi bozar)
+                prune_caches(busy=bool(busy))  # kritikte suren deneme olsa da: yalniz kilit paylasmayanlar
                 prune_trial_images()
             if free_disk_gb() < MIN_FREE_DISK_GB:
                 if self.disk_low_logged is None or time.monotonic() - self.disk_low_logged > 600:

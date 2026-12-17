@@ -164,7 +164,7 @@ def test_disk_gate_removes_idle_clones_and_blocks_when_still_low(tmp_path, monke
     lp.failed_clones, lp.low_since, lp.disk_low_logged, lp.last_prune = [], None, None, None
     lp._remove = lambda d: __import__("shutil").rmtree(d)
     prunes = []
-    monkeypatch.setattr(loop, "prune_caches", lambda: prunes.append(1))
+    monkeypatch.setattr(loop, "prune_caches", lambda busy=False: prunes.append(2 if busy else 1))
     monkeypatch.setattr(loop, "prune_trial_images", lambda: None)
     monkeypatch.setattr(loop, "free_disk_gb", lambda: 6.0)
     assert lp.gates({"owner/BusyRepo"}) is False
@@ -174,7 +174,7 @@ def test_disk_gate_removes_idle_clones_and_blocks_when_still_low(tmp_path, monke
     assert lp.gates(set()) is False and prunes == [1]  # 20 dakikada bir
     lp.last_prune = None
     monkeypatch.setattr(loop, "free_disk_gb", lambda: 2.0)
-    assert lp.gates({"owner/BusyRepo"}) is False and prunes == [1, 1]  # kritik: suren deneme olsa da
+    assert lp.gates({"owner/BusyRepo"}) is False and prunes == [1, 2]  # kritik: suren deneme varken kisitli budama
     monkeypatch.setattr(loop, "free_disk_gb", lambda: 50.0)
     assert lp.gates(set()) is True
 
@@ -236,3 +236,17 @@ def test_sqlite_cannot_open_is_db_unreachable():
     tail = ["! Unable to load application: Sequel::DatabaseConnectionError: SQLite3::CantOpenException: "
             "unable to open database file"]
     assert classify.classify_log(tail, "start") == "db_unreachable"
+
+
+def test_prune_caches_skips_package_manager_stores_while_busy(monkeypatch):
+    from tools.trials import loop
+    ran = []
+    monkeypatch.setattr(loop, "log", lambda msg: None)
+    monkeypatch.setattr(loop, "free_disk_gb", lambda: 3.0)
+    monkeypatch.setattr(loop.shutil, "which", lambda name: name)
+    monkeypatch.setattr(loop.subprocess, "run", lambda cmd, **kw: ran.append(cmd[:2]))
+    loop.prune_caches(busy=True)
+    assert all(c[0] in loop.SAFE_WHILE_BUSY for c in ran) and len(ran) == 2
+    ran.clear()
+    loop.prune_caches(busy=False)
+    assert len(ran) == len(loop.CACHE_PRUNE_CMDS)
