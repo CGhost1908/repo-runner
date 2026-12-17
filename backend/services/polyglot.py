@@ -6,6 +6,7 @@ Strategy per repo:
                                 repo bind-mounted ("containerized toolchain"), or build the repo's own
                                 Dockerfile when it has one.
 """
+import json
 import os
 import re
 import shutil
@@ -602,6 +603,66 @@ def _ruby_gem_library_reason(repo_dir: Path) -> Optional[str]:
     return "library: Ruby gem (kökte .gemspec, Gemfile 'gemspec', kökte config.ru yok) — Fix #142"
 
 
+# Fix #146: composer:2 imaji intl/zip/gd/bcmath gibi eklentileri icermez; capell, RAWeb, serveroshq/panel ve
+# project-real-estate 'requires ext-intl ...' ile dustu. Gerekenler resmi php:X-cli imajinda surumu sabitlenmis
+# install-php-extensions betigiyle kurulur (yeniden uretilebilirlik icin 'latest' degil).
+PHP_EXT_INSTALLER = ("https://github.com/mlocati/docker-php-extension-installer/releases/download/2.13.4/"
+                     "install-php-extensions")
+# php:8.x-cli imajinda derlenmis gelen eklentiler (php -m)
+_PHP_BUILTIN_EXTS = frozenset({
+    "core", "ctype", "curl", "date", "dom", "fileinfo", "filter", "hash", "iconv", "json", "libxml", "mbstring",
+    "mysqlnd", "openssl", "pcre", "pdo", "pdo_sqlite", "phar", "posix", "random", "readline", "reflection",
+    "session", "simplexml", "sodium", "spl", "sqlite3", "standard", "tokenizer", "xml", "xmlreader", "xmlwriter",
+    "zlib",
+})
+_PHP_EXT_NAME = re.compile(r"^[a-z0-9_]+$")
+
+
+def _php_required_exts(repo_dir: Path) -> set[str]:
+    """composer.json require/require-dev ve composer.lock packages/packages-dev icindeki ext-* adlari."""
+    out: set[str] = set()
+
+    def take(req) -> None:
+        if isinstance(req, dict):
+            out.update(k[4:].lower() for k in req if isinstance(k, str) and k.lower().startswith("ext-"))
+
+    try:
+        cj = json.loads(read_text_any(repo_dir / "composer.json"))
+    except (OSError, ValueError):
+        cj = {}
+    if isinstance(cj, dict):
+        take(cj.get("require"))
+        take(cj.get("require-dev"))
+    lock = repo_dir / "composer.lock"
+    if lock.is_file():
+        try:
+            data = json.loads(read_text_any(lock))
+        except (OSError, ValueError):
+            data = {}
+        for key in ("packages", "packages-dev"):
+            for pkg in (data.get(key) or []) if isinstance(data, dict) else []:
+                if isinstance(pkg, dict):
+                    take(pkg.get("require"))
+    return {e for e in out if _PHP_EXT_NAME.match(e)}
+
+
+def _php_missing_exts(repo_dir: Path) -> list[str]:
+    """Eksik eklentiler; kurulum yapilacaksa Composer'in arsiv acmasi icin zip de eklenir."""
+    missing = _php_required_exts(repo_dir) - _PHP_BUILTIN_EXTS
+    return sorted(missing | {"zip"}) if missing else []
+
+
+def _php_image(repo_dir: Path) -> str:
+    """composer.json 'php' kisiti PHP 7'yi isaret ediyorsa 7.4, aksi halde 8.4."""
+    try:
+        php = str((json.loads(read_text_any(repo_dir / "composer.json")).get("require") or {}).get("php") or "")
+    except (OSError, ValueError, AttributeError):
+        php = ""
+    if re.match(r"^\s*[\^~>=]*\s*7\.", php) and "8" not in php:
+        return "php:7.4-cli"
+    return "php:8.4-cli"
+
+
 def _has_gem(gemfile_text: str, *names: str) -> bool:
     """Gemfile satirlarinda `#` yorumunu soyarak tam gem bildirimini esler (kismi ad/yorum haric)."""
     if not gemfile_text or not names:
@@ -908,6 +969,13 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             docroot = "public" if (repo_dir / "public").is_dir() else "."
             run = f"php -S 0.0.0.0:{port} -t {docroot}"
         install = "composer install --no-interaction" if has("composer.json") else None
+        exts = _php_missing_exts(repo_dir) if install else []
+        if exts:  # Fix #146
+            image = _php_image(repo_dir)
+            install = (f"curl -sSLf -o /usr/local/bin/install-php-extensions {PHP_EXT_INSTALLER} && "
+                       f"chmod +x /usr/local/bin/install-php-extensions && "
+                       f"install-php-extensions {' '.join(exts)} @composer && {install}")
+            return dict(framework="php", tool="php", image=image, install=install, run=run)
         return dict(framework="php", tool="php", image="composer:2", install=install, run=run)
     deno_entry = None
     if not has("package.json"):
