@@ -654,7 +654,7 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             pkg_info = self._inspect_package_json(app_pkg or package_json, port)
             svc_dir = app_pkg.parent.relative_to(repo_dir).as_posix() if app_pkg else "."
             if app_pkg:
-                pkg_info = {**pkg_info, "note": (f"Fix #121: kök package.json'da dev/start/serve yok; "
+                pkg_info = {**pkg_info, "note": (f"Fix #121/#137: kök package.json'da dev/start/serve yok ya da CLI paketine yönleniyor; "
                                                  f"monorepo uygulama paketi '{svc_dir}' seçildi.")}
             if pkg_info.get("framework") == "desktop" or is_tauri_repo(repo_dir):
                 notes = [pkg_info["note"]] if pkg_info.get("note") else (

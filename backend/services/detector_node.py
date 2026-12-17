@@ -151,7 +151,7 @@ def workspace_app_package(repo_dir: Path) -> Optional[Path]:
     ve kutuphane gorunumlu paketler elenir; klasor adi tercihi ve web catisi bagimliligi puanlanir.
     """
     root_scripts, _ = _run_scripts(repo_dir / "package.json")
-    if any(k in root_scripts for k in _RUN_SCRIPTS):
+    if any(k in root_scripts for k in _RUN_SCRIPTS) and not _root_delegates_to_cli(repo_dir, root_scripts):
         return None
     cands = list(_workspace_package_jsons(repo_dir))
     for sub in _APP_DIR_PREF:
@@ -175,6 +175,53 @@ def workspace_app_package(repo_dir: Path) -> Optional[Path]:
         if best is None or key < best[0]:
             best = (key, pkg)
     return best[1] if best else None
+
+
+_FILTER_TARGET = re.compile(r"^(?:pnpm\s+(?:--filter|-F)[\s=]+|npm\s+(?:run\s+\S+\s+)?(?:-w|--workspace)[\s=]+"
+                            r"|yarn\s+workspace\s+)(\S+)")
+
+
+def _root_delegates_to_cli(repo_dir: Path, root_scripts: dict) -> bool:
+    """Fix #137: kokteki her calistirma betigi bir CLI/kutuphane workspace paketine yonleniyorsa kok betigi sayilmaz.
+
+    HoangNguyen0403/agent-skills-standard: dev = 'pnpm --filter ./cli dev' (bin alanli CLI, 'unknown option --port');
+    asil web uygulamasi website/ (Next).
+    """
+    found = False
+    for key in _RUN_SCRIPTS:
+        body = str(root_scripts.get(key) or "")
+        if not body:
+            continue
+        m = _FILTER_TARGET.match(body.strip())
+        if not m:
+            return False
+        target = m.group(1).strip("'\"")
+        pkg = (repo_dir / target / "package.json") if target.startswith(".") else next(
+            (p for p in _workspace_package_jsons(repo_dir) if _pkg_name(p) == target), None)
+        if pkg is None or not pkg.is_file() or not _is_cli_package(pkg):
+            return False
+        found = True
+    return found
+
+
+def _pkg_name(pkg: Path) -> str:
+    try:
+        data = json.loads(read_text_any(pkg))
+    except (OSError, ValueError, TypeError):
+        return ""
+    return str(data.get("name") or "") if isinstance(data, dict) else ""
+
+
+def _is_cli_package(pkg: Path) -> bool:
+    """bin alani olan ve calisma zamani (dependencies) web catisi bagimliligi olmayan paket; derleyici vite devDep sayilmaz."""
+    try:
+        data = json.loads(read_text_any(pkg))
+    except (OSError, ValueError, TypeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    deps = data.get("dependencies") if isinstance(data.get("dependencies"), dict) else {}
+    return bool(data.get("bin")) and not any(d in deps for d in _WEB_DEPS)
 
 
 def _workspace_package_jsons(repo_dir: Path) -> list[Path]:
