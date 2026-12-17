@@ -567,6 +567,41 @@ def _cargo_run(repo_dir: Path) -> str:
     return f"cargo run -p {crate} --bin {binary}" if crate else f"cargo run --bin {binary}"
 
 
+_LOCK_RACK = re.compile(r"^    rack \((\d+)\.", re.MULTILINE)
+_RACK_SERVERS = (
+    ("puma", "bundle exec puma -b tcp://0.0.0.0:{port}"),
+    ("thin", "bundle exec thin start -a 0.0.0.0 -p {port}"),
+    ("unicorn", "bundle exec unicorn -o 0.0.0.0 -p {port}"),
+)
+
+
+def _rack_run(repo_dir: Path, gemfile: str, port: int) -> str:
+    """Fix #142: Rack 3 'rackup'i ayri gem'e ayirdi; kilitsiz ya da rack>=3 kilitli projede 'bundle exec rackup'
+    "bundler: command not found: rackup" verir (Gaeuly/shorty-api). Gemfile/kilitte sunucu varsa config.ru onunla
+    calistirilir; rackup gem'i bildirilmisse ya da kilitte rack<3 ise rackup korunur.
+    """
+    rackup = f"bundle exec rackup -o 0.0.0.0 -p {port}"
+    lock = read_text_any(repo_dir / "Gemfile.lock") if (repo_dir / "Gemfile.lock").is_file() else ""
+    m = _LOCK_RACK.search(lock)
+    if _has_gem(gemfile, "rackup") or re.search(r"^    rackup \(", lock, re.MULTILINE) or (m and int(m.group(1)) < 3):
+        return rackup
+    for gem, cmd in _RACK_SERVERS:
+        if _has_gem(gemfile, gem) or re.search(rf"^    {gem} \(", lock, re.MULTILINE):
+            return cmd.format(port=port)
+    return rackup
+
+
+def _ruby_gem_library_reason(repo_dir: Path) -> Optional[str]:
+    """Fix #142: kokte *.gemspec + Gemfile'da 'gemspec' + kokte config.ru/Rails yok -> Ruby gem kutuphanesi
+    (IzumiSy/sinatra-validation: ornek uygulama example/ altinda)."""
+    gemfile = read_text_any(repo_dir / "Gemfile") if (repo_dir / "Gemfile").is_file() else ""
+    if not any(repo_dir.glob("*.gemspec")) or not re.search(r"^\s*gemspec\b", gemfile, re.MULTILINE):
+        return None
+    if (repo_dir / "config.ru").exists() or (repo_dir / "bin" / "rails").exists() or _has_gem(gemfile, "rails"):
+        return None
+    return "library: Ruby gem (kökte .gemspec, Gemfile 'gemspec', kökte config.ru yok) — Fix #142"
+
+
 def _has_gem(gemfile_text: str, *names: str) -> bool:
     """Gemfile satirlarinda `#` yorumunu soyarak tam gem bildirimini esler (kismi ad/yorum haric)."""
     if not gemfile_text or not names:
@@ -811,7 +846,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             return dict(framework="jekyll", tool="bundle", image=_ruby_image(repo_dir), install="bundle install",
                         run=f"bundle exec jekyll serve --host 0.0.0.0 --port {port}")
         rails = _has_gem(gemfile, "rails") or (repo_dir / "bin" / "rails").exists()
-        run = f"bundle exec rails server -b 0.0.0.0 -p {port}" if rails else f"bundle exec rackup -o 0.0.0.0 -p {port}"
+        run = f"bundle exec rails server -b 0.0.0.0 -p {port}" if rails else _rack_run(repo_dir, gemfile, port)
         if rails and _rails_sqlite_prepare(repo_dir):  # Fix #130
             run = f"bundle exec rails db:prepare && {run}"
         image = _ruby_image(repo_dir)
@@ -1028,8 +1063,9 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
     if plan is None and (not has_dockerfile or prebuilt):
         return None
 
-    if plan and plan["framework"] in ("go", "rust") and not has_dockerfile:
-        lib_reason = _go_library_reason(repo_dir) if plan["framework"] == "go" else _rust_library_reason(repo_dir)
+    if plan and plan["framework"] in ("go", "rust", "ruby_rack") and not has_dockerfile:
+        lib_reason = {"go": _go_library_reason, "rust": _rust_library_reason,
+                      "ruby_rack": _ruby_gem_library_reason}[plan["framework"]](repo_dir)
         if lib_reason:
             return StackInfo(
                 framework="library", is_standard=True, install_command=None, run_command=None,
