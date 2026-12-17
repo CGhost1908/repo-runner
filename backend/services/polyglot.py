@@ -985,6 +985,181 @@ def _ruby_docker_prelude(packages: list, webrick: bool) -> str:
     return "; ".join(parts)
 
 
+# Fix #151: go.mod'lu Hugo siteleri/temalari (Hugo modulleri) Go uygulamasi sanilip `go run .` aliyordu
+# ("no Go files in /app"). Hugo karari tek yerde (_hugo_plan) verilir; _plan iki yerden cagirir.
+_HUGO_CFG_EXTS = (".toml", ".yaml", ".yml", ".json")
+_HUGO_THEME_COMPANIONS = {"languagecode", "defaultcontentlanguage", "params", "menu", "menus", "languages",
+                          "markup", "taxonomies", "outputs", "permalinks"}
+_HUGO_MODULE_KEYS = {"imports", "hugoversion", "mounts", "replacements"}
+_HUGO_THEMES_DIR = "/tmp/themes"
+_HUGO_YAML_KEY = re.compile(r"^([A-Za-z_][\w-]*)[ \t]*:", re.MULTILINE)
+_HUGO_YAML_MODULE = re.compile(r"^module[ \t]*:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", re.MULTILINE | re.IGNORECASE)
+_HUGO_YAML_MODULE_KEY = re.compile(r"^[ \t]+(imports|hugoversion|mounts|replacements)[ \t]*:", re.MULTILINE | re.IGNORECASE)
+
+
+def _hugo_cfg_keys(path: Path) -> tuple:
+    """(ust duzey anahtarlar [kucuk harf], [module] tablosu Hugo modulu mu). Yalniz ust duzey anahtarlara bakilir:
+    girintili/tablo ici `theme`/`module` genel bir Go yapilandirmasinda da gecebilir."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore")[:200_000]
+    except OSError:
+        return set(), False
+    suffix = path.suffix.lower()
+    if suffix in (".toml", ".json"):
+        try:
+            if suffix == ".toml":
+                import tomllib
+                data = tomllib.loads(text)
+            else:
+                data = json.loads(text)
+        except ValueError:  # TOMLDecodeError ve JSONDecodeError ValueError alt sinifidir
+            return set(), False
+        if not isinstance(data, dict):
+            return set(), False
+        low = {str(k).lower(): v for k, v in data.items()}
+        module = low.get("module")
+        module_ok = isinstance(module, dict) and any(str(k).lower() in _HUGO_MODULE_KEYS for k in module)
+        return set(low), module_ok
+    keys = {m.group(1).lower() for m in _HUGO_YAML_KEY.finditer(text)}
+    block = _HUGO_YAML_MODULE.search(text + "\n")
+    return keys, bool(block and _HUGO_YAML_MODULE_KEY.search(block.group(1)))
+
+
+def _hugo_cfg_is_strong(path: Path) -> bool:
+    """Kok config.* dosyasi Hugo'ya ozgu anahtar tasiyor mu: baseURL, [module] (imports/hugoVersion/...) ya da
+    `theme` + baska bir Hugo anahtari. Yalniz `theme`/`module` kelimesi ya da genel config.yaml yetmez."""
+    keys, module_ok = _hugo_cfg_keys(path)
+    return "baseurl" in keys or module_ok or ("theme" in keys and bool(keys & _HUGO_THEME_COMPANIONS))
+
+
+def _hugo_config_files(base: Path) -> list:
+    """base altindaki Hugo yapilandirma dosyalari: kok hugo.*, config.* ve config/_default/{hugo,config}.*."""
+    files = []
+    for stem in ("hugo", "config"):
+        files += [base / f"{stem}{e}" for e in _HUGO_CFG_EXTS]
+    files += [base / "config" / "_default" / f"{stem}{e}" for stem in ("hugo", "config") for e in _HUGO_CFG_EXTS]
+    return [f for f in files if f.is_file()]
+
+
+def _hugo_site_config(base: Path) -> bool:
+    """Kokte guclu bir Hugo SITE yapilandirmasi var mi (theme.toml tek basina sayilmaz)."""
+    for f in _hugo_config_files(base):
+        if f.parent.name == "_default" or f.stem == "hugo":
+            return True  # hugo.* ve config/_default/{hugo,config}.* Hugo'ya ozgudur
+        if _hugo_cfg_is_strong(f):  # kok config.*: anahtarlara bakilir
+            return True
+    return False
+
+
+def _hugo_theme_values(path: Path) -> list:
+    """Yapilandirmadaki ust duzey `theme` degeri (dize ya da liste) -> dize listesi."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore")[:200_000]
+    except OSError:
+        return []
+    suffix = path.suffix.lower()
+    if suffix in (".toml", ".json"):
+        try:
+            if suffix == ".toml":
+                import tomllib
+                data = tomllib.loads(text)
+            else:
+                data = json.loads(text)
+        except ValueError:
+            return []
+        val = next((v for k, v in data.items() if str(k).lower() == "theme"), None) if isinstance(data, dict) else None
+        if isinstance(val, str):
+            return [val]
+        return [x for x in val if isinstance(x, str)] if isinstance(val, list) else []
+    m = re.search(r"^theme[ \t]*:[ \t]*(.*)$", text, re.MULTILINE | re.IGNORECASE)
+    if not m:
+        return []
+
+    def _clean(s: str) -> str:
+        return re.sub(r"\s+#.*$", "", s).strip().strip("'\"").strip()
+
+    inline = re.sub(r"\s+#.*$", "", m.group(1)).strip()
+    if inline.startswith("["):
+        return [_clean(x) for x in inline.strip("[]").split(",") if _clean(x)]
+    if inline:
+        return [_clean(inline)]
+    items = []
+    for line in text[m.end():].splitlines():
+        lm = re.match(r"^[ \t]*-[ \t]*(.+)$", line)
+        if not lm:
+            if line.strip() and not line.lstrip().startswith("#"):
+                break
+            continue
+        items.append(_clean(lm.group(1)))
+    return items
+
+
+def _safe_hugo_theme_name(name: str) -> bool:
+    """Ad kabuk komutuna girer: yalniz harf, rakam ve `_ . -`; `.`/`..`/yalniz noktalar ve `-` ile baslayanlar reddedilir."""
+    return bool(re.fullmatch(r"[A-Za-z0-9_.-]+", name)) and not name.startswith("-") and name.strip(".") != ""
+
+
+def _hugo_theme_name(repo_dir: Path, example: Path) -> Optional[str]:
+    """exampleSite yapilandirmasindaki `theme` adi; guvenli adlar arasindan repo/module adiyla eslesen, yoksa ilki."""
+    names = [n for f in _hugo_config_files(example) for n in _hugo_theme_values(f)]
+    safe = [n for n in names if _safe_hugo_theme_name(n)]
+    if not safe:
+        return None
+    hints = {repo_dir.name.lower(), _go_module_short_name(repo_dir)}
+    return next((n for n in safe if n.lower() in hints), safe[0])
+
+
+def _hugo_plan(repo_dir: Path, port: int, with_gomod: bool = False) -> Optional[dict]:
+    """Hugo plani (Fix #151: tek yardimci). `with_gomod=False` eski go.mod'suz kosul ve komutu AYNEN uretir.
+
+    `with_gomod=True` (go.mod dalinin basindan): yalniz (a) ornek/test klasorleri disinda `package main` yoksa VE
+    (b) guclu bir Hugo isareti varsa Hugo secilir; yoksa None (Go yolu eskisi gibi surer). Kokte calistirilabilir
+    site (content/ + site yapilandirmasi; Hugo modulleriyle kurulan siteler dahil) -> kok; yoksa exampleSite ->
+    `--source exampleSite`; ikisi de yoksa komut uydurulmaz: framework="library" isaretli plan (analyze_polyglot).
+    """
+    def has(name: str) -> bool:
+        return (repo_dir / name).exists()
+
+    run = f"hugo server --bind 0.0.0.0 --port {port} --baseURL http://localhost:{port}/ --appendPort=false"
+    if not with_gomod:
+        hugo_cfg = any(has(f) for f in ("hugo.toml", "hugo.yaml", "hugo.json", "config.toml", "config.yaml", "config.json"))
+        if not (hugo_cfg and (repo_dir / "content").is_dir() and (has("layouts") or has("themes"))):
+            return None
+        note = None
+    else:
+        site_cfg = _hugo_site_config(repo_dir)
+        if not (site_cfg or has("theme.toml")):  # ucuz kontrol once: guclu Hugo isareti yok
+            return None
+        if _go_app_scan(repo_dir)[1]:  # gercek Go uygulamasi (package main) -> Go yolu degismez
+            return None
+        if not (site_cfg and (repo_dir / "content").is_dir()):
+            example = repo_dir / "exampleSite"
+            if not example.is_dir():
+                return dict(framework="library", tool="hugo", image="", install=None, run=None,
+                            library_reason="Fix #151: Hugo teması/modülü (go.mod var) ama kökte çalıştırılabilir site "
+                                           "ve exampleSite yok → çalıştırma komutu uydurulmadı (kütüphane)")
+            name = _hugo_theme_name(repo_dir, example)
+            theme_run = f"hugo server --source exampleSite --bind 0.0.0.0 --port {port} " \
+                        f"--baseURL http://localhost:{port}/ --appendPort=false"
+            plan = dict(framework="hugo", tool="hugo", image=_hugo_image(repo_dir), install=None, run=theme_run,
+                        note="Fix #151: kökte site yok, exampleSite çalıştırılıyor")
+            if name:
+                # Yalniz konteyner: /tmp/themes yerel komuta sizmaz (docker_only -> analyze_polyglot yerel yolu atlar)
+                plan.update(run=f"{theme_run} --themesDir {_HUGO_THEMES_DIR}", docker_only=True,
+                            docker_pre=f"mkdir -p {_HUGO_THEMES_DIR} && ln -sfn /app {_HUGO_THEMES_DIR}/{name}")
+            return plan
+        note = "Fix #151: go.mod var ama `package main` yok ve Hugo sitesi → Hugo"
+    if has("package.json"):
+        # Fix #144: PostCSS/Tailwind gibi Hugo Pipes araclari node_modules ister (felipecordero.github.io:
+        # "Cannot find module 'tailwindcss'"). hugomods exts imaji node/npm icerir.
+        npm = "npm ci" if has("package-lock.json") else "npm install"
+        run = f"{npm} --no-audit --no-fund && {run}"
+    plan = dict(framework="hugo", tool="hugo", image=_hugo_image(repo_dir), install=None, run=run)
+    if note:
+        plan["note"] = note
+    return plan
+
+
 def _plan(repo_dir: Path, port: int) -> Optional[dict]:
     """(framework, tool, image, install, run) for the first ecosystem marker found at repo root."""
     def has(name: str) -> bool:
@@ -1010,6 +1185,9 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         return dict(framework="rust", tool="cargo", image="rust:1", install="cargo build", run=run,
                     readme_note=readme_note, **_health(extra))
     if has("go.mod"):
+        hugo = _hugo_plan(repo_dir, port, with_gomod=True)  # Fix #151: Hugo siteleri/temalari go.mod tasiyabilir
+        if hugo:
+            return hugo
         from backend.services.readme_args import readme_cli_plan, binary_names
         extra, readme_note = readme_cli_plan(repo_dir, binary_names(repo_dir), port)
         return dict(framework="go", tool="go", image="golang:1", install="go mod download",
@@ -1067,15 +1245,9 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         run = (f"ruby -I . {sinatra_rb} -o 0.0.0.0 -p {port}" if sinatra_rb else f"rackup -o 0.0.0.0 -p {port}")
         return dict(framework="ruby_rack", tool="ruby", image="ruby:3",
                     install="gem install sinatra puma rackup", run=run)
-    hugo_cfg = any(has(f) for f in ("hugo.toml", "hugo.yaml", "hugo.json", "config.toml", "config.yaml", "config.json"))
-    if hugo_cfg and (repo_dir / "content").is_dir() and (has("layouts") or has("themes")):
-        run = f"hugo server --bind 0.0.0.0 --port {port} --baseURL http://localhost:{port}/ --appendPort=false"
-        if has("package.json"):
-            # Fix #144: PostCSS/Tailwind gibi Hugo Pipes araclari node_modules ister (felipecordero.github.io:
-            # "Cannot find module 'tailwindcss'"). hugomods exts imaji node/npm icerir.
-            npm = "npm ci" if has("package-lock.json") else "npm install"
-            run = f"{npm} --no-audit --no-fund && {run}"
-        return dict(framework="hugo", tool="hugo", image=_hugo_image(repo_dir), install=None, run=run)
+    hugo = _hugo_plan(repo_dir, port)  # go.mod'suz Hugo: kosul ve komut eskisiyle ayni (Fix #118/#143/#144 korunur)
+    if hugo:
+        return hugo
     if has("composer.json") or has("index.php"):
         if has("artisan"):
             run = f"php artisan serve --host=0.0.0.0 --port={port}"
@@ -1266,11 +1438,10 @@ def _rust_library_reason(repo_dir: Path) -> Optional[str]:
     return f"Fix #125: Rust kütüphanesi ({name}: kök paket binary üretmiyor, web sunucusu binary'si yok)"
 
 
-def _go_library_reason(repo_dir: Path) -> Optional[str]:
-    """Fix #118: ornek/test/dokuman klasorleri disinda hic `package main` yoksa repo bir Go kutuphanesi/SDK'sidir.
+def _go_app_scan(repo_dir: Path) -> tuple:
+    """(uygulama .go dosyasi goruldu mu, `package main` var mi). Ornek/test klasorleri ve _test.go sayilmaz.
 
-    'go run .' boyle repolarda 'is not a main package' ya da 'no Go files' verir; calistirilacak sunucu yoktur.
-    """
+    Fix #118 taramasi; Fix #151 Hugo karari da kullanir. `package main` bulununca tarama durur."""
     seen_go = False
     for path in iter_repo_files(repo_dir, (".go",), max_files=_GO_MAX_FILES):
         rel_parts = path.relative_to(repo_dir).parts[:-1]
@@ -1282,8 +1453,17 @@ def _go_library_reason(repo_dir: Path) -> Optional[str]:
         except OSError:
             continue
         if _GO_MAIN_PKG.search(head):
-            return None
-    if not seen_go:
+            return True, True
+    return seen_go, False
+
+
+def _go_library_reason(repo_dir: Path) -> Optional[str]:
+    """Fix #118: ornek/test/dokuman klasorleri disinda hic `package main` yoksa repo bir Go kutuphanesi/SDK'sidir.
+
+    'go run .' boyle repolarda 'is not a main package' ya da 'no Go files' verir; calistirilacak sunucu yoktur.
+    """
+    seen_go, has_main = _go_app_scan(repo_dir)
+    if has_main or not seen_go:
         return None
     return "Fix #118: örnek/test klasörleri dışında `package main` yok → Go kütüphanesi/SDK (çalıştırılacak sunucu yok)"
 
@@ -1294,6 +1474,14 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
     prebuilt = has_dockerfile and dockerfile_needs_prebuilt(repo_dir)
     if prebuilt:
         found_markers = list(found_markers) + ["Dockerfile önceden derlenmiş çıktı (bin/ vb.) bekliyor → Dockerfile yolu atlandı"]
+    if plan and plan.get("library_reason"):  # Fix #151: Hugo temasi, calistirilacak site/exampleSite yok
+        if not has_dockerfile:
+            return StackInfo(
+                framework="library", is_standard=True, install_command=None, run_command=None,
+                has_dockerfile=False, detected_files=list(found_markers) + [plan["library_reason"]],
+                services=[], env_vars=env_vars,
+            )
+        plan = None  # Dockerfile varsa komut uydurulmaz; asagida Dockerfile yoluna (ya da None'a) duser
     if plan is None and (not has_dockerfile or prebuilt):
         return None
 
@@ -1316,7 +1504,8 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
                 services=[], env_vars=env_vars,
             )
 
-    if plan and shutil.which(plan["tool"]) and not _needs_linux(repo_dir, plan):
+    # Fix #151: docker_only plan (--themesDir /tmp/themes + sembolik bag yalniz konteynerde var) yerel hugo'ya verilmez
+    if plan and not plan.get("docker_only") and shutil.which(plan["tool"]) and not _needs_linux(repo_dir, plan):
         framework, install = plan["framework"], plan["install"]
         run = f"PORT={port} {plan['run']}"  # runner strips the prefix into the child env
     elif plan and shutil.which("docker"):
