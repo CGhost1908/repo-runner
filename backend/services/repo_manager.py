@@ -230,8 +230,9 @@ class RepoManager:
         cmd = ["git", "clone", "-c", "core.autocrlf=false", "--depth", "1", "--recurse-submodules",
                "--shallow-submodules", repo_url, str(target_dir)]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_GIT_CLONE_TIMEOUT,
-                                    stdin=subprocess.DEVNULL, env=clone_env())
+            # Fix #169: git UTF-8 yazar; yerel kod sayfasi (cp1252) okuyamazsa stderr None kaliyordu
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                    check=False, timeout=_GIT_CLONE_TIMEOUT, stdin=subprocess.DEVNULL, env=clone_env())
         except subprocess.TimeoutExpired:
             _mark_incomplete_clone(target_dir)
             raise RuntimeError(f"Git clone timed out after {_GIT_CLONE_TIMEOUT}s") from None
@@ -240,7 +241,7 @@ class RepoManager:
             stderr = result.stderr or ""
             if classify_disk_error(stderr):
                 raise RuntimeError(f"{DISK_FULL_MESSAGE} ({_disk_error_detail(stderr)})")
-            raise RuntimeError(f"Git clone failed: {result.stderr.strip()}")
+            raise RuntimeError(f"Git clone failed: {stderr.strip()}")
 
         # Initialize and save metadata
         meta = ProjectMetaManager.get_meta(target_dir)

@@ -1,5 +1,6 @@
 import ast
 import json
+import logging
 import re
 import shlex
 import tomllib
@@ -21,6 +22,9 @@ from backend.services.detector_langs import LanguageAnalyzeMixin, _FIX75_NOTE, j
 _SHELL_ONLY_BINS = frozenset({"bash", "/bin/bash", "sh", "/bin/sh", "zsh", "/bin/zsh"})
 _IMPORT_SCAN_CHARS = 300_000
 _WEB_ENTRY_CMDS = ("uvicorn", "gunicorn", "flask", "django", "streamlit", "gradio", "chainlit")
+
+
+logger = logging.getLogger(__name__)
 
 
 def _dockerfile_is_shell_only(path: Path) -> bool:
@@ -177,6 +181,15 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
 
 
     def analyze(self, repo_dir: Path, port: int = 8000) -> StackInfo:
+        try:
+            return self._analyze_checked(repo_dir, port)
+        except Exception as exc:  # Fix #169: algilayici hatasi 500 olmaz; traceback gunluge yazilir
+            logger.exception("Yigin algilama basarisiz: %s", repo_dir)
+            note = f"algilanamadi: {type(exc).__name__}: {exc}"
+            return StackInfo(framework="unknown", is_standard=False, install_command=None, run_command=None,
+                             has_dockerfile=False, detected_files=[note], services=[], env_vars=[])
+
+    def _analyze_checked(self, repo_dir: Path, port: int) -> StackInfo:
         backstage = self._detect_backstage(repo_dir)
         if backstage:
             return backstage

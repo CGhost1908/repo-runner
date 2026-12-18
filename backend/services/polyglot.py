@@ -604,7 +604,7 @@ def _rust_cli_reason(repo_dir: Path) -> Optional[str]:
             continue
         try:
             member_dirs = sorted(repo_dir.glob(pattern))
-        except ValueError:
+        except (ValueError, NotImplementedError):
             continue
         for d in member_dirs:
             if (d / "Cargo.toml").is_file() and d.resolve() != repo_dir.resolve():
@@ -745,7 +745,13 @@ def _cargo_run(repo_dir: Path) -> str:
     if pkg:
         crates.append((repo_dir, root))
     for pattern in (root.get("workspace") or {}).get("members") or []:
-        for d in sorted(repo_dir.glob(pattern)):
+        if not isinstance(pattern, str):
+            continue
+        try:
+            member_dirs = sorted(repo_dir.glob(pattern))
+        except (ValueError, NotImplementedError):  # Fix #169: "." gecerli uye (kok), pathlib deseni reddeder
+            continue
+        for d in member_dirs:
             if (d / "Cargo.toml").exists() and d.resolve() != repo_dir.resolve():
                 crates.append((d, _toml(d / "Cargo.toml")))
     # Fix #69: kok [workspace] default-members (cargo'nun varsayilan uyeleri) secimde onceliklidir
@@ -754,7 +760,7 @@ def _cargo_run(repo_dir: Path) -> str:
         if isinstance(pattern, str) and pattern.strip():
             try:
                 default_dirs.update(d.resolve() for d in repo_dir.glob(pattern))
-            except (ValueError, OSError):
+            except (ValueError, NotImplementedError, OSError):
                 continue
     candidates = []
     for crate_dir, manifest in crates:
@@ -1781,7 +1787,7 @@ def _rust_library_reason(repo_dir: Path) -> Optional[str]:
             continue
         try:
             dirs = sorted(repo_dir.glob(pattern))
-        except ValueError:
+        except (ValueError, NotImplementedError):
             continue
         for d in dirs:
             m = _toml(d / "Cargo.toml") if (d / "Cargo.toml").is_file() else None
