@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import shlex
@@ -151,6 +152,98 @@ def _project_dependencies(data: dict) -> tuple[Optional[list[str]], str]:
             return None, "bağımlılık satırı güvenle çevrilemedi"
         clean.append(d.strip())
     return clean, ""
+
+
+_ENV_ENTRY_SCRIPTS = ("dev", "start", "serve", "preview", "start:dev", "start:prod", "prestart", "predev", "build")
+_ENV_FILE_SAFE = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_./-]*$")
+_ENV_TEMPLATES = (".env.example", ".env.sample", ".env.template")
+_PM_SCRIPT_REF = re.compile(r"(?<![\w@/-])(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?([\w:.-]+)")
+
+
+def _required_env_files(pkg_dir: Path) -> list[str]:
+    """Fix #163: calistirma betiklerinin (zincir ve `npm run x` yonlendirmeleri dahil) zorunlu okudugu dosya yollari.
+    `--env-file=<yol>` (node/tsx/bun), `dotenv -e <yol>`, `env-cmd -f <yol>`; `--env-file-if-exists` sayilmaz."""
+    try:
+        data = json.loads((pkg_dir / "package.json").read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return []
+    scripts = data.get("scripts") if isinstance(data, dict) else None
+    if not isinstance(scripts, dict):
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def visit(name: str, depth: int) -> None:
+        body = scripts.get(name)
+        if name in seen or depth > 4 or not isinstance(body, str):
+            return
+        seen.add(name)
+        for seg in re.split(r"&&|\|\||;|\|", body):
+            try:
+                toks = shlex.split(seg, posix=True)
+            except ValueError:
+                toks = seg.split()
+            tool = ""
+            for i, t in enumerate(toks):
+                base = Path(t).name.lower()
+                if base in ("dotenv", "dotenv-cli", "env-cmd"):
+                    tool = base
+                if t == "--":
+                    tool = ""
+                m = re.match(r"^--env-file(?:=(.*))?$", t)
+                if m:
+                    val = m.group(1) if m.group(1) is not None else (toks[i + 1] if i + 1 < len(toks) else "")
+                    found.append(val)
+                elif tool in ("dotenv", "dotenv-cli") and t == "-e" and i + 1 < len(toks):
+                    found.append(toks[i + 1])
+                elif tool == "env-cmd" and t in ("-f", "--file") and i + 1 < len(toks):
+                    found.append(toks[i + 1])
+            for ref in _PM_SCRIPT_REF.findall(seg):
+                visit(ref, depth + 1)
+
+    for entry in _ENV_ENTRY_SCRIPTS:
+        visit(entry, 0)
+    return list(dict.fromkeys(found))
+
+
+def provision_required_env_files(pkg_dir: Path, log_cb=None, repo_root: Optional[Path] = None) -> list[Path]:
+    """Fix #163: zorunlu okunan ama olmayan env dosyasini baslatmadan once olusturur (yanindaki .env.example/.sample/
+    .template kopyasi, yoksa bos). Var olan dosyanin ustune yazilmaz; yol guvenli karakterlerden olusmali ve repo icinde kalmali."""
+    root = repo_root or pkg_dir
+    created: list[Path] = []
+    for raw in _required_env_files(pkg_dir):
+        if not _ENV_FILE_SAFE.match(raw) or raw.endswith("/") or ".." in raw.split("/"):
+            if log_cb:
+                log_cb(f"[ENV] Skipped unsafe env file path {raw!r}; not created.")
+            continue
+        target = pkg_dir / raw
+        if not path_guard.is_inside(root, target) or not path_guard.is_inside(root, target.parent):
+            if log_cb:
+                log_cb(f"[ENV] Env file {raw!r} is outside the repository; not created.")
+            continue
+        if os.path.lexists(target) or not target.parent.is_dir():
+            continue
+        tpl_used = None
+        content = ""
+        for tpl in _ENV_TEMPLATES:
+            tp = target.parent / tpl
+            if tp.is_file() and path_guard.is_inside(root, tp):
+                try:
+                    content = tp.read_text(encoding="utf-8", errors="ignore")
+                    tpl_used = tpl
+                except OSError:
+                    content = ""
+                break
+        try:
+            with open(target, "x", encoding="utf-8") as fh:  # 'x': var olan dosyanin ustune asla yazmaz
+                fh.write(content)
+        except OSError:
+            continue
+        created.append(target)
+        if log_cb:
+            src = f"copied from {tpl_used}" if tpl_used else "empty file (no .env.example/.sample/.template)"
+            log_cb(f"[ENV] Created required env file '{raw}' in '{pkg_dir.name}': {src}")
+    return created
 
 
 class EnvManager:

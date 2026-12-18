@@ -16,6 +16,7 @@ from backend.models import (
 )
 from backend.services import command_risk, path_guard, recipes
 from backend.services.config_templates import provision_config_templates
+from backend.services.env_manager import provision_required_env_files
 from backend.services import late_health
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
@@ -193,6 +194,8 @@ def _sync_env_vars_to_files(dirs: list[Path], user_env: dict[str, str], log_cb=N
                     except Exception:
                         pass
                     break
+
+        provision_required_env_files(d, log_cb, repo_root)  # Fix #163: zorunlu okunan env dosyasi yoksa olustur
 
         if not clean_env:
             continue
