@@ -407,7 +407,7 @@ class EnvManager:
 
     def _node_install_retry_tokens(self, tokens: list[str], repo_dir: Path, output: str,
                                    log_cb: Optional[Callable[[str], None]]) -> Optional[list[str]]:
-        """Fix #161 (pnpm ERR_PNPM_IGNORED_BUILDS): basarisiz kurulum icin
+        """Fix #161 (pnpm ERR_PNPM_IGNORED_BUILDS) ve Fix #162 (npm ERESOLVE): basarisiz kurulum icin
         bir kerelik yeniden deneme komutu, yoksa None. Repo dosyalarina yazilmaz, `--force` kullanilmaz."""
         head = tokens[0].lower().removesuffix(".cmd")
         if head == "pnpm" and "ERR_PNPM_IGNORED_BUILDS" in output:
@@ -421,7 +421,23 @@ class EnvManager:
                        f"kurulum yalnizca bu sefer {flag} ile yeniden deneniyor (repo dosyalarina yazilmaz). "
                        "Uygulama sonradan bu paketlerin derlemesi yuzunden dusurse sorunun kaynagi budur.")
             return list(tokens) + [flag]
+        if head == "npm" and len(tokens) >= 2 and tokens[1].lower() in ("install", "i"):
+            if re.search(r"ERESOLVE|Could not resolve dependency|conflicting peer dependency", output):
+                if "--legacy-peer-deps" in tokens or "--force" in tokens or self._npmrc_has_legacy_peer_deps(repo_dir):
+                    return None
+                if log_cb:
+                    log_cb("[RETRY] npm bagimlilik cozumleme (ERESOLVE) hatasi: `--legacy-peer-deps` ile bir kez "
+                           "yeniden deneniyor (`--force` kullanilmaz).")
+                return list(tokens) + ["--legacy-peer-deps"]
         return None
+
+    @staticmethod
+    def _npmrc_has_legacy_peer_deps(repo_dir: Path) -> bool:
+        try:
+            txt = (repo_dir / ".npmrc").read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return False
+        return bool(re.search(r"^\s*legacy[-_]peer[-_]deps\b", txt, re.M | re.I))
 
     def install_dependencies(
         self,
@@ -456,7 +472,7 @@ class EnvManager:
             returncode = self._run_pip_cmd(node_cmd, repo_dir, _tee, run_id=run_id)
             if returncode > 0:
                 retry = self._node_install_retry_tokens(tokens, repo_dir, "\n".join(seen), log_cb)
-                if retry:  # Fix #161: tek, sinirli yeniden deneme; baska durumda komut degismez
+                if retry:  # Fix #161/#162: tek, sinirli yeniden deneme; baska durumda komut degismez
                     returncode = self._run_pip_cmd(resolve_node_cmd(retry), repo_dir, log_cb, run_id=run_id)
             return returncode == 0
 
