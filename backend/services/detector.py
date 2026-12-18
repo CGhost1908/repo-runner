@@ -15,7 +15,7 @@ from backend.services.detector_native import native_signal
 from backend.services.detector_node import NodeInspectMixin
 from backend.services.detector_env import EnvScanMixin
 from backend.services.detector_ai import AiScanMixin
-from backend.services.detector_langs import LanguageAnalyzeMixin, _FIX75_NOTE
+from backend.services.detector_langs import LanguageAnalyzeMixin, _FIX75_NOTE, jvm_go_non_web
 
 
 _SHELL_ONLY_BINS = frozenset({"bash", "/bin/bash", "sh", "/bin/sh", "zsh", "/bin/zsh"})
@@ -235,6 +235,10 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                 env_vars=info.env_vars,
                 ai_requirements=info.ai_requirements,
             )
+        non_web = jvm_go_non_web(repo_dir, info.framework) if len(info.services or []) <= 1 else None
+        if non_web:  # Fix #168
+            return StackInfo(framework=non_web[0], is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=False, detected_files=[non_web[1]], services=[], env_vars=[])
         if self._is_python_library(repo_dir, info):
             return StackInfo(framework="library", is_standard=True, install_command=None, run_command=None,
                              has_dockerfile=False, detected_files=info.detected_files, services=[], env_vars=[])

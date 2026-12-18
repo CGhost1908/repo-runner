@@ -1,5 +1,6 @@
 """StackDetector parcasi: Python ve .NET projelerinin analizi."""
 import ast
+import os
 import re
 import tomllib
 import warnings
@@ -964,3 +965,64 @@ class LanguageAnalyzeMixin:
             }],
             env_vars=detected_env_vars
         )
+
+
+# Fix #168: web sunucusu olmayan JVM/Go deposu 'exit 0, port acilmadi' ile bitiyordu. Kuskuda None doner.
+_JVM_WEB_BUILD = re.compile(
+    r"starter-web|webmvc|webflux|starter-jersey|web-services|gateway|data-rest|graphql|actuator|tomcat|jetty|netty"
+    r"|undertow|servlet|vaadin|ktor|javalin|vertx|quarkus|micronaut|grpc|websocket|hateoas|thymeleaf|freemarker"
+    r"|mustache|springdoc|admin-starter|\bwar\b", re.IGNORECASE)
+_JVM_WEB_SOURCE = re.compile(
+    r"@(Rest)?Controller\b|@RequestMapping|@(Get|Post)Mapping|RouterFunction|HttpServer|ServerSocket|ServerBootstrap"
+    r"|embeddedServer|@ServerEndpoint")
+_GO_WEB_MODULE = re.compile(
+    r"gin-gonic|labstack/echo|gofiber|go-chi|gorilla/|fasthttp|google\.golang\.org/grpc|kataras/iris|beego"
+    r"|cloudwego|go-kratos|go-zero|gobuffalo|revel|gogf/|pocketbase|caddyserver|connectrpc|net/http")
+_SKIP_DIRS = {".git", "vendor", "node_modules", "target", "build", "test", "testdata"}
+
+
+def _source_texts(repo_dir: Path, suffixes: tuple) -> List[tuple[Path, str]]:
+    out = []
+    for root, dirs, files in os.walk(repo_dir):
+        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+        for name in files:
+            if name.endswith(suffixes):
+                path = Path(root) / name
+                try:
+                    out.append((path, path.read_text(encoding="utf-8", errors="ignore")))
+                except OSError:
+                    pass
+    return out
+
+
+def jvm_go_non_web(repo_dir: Path, framework: str) -> Optional[tuple[str, str]]:
+    """(out_of_scope sinifi, gerekce) ya da None. Yalniz kesin kanitla kapsam disi."""
+    if any((repo_dir / n).exists() for n in ("Dockerfile", "docker-compose.yml", "compose.yaml", "package.json",
+                                              "index.html")):
+        return None
+    if framework in ("java_maven", "java_maven_docker", "java_gradle", "java_gradle_docker"):
+        builds = "\n".join(t for _, t in _source_texts(repo_dir, ("pom.xml", ".gradle", ".gradle.kts", ".versions.toml")))
+        if "spring" not in builds or "boot" not in builds or _JVM_WEB_BUILD.search(builds):
+            return None
+        sources = _source_texts(repo_dir, (".java", ".kt"))
+        code = "\n".join(t for _, t in sources)
+        if _JVM_WEB_SOURCE.search(code) or not re.search(r"CommandLineRunner|ApplicationRunner", code):
+            return None
+        if any("server.port" in t for _, t in _source_texts(repo_dir, (".properties",))):
+            return None
+        kind = "library" if re.search(r"maven-publish|libs\.plugins\.publish|<distributionManagement>", builds) else "cli"
+        return kind, "fix168: Spring Boot projesinde web sunucusu bagimliligi ya da denetleyici yok"
+    if framework in ("go", "go_docker"):
+        mods = _source_texts(repo_dir, ("go.mod",))
+        if not mods or any(_GO_WEB_MODULE.search(t) for _, t in mods):
+            return None
+        sources = [(p, t) for p, t in _source_texts(repo_dir, (".go",)) if not p.name.endswith("_test.go")]
+        if any(re.search(r'"net(/http)?"', t) for _, t in sources):
+            return None
+        # Kok paket kutuphane olmali (package main degil)
+        root_packages = [m.group(1) for p, t in sources if p.parent == repo_dir
+                         for m in [re.search(r"^package\s+(\w+)", t, re.MULTILINE)] if m]
+        if not root_packages or "main" in root_packages:
+            return None
+        return "library", "fix168: kok paket kutuphane; hicbir Go dosyasi net/net/http kullanmiyor"
+    return None
