@@ -16,6 +16,7 @@ class StackInfo:
     services: List[dict] = field(default_factory=list)
     env_vars: List[dict] = field(default_factory=list)
     ai_requirements: Optional[dict] = None
+    port: Optional[int] = None  # Fix #166: kodda sabit port varsa servis portu budur
 
 PY_SERVICE_DIRS = (".", "backend", "server", "api", "app", "src", "service")
 PY_PROJECT_FILES = ("pyproject.toml", "setup.py", "Pipfile")

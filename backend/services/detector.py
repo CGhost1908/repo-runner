@@ -610,7 +610,7 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                     "working_dir": py_working_dir,
                     "install_command": py_stack.install_command,
                     "run_command": py_stack.run_command,
-                    "port": port,
+                    "port": py_stack.port or port,
                     "enabled": True
                 }
             ]

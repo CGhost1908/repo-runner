@@ -6,6 +6,7 @@ import warnings
 from pathlib import Path
 from typing import Optional, List
 
+from backend.services import port_guard
 from backend.services.stack_info import (  # noqa: F401
     PY_PROJECT_FILES, PY_SERVICE_DIRS, REPO_SKIP_DIRS, StackInfo,
     find_python_service_dir, find_requirements, iter_repo_files, read_text_any,
@@ -220,6 +221,69 @@ def _ui_script(repo_dir: Path, gradio_dep: bool) -> Optional[tuple[str, str]]:
     return None
 
 
+# Fix #166: yalniz web sunucusu portu sayilan ortam degiskenleri (DB_PORT, SMTP_PORT vb. ezilmez)
+_PORT_ENV_NAMES = ("PORT", "APP_PORT", "SERVER_PORT", "WEB_PORT", "UI_PORT", "HTTP_PORT",
+                   "NICEGUI_PORT", "GRADIO_SERVER_PORT")
+
+
+def _server_port_usage(path: Path) -> tuple[Optional[int], Optional[str]]:
+    """Fix #166: betigin (sabit port literal'i, port ortam degiskeni). Sunucu cagrisi yoksa (None, None)."""
+    _, tree = _parse_py(path)
+    if tree is None:
+        return None, None
+    literal, env_name, serves = None, None, False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant):
+            owner = node.value
+            if (isinstance(owner, ast.Attribute) and owner.attr == "environ"
+                    and node.slice.value in _PORT_ENV_NAMES):
+                env_name = env_name or node.slice.value
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        attr, owner = node.func.attr, _call_owner(node)
+        if (attr == "getenv" or (attr == "get" and owner == "environ")) and node.args:
+            key = node.args[0]
+            if isinstance(key, ast.Constant) and key.value in _PORT_ENV_NAMES:
+                env_name = env_name or key.value
+        if ((attr == "run" and owner in ("ui", "uvicorn", "app"))
+                or (attr == "launch" and owner.lower() not in _BROWSER_LAUNCHERS)):
+            serves = True
+            for kw in node.keywords:
+                if (literal is None and kw.arg in ("port", "server_port")
+                        and isinstance(kw.value, ast.Constant) and type(kw.value.value) is int
+                        and 1024 <= kw.value.value <= 65535):
+                    literal = kw.value.value
+    return (literal, env_name) if serves else (None, None)
+
+
+def _apply_fixed_port(repo_dir: Path, info: StackInfo, port: int) -> StackInfo:
+    """Fix #166: `python <dosya>` komutunda portu ortam degiskeniyle ver ya da koddaki sabit portu kullan.
+
+    Uygulama dosyasina dokunulmaz; sabit port ve ortam degiskeni yoksa sonuc aynen doner.
+    """
+    tokens = (info.run_command or "").split()
+    start = next((i for i, t in enumerate(tokens) if t == "python"), None)
+    if start is None or len(tokens) <= start + 1 or not tokens[start + 1].endswith(".py"):
+        return info
+    literal, env_name = _server_port_usage(repo_dir / tokens[start + 1])
+    note = None
+    if env_name:
+        if not any(t.startswith(f"{env_name}=") for t in tokens[:start]):
+            info.run_command = f"{env_name}={port} {info.run_command}"
+            note = f"Fix #166: port {env_name} ortam değişkeninden okunuyor; {env_name}={port} verildi"
+    elif literal and literal != port:
+        if literal in port_guard.protected_ports():
+            note = (f"Fix #166: kodda sabit port {literal} Repo Runner'a ait; sağlık kontrolü bu porta "
+                    f"yönlendirilmedi (uygulama başlamayabilir)")
+        else:
+            info.port = literal
+            note = (f"Fix #166: kodda sabit port {literal} var; sağlık kontrolü ve eşleme bu porta yapılır. "
+                    f"Port başka bir süreçte doluysa çakışır (başlatmadan önce o port boşaltılır)")
+    if note and note not in info.detected_files:
+        info.detected_files = list(info.detected_files or []) + [note]
+    return info
+
+
 def _fastapi_app_target(repo_dir: Path, preferred: Optional[str],
                         pattern: re.Pattern = _FASTAPI_APP) -> Optional[tuple[str, str, Optional[str]]]:
     """Fix #117: FastAPI nesnesinin tanimlandigi dosya -> (entrypoint, 'modul:degisken', app_dir).
@@ -281,6 +345,11 @@ class LanguageAnalyzeMixin:
                          detected_files=found_markers)
 
     def _analyze_python(self, repo_dir: Path, port: int, has_dockerfile: bool, found_markers: List[str]) -> StackInfo:
+        info = self._analyze_python_stack(repo_dir, port, has_dockerfile, found_markers)
+        return _apply_fixed_port(repo_dir, info, port)
+
+    def _analyze_python_stack(self, repo_dir: Path, port: int, has_dockerfile: bool,
+                              found_markers: List[str]) -> StackInfo:
         req_content = ""
         req_name = find_requirements(repo_dir)
         if req_name:
