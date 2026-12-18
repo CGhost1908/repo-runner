@@ -11,6 +11,7 @@ import os
 import posixpath
 import re
 import shutil
+import subprocess
 from collections import Counter
 from pathlib import Path
 from typing import NamedTuple, Optional
@@ -925,46 +926,175 @@ def _has_gem(gemfile_text: str, *names: str) -> bool:
     return False
 
 
-_HUGO_PIN = re.compile(r"""(?:HUGO_VERSION|hugo[-_]version)["']?\s*[:=]\s*["']?v?(\d+\.\d+\.\d+)""", re.IGNORECASE)
-HUGO_LATEST_TAG = (0, 154, 5)  # 2026-12-17: hugomods/hugo:exts = 0.154.5; exts-0.155.0 ve sonrasi yayimlanmamis
-_HUGO_PIN_FILES = ("netlify.toml", "vercel.json", ".gitlab-ci.yml", "wrangler.toml", "amplify.yml", ".tool-versions")
+# Fix #143/#167: bildirilen Hugo surumu imaj etiketini belirler. Oncelik: kokteki acik pin > config
+# module.hugoVersion > tema min_version. Degerler once ham alinir, sonra _HUGO_VERSION_TEXT ile dogrulanir.
+_HUGO_PIN = re.compile(r"""(?:HUGO_VERSION|hugo[-_]version)["']?[ \t]*[:=][ \t]*["']?([^"'\s,#}]+)""", re.IGNORECASE)
+_HUGO_VERSION_TEXT = re.compile(r"v?(\d+\.\d+(?:\.\d+)?)")
+HUGO_LATEST_TAG = (0, 154, 5)  # hugomods/hugo:exts = 0.154.5; 'exts-' etiketi bundan sonra yayimlanmiyor
+# 2026-12-18 hugomods etiket listesi: minor -> en buyuk patch. 0.154.5'e kadar 'exts-X.Y.Z'; sonrasi duz
+# 'X.Y.Z' (BUILD_TAGS=extended ile derlenmis). 0.111.0-2, 0.139.1 (exts) ve 0.166+ yok.
+_HUGO_PATCHES = dict(zip(range(111, 166), (
+    3, 7, 0, 1, 4, 1, 0, 2, 0, 4, 2, 0, 8, 1, 7, 3, 0, 2, 0, 0, 0, 2, 1, 3, 0, 5, 1, 0, 5, 2, 0, 0, 1, 2, 0, 7, 9,
+    2, 1, 1, 2, 2, 5, 5, 3, 0, 0, 0, 2, 1, 1, 1, 3, 0, 0)))
+_HUGO_PIN_FILES = ("netlify.toml", "vercel.json", ".gitlab-ci.yml", "wrangler.toml", "amplify.yml", ".tool-versions",
+                   ".hugo-version", ".hugoversion")
 
 
-def _hugo_declared_version(repo_dir: Path) -> Optional[str]:
-    """Fix #143: sitenin dagitim yapilandirmasinda bildirdigi Hugo surumu (netlify.toml HUGO_VERSION,
-    peaceiris/actions-hugo 'hugo-version', .tool-versions 'hugo X'). 'latest' sayilmaz."""
+def _hugo_read(path: Path) -> str:
+    return read_text_any(path) if path.is_file() else ""
+
+
+def _hugo_pin_values(repo_dir: Path):
+    """Kok acik pinlerin ham (deger, dosya) ciftleri, oncelik sirasiyla."""
     files = [repo_dir / f for f in _HUGO_PIN_FILES]
     wf = repo_dir / ".github" / "workflows"
     if wf.is_dir():
         files += sorted(wf.glob("*.y*ml"))[:20]
     for f in files:
-        if not f.is_file():
-            continue
-        text = read_text_any(f)
-        m = _HUGO_PIN.search(text) or (re.search(r"^hugo\s+(?:extended_)?v?(\d+\.\d+\.\d+)", text, re.MULTILINE)
-                                       if f.name == ".tool-versions" else None)
+        text = _hugo_read(f)
+        if f.name == ".tool-versions":
+            values = re.findall(r"^hugo[ \t]+(?:extended_)?(\S+)", text, re.MULTILINE)
+        elif f.name in (".hugo-version", ".hugoversion"):
+            values = [text.strip().removeprefix("extended_")] if text.strip() else []
+        else:
+            values = _HUGO_PIN.findall(text)
+        for value in values:
+            yield value, f.name
+    # hugo-extended paket surumu Hugo surumunun kendisidir (hugo-bin'in surumu degildir, sayilmaz)
+    m = re.search(r'"hugo-extended"\s*:\s*"[~^=v ]*([^"\s]+)', _hugo_read(repo_dir / "package.json"))
+    if m:
+        yield m.group(1), "package.json"
+
+
+def _hugo_config_ranges(repo_dir: Path):
+    """config module.hugoVersion -> (min, max, dosya); deger yoksa None."""
+    modules = [repo_dir / "config" / "_default" / f"module{e}" for e in _HUGO_CFG_EXTS]
+    for f in _hugo_config_files(repo_dir) + [m for m in modules if m.is_file()]:
+        text, found = _hugo_read(f), {}
+        if f.suffix.lower() in (".toml", ".json"):
+            try:
+                if f.suffix.lower() == ".toml":
+                    import tomllib
+                    data = tomllib.loads(text)
+                else:
+                    data = json.loads(text)
+            except ValueError:
+                continue
+            if f.stem != "module":
+                data = data.get("module") if isinstance(data, dict) else None
+            hv = data.get("hugoVersion") if isinstance(data, dict) else None
+            if isinstance(hv, dict):
+                found = {k: str(v) for k, v in hv.items() if k in ("min", "max") and v != ""}
+        else:
+            m = re.search(r"^([ \t]*)hugoVersion[ \t]*:(.*(?:\n\1[ \t]+.*)*)", text.replace("\r", ""), re.MULTILINE)
+            if m:
+                found = dict(re.findall(r"""\b(min|max)[ \t]*:[ \t]*["']?([^"'\s,#}]+)""", m.group(2)))
+        if found:
+            yield found.get("min"), found.get("max"), f.name
+
+
+def _hugo_theme_minimums(repo_dir: Path):
+    """theme.toml min_version: kok (tema reposu) ve yapilandirmada secilen themes/<ad>."""
+    names = [n for f in _hugo_config_files(repo_dir) for n in _hugo_theme_values(f)]
+    dirs = [repo_dir] + [repo_dir / "themes" / n for n in names if _safe_hugo_theme_name(n)]
+    for d in dirs:
+        m = re.search(r"""^[ \t]*min_version[ \t]*=[ \t]*["']?([^"'\s#]+)""", _hugo_read(d / "theme.toml"), re.MULTILINE)
         if m:
-            return m.group(1)
+            yield m.group(1), None, "theme.toml"
+
+
+def _hugo_requirement(repo_dir: Path) -> tuple:
+    """(min metni|None, max metni|None, uyari|None). Yalniz dosya okur. Acik pinde min == max."""
+    tiers = (((v, v, src) for v, src in _hugo_pin_values(repo_dir)),
+             _hugo_config_ranges(repo_dir), _hugo_theme_minimums(repo_dir))
+    for tier in tiers:
+        bad = None
+        for lo, hi, src in tier:
+            values = [v for v in (lo, hi) if v is not None]
+            # 'latest' ve CI degiskeni (${{ vars.X }}) surum bildirimi degildir
+            if any(v.lower() == "latest" or v.startswith("$") for v in values):
+                continue
+            matches = [_HUGO_VERSION_TEXT.fullmatch(v) for v in values]
+            if not all(matches):
+                bad = bad or f"Fix #167: {src} Hugo sürümü okunamadı → varsayılan imaj korundu"
+                continue
+            return (lo and _HUGO_VERSION_TEXT.fullmatch(lo)[1], hi and _HUGO_VERSION_TEXT.fullmatch(hi)[1], None)
+        if bad:
+            return None, None, bad
+    return None, None, None
+
+
+def _hugo_declared_version(repo_dir: Path) -> Optional[str]:
+    """Fix #143: kokte acikca pinlenen Hugo surumu (netlify/workflow/.hugo-version/...). 'latest' sayilmaz."""
+    for value, _ in _hugo_pin_values(repo_dir):
+        m = _HUGO_VERSION_TEXT.fullmatch(value)
+        if m:
+            return m[1]
     return None
+
+
+def _hugo_ver(text: str) -> tuple:
+    return tuple(int(x) for x in text.split("."))
+
+
+def _hugo_covers(lo: Optional[str], hi: Optional[str], cur: tuple) -> bool:
+    """Iki parcali sinir ('0.147') yalniz major.minor karsilastirir."""
+    return ((lo is None or cur[:len(_hugo_ver(lo))] >= _hugo_ver(lo))
+            and (hi is None or cur[:len(_hugo_ver(hi))] <= _hugo_ver(hi)))
+
+
+def _hugo_tag(version: str) -> Optional[str]:
+    """Yayimlanmis imaj etiketi ya da None."""
+    major, minor, patch = (_hugo_ver(version) + (0,))[:3]
+    top = _HUGO_PATCHES.get(minor)
+    if major != 0 or top is None or patch > top or (minor == 111 and patch < 3) or (minor, patch) == (139, 1):
+        return None
+    prefix = "exts-" if (major, minor, patch) <= HUGO_LATEST_TAG else ""
+    return f"hugomods/hugo:{prefix}{major}.{minor}.{patch}"
 
 
 def _hugo_image(repo_dir: Path) -> str:
     """Themes break on newer Hugo (removed template APIs): use the Hugo of the commit's era.
 
-    Fix #143: bildirilmis surum donemden once gelir. rladies/rladiesguide netlify.toml'da 0.167.0 bildiriyor; yerel
-    'exts' etiketi 0.154.5'te kalmisti ve yeni tema eski Hugo'da 'can't evaluate field Locale' ile kirildi.
+    Fix #143/#167: bildirilmis surum donemden once gelir; donem imaji bildirilen araligin icindeyse degismez,
+    disindaysa bildirilen surumun etiketi (yayimlanmamissa donem imaji) kullanilir. Butun etiketler extended'dir.
     """
-    pinned = _hugo_declared_version(repo_dir)
-    ver = tuple(int(x) for x in pinned.split(".")) if pinned else None
-    # hugomods 0.111 oncesini yayimlamaz; HUGO_LATEST_TAG'den yeni etiket yoktur (o durumda en yakini 'exts')
-    if ver and (0, 111, 0) <= ver < HUGO_LATEST_TAG:
-        return f"hugomods/hugo:exts-{pinned}"
     from backend.services.env_manager import EnvManager
     year = int((EnvManager.repo_commit_date(repo_dir) or "9999")[:4])
     # shortcut: hugomods has no tags older than 0.111; pre-2023 sites may need klakegg/hugo (entrypoint differs)
-    if year <= 2023:
-        return "hugomods/hugo:exts-0.111.3" if year <= 2022 else "hugomods/hugo:exts-0.120.4"
-    return "hugomods/hugo:exts"
+    default, cur = "hugomods/hugo:exts", HUGO_LATEST_TAG
+    if year <= 2022:
+        default, cur = "hugomods/hugo:exts-0.111.3", (0, 111, 3)
+    elif year == 2023:
+        default, cur = "hugomods/hugo:exts-0.120.4", (0, 120, 4)
+    lo, hi, _ = _hugo_requirement(repo_dir)
+    if (lo is None and hi is None) or _hugo_covers(lo, hi, cur):
+        return default
+    wanted = lo if lo and cur < _hugo_ver(lo) else hi
+    return _hugo_tag(wanted) or default
+
+
+def _hugo_version_note(repo_dir: Path) -> Optional[str]:
+    lo, hi, warning = _hugo_requirement(repo_dir)
+    if (lo is None and hi is None) or _hugo_covers(lo, hi, HUGO_LATEST_TAG):
+        return warning
+    wanted = lo if lo and not _hugo_covers(lo, None, HUGO_LATEST_TAG) else hi
+    if _hugo_tag(wanted) is None:
+        return f"Fix #167: bildirilen Hugo {wanted} için imaj etiketi yok → varsayılan imaj korundu"
+    return f"Fix #167: bildirilen Hugo sürümü → {wanted}"
+
+
+def _hugo_local_mismatch(repo_dir: Path) -> bool:
+    """Surum bildirilmis ve kurulu `hugo` onu karsilamiyor (surumu okunamiyorsa da) -> konteyner yolu."""
+    lo, hi, _ = _hugo_requirement(repo_dir)
+    if lo is None and hi is None:
+        return False
+    try:
+        out = subprocess.run([shutil.which("hugo"), "version"], capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True
+    m = re.search(r"\bv(\d+\.\d+\.\d+)", out or "")
+    return not (m and _hugo_covers(lo, hi, _hugo_ver(m[1])))
 
 
 _RUBY_PIN = re.compile(r"^\s*ruby\s+['\"](\d+\.\d+(?:\.\d+)?)['\"]", re.MULTILINE)
@@ -1354,6 +1484,9 @@ def _hugo_plan(repo_dir: Path, port: int, with_gomod: bool = False) -> Optional[
                         f"--baseURL http://localhost:{port}/ --appendPort=false"
             plan = dict(framework="hugo", tool="hugo", image=_hugo_image(repo_dir), install=None, run=theme_run,
                         note="Fix #151: kökte site yok, exampleSite çalıştırılıyor")
+            version_note = _hugo_version_note(repo_dir)
+            if version_note:
+                plan["note"] += f" | {version_note}"
             if name:
                 # Yalniz konteyner: /tmp/themes yerel komuta sizmaz (docker_only -> analyze_polyglot yerel yolu atlar)
                 plan.update(run=f"{theme_run} --themesDir {_HUGO_THEMES_DIR}", docker_only=True,
@@ -1366,8 +1499,9 @@ def _hugo_plan(repo_dir: Path, port: int, with_gomod: bool = False) -> Optional[
         npm = "npm ci" if has("package-lock.json") else "npm install"
         run = f"{npm} --no-audit --no-fund && {run}"
     plan = dict(framework="hugo", tool="hugo", image=_hugo_image(repo_dir), install=None, run=run)
-    if note:
-        plan["note"] = note
+    notes = [n for n in (note, _hugo_version_note(repo_dir)) if n]
+    if notes:
+        plan["note"] = " | ".join(notes)
     return plan
 
 
@@ -1793,7 +1927,9 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
             )
 
     # Fix #151: docker_only plan (--themesDir /tmp/themes + sembolik bag yalniz konteynerde var) yerel hugo'ya verilmez
-    if plan and not plan.get("docker_only") and shutil.which(plan["tool"]) and not _needs_linux(repo_dir, plan):
+    if (plan and not plan.get("docker_only") and shutil.which(plan["tool"]) and not _needs_linux(repo_dir, plan)
+            # Fix #167: kurulu hugo bildirilen surumu karsilamiyorsa (ve docker varsa) konteyner yolu
+            and not (plan["tool"] == "hugo" and shutil.which("docker") and _hugo_local_mismatch(repo_dir))):
         framework, install = plan["framework"], plan["install"]
         run = f"PORT={port} {plan['run']}"  # runner strips the prefix into the child env
     elif plan and shutil.which("docker"):
