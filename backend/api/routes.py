@@ -1,6 +1,7 @@
 import asyncio
 import shlex
 import os
+import re
 import subprocess
 import sys
 import time
@@ -415,6 +416,9 @@ def _prepare_python_cmd_and_env(
     # Quoted args (docker ... sh -c "a && b") need shell-style splitting; plain split keeps Windows backslashes
     cmd = shlex.split(raw_cmd_str.strip()) if '"' in raw_cmd_str else raw_cmd_str.strip().split()
     if cmd:
+        # Fix #165: bastaki KEY=VALUE atamalari (GRADIO_SERVER_PORT=... python app.py) komut adi sayilmaz
+        env_count = next((i for i, t in enumerate(cmd) if not re.match(r"[A-Za-z_]\w*=", t)), 0)
+        env_prefix, cmd = cmd[:env_count], cmd[env_count:]
         head = cmd[0].lower()
         # Auto-inject --app for flask if entrypoint is in a subfolder (e.g. src/app.py) and --app wasn't specified
         if head == "flask" and "--app" not in cmd and entrypoint:
@@ -423,6 +427,7 @@ def _prepare_python_cmd_and_env(
             cmd = [py_exec, "-m", head] + cmd[1:]
         elif head in ("python", "python3", "py"):
             cmd[0] = py_exec
+        cmd = env_prefix + cmd
 
     py_paths = [str(target_dir.resolve()), str(svc_dir.resolve())]
     existing_py_path = os.environ.get("PYTHONPATH", "")

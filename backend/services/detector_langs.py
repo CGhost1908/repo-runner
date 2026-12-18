@@ -1,6 +1,8 @@
 """StackDetector parcasi: Python ve .NET projelerinin analizi."""
+import ast
 import re
 import tomllib
+import warnings
 from pathlib import Path
 from typing import Optional, List
 
@@ -133,7 +135,93 @@ _FASTAPI_SKIP = ("test", "tests", "docs", "examples", "example", "scripts", "mig
                  "node_modules", "site-packages")
 
 
-def _fastapi_app_target(repo_dir: Path, preferred: Optional[str]) -> Optional[tuple[str, str, Optional[str]]]:
+# Fix #165: FastAPI disindaki ASGI nesneleri (ve dogrulamada kabul edilen uc bicim daha).
+_ASGI_OBJ = re.compile(r"^(\w+)\s*(?::\s*[\w.]+\s*)?=\s*(?:\w+\.)*(?:FastAPI|Starlette|Litestar)\(", re.MULTILINE)
+_APP_DECLARED = (
+    re.compile(r"^app\s*(?::[^=\n]+)?=\s*(?:\w+\.)*(?:FastAPI|Starlette|Litestar)\(", re.MULTILINE),
+    re.compile(r"^(?:async\s+)?def\s+app\s*\(", re.MULTILINE),
+    # app = build() / create_app() fabrikasi (Fix #117 davranisi); ASGI olmadigi belli cagrilar haric
+    re.compile(r"^app\s*(?::[^=\n]+)?=\s*(?!(?:\w+\.)*(?:Flask|Typer|Blocks|Interface|ChatInterface|Tk|QApplication)\()"
+               r"(?:\w+\.)*\w+\(", re.MULTILINE),
+    re.compile(r"^from\s+[\w.]+\s+import\s+(?:[^#(\n]*|\([^)]*)\bapp\b(?!\s+as\b)", re.MULTILINE),
+)
+_UI_CANDIDATES = ("main.py", "app.py", "server.py", "run.py", "launch.py", "demo.py", "webui.py")
+_BROWSER_LAUNCHERS = ("chromium", "firefox", "webkit", "browser", "playwright", "p", "pw")
+
+
+def _parse_py(path: Path) -> tuple[str, Optional[ast.Module]]:
+    """(metin, agac); dosya yoksa ('', None), sozdizimi bozuksa agac None."""
+    if not path.is_file():
+        return "", None
+    try:
+        text = read_text_any(path).lstrip("\ufeff")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return text, ast.parse(text)
+    except (OSError, SyntaxError, ValueError, RecursionError):
+        return "", None
+
+
+def _call_owner(node: ast.Call) -> str:
+    """`a.b.run(...)` icin 'b'; `demo.launch` icin 'demo'."""
+    value = node.func.value if isinstance(node.func, ast.Attribute) else None
+    if isinstance(value, ast.Attribute):
+        return value.attr
+    return value.id if isinstance(value, ast.Name) else ""
+
+
+def _ui_server_kind(path: Path, gradio_dep: bool) -> Optional[str]:
+    """Dosya kendi sunucusunu baslatiyorsa 'gradio' (.launch) ya da 'nicegui' (ui.run)."""
+    text, tree = _parse_py(path)
+    if tree is None:
+        return None
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        owner = _call_owner(node)
+        if node.func.attr == "run" and owner == "ui" and "nicegui" in text:
+            return "nicegui"
+        if (node.func.attr == "launch" and owner.lower() not in _BROWSER_LAUNCHERS
+                and (gradio_dep or "gradio" in text)):
+            return "gradio"
+    return None
+
+
+def _ui_script(repo_dir: Path, gradio_dep: bool) -> Optional[tuple[str, str]]:
+    """Fix #165: `python <dosya>` ile kendi sunucusunu acan betik -> (dosya, tur).
+
+    Dosya cagriyi kendisi yapar ya da `__main__` korumasiyla, cagriyi yapan yerel modulu ice aktarir
+    (licyk/qwen-tts-webui: launch.py -> qwen_tts_webui/main.py -> demo.launch).
+    """
+    files = [repo_dir / n for n in _UI_CANDIDATES]
+    for sub in ("", "src", "app"):
+        d = repo_dir / sub if sub else repo_dir
+        files += sorted(f for f in d.glob("*.py") if f.name != "setup.py" and not f.name.startswith("test"))
+    for f in dict.fromkeys(files):
+        text, tree = _parse_py(f)
+        if tree is None:
+            continue
+        rel = f.relative_to(repo_dir).as_posix()
+        runnable = "__name__" in text or any(isinstance(n, (ast.Expr, ast.Assign, ast.With)) and any(
+            isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr in ("run", "launch")
+            for c in ast.walk(n)) for n in tree.body)
+        if not runnable:
+            continue
+        kind = _ui_server_kind(f, gradio_dep)
+        if kind:
+            return rel, kind
+        if "__main__" not in text:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                kind = _ui_server_kind(repo_dir / (node.module.replace(".", "/") + ".py"), gradio_dep)
+                if kind:
+                    return rel, kind
+    return None
+
+
+def _fastapi_app_target(repo_dir: Path, preferred: Optional[str],
+                        pattern: re.Pattern = _FASTAPI_APP) -> Optional[tuple[str, str, Optional[str]]]:
     """Fix #117: FastAPI nesnesinin tanimlandigi dosya -> (entrypoint, 'modul:degisken', app_dir).
 
     Aday dosya adi (main.py/app.py/server.py) yetmez: dosya FastAPI nesnesini tanimlamiyor olabilir ya da
@@ -142,7 +230,7 @@ def _fastapi_app_target(repo_dir: Path, preferred: Optional[str]) -> Optional[tu
     """
     def target(rel: str) -> Optional[tuple[str, str, Optional[str]]]:
         text = read_text_any(repo_dir / rel)
-        m = _FASTAPI_APP.search(text)
+        m = pattern.search(text)
         if not m:
             return None
         app_dir = "src" if rel.startswith("src/") else None
@@ -168,6 +256,30 @@ def _fastapi_app_target(repo_dir: Path, preferred: Optional[str]) -> Optional[tu
 
 
 class LanguageAnalyzeMixin:
+    def _unverified_asgi(self, repo_dir: Path, port: int, has_dockerfile: bool, found_markers: List[str],
+                         req_content: str, install_cmd: str, entry_content: str) -> Optional[StackInfo]:
+        """Fix #165: dogrulanmis ASGI hedefi yok. None donerse sonraki cati dallari (Flask/Django) denenir."""
+        ui = _ui_script(repo_dir, "gradio" in req_content)
+        if ui:
+            script, kind = ui
+            env = f"GRADIO_SERVER_PORT={port} GRADIO_SERVER_NAME=0.0.0.0 " if kind == "gradio" else ""
+            port_arg = f" --port {port}" if "--port" in read_text_any(repo_dir / script) and not env else ""
+            framework, run_cmd = ("gradio" if kind == "gradio" else "generic_python"), f"{env}python {script}{port_arg}"
+            note = f"Fix #165: doğrulanmış ASGI nesnesi yok; {script} kendi sunucusunu açıyor ({kind})"
+        elif (repo_dir / "manage.py").is_file() or "flask" in entry_content:
+            return None
+        else:
+            script, framework, run_cmd = None, "fastapi", None
+            note = ("Fix #165: uvicorn hedefi doğrulanamadı (modül dosyasında FastAPI/Starlette/Litestar nesnesi "
+                    "ya da app fabrikası yok); komut üretilmedi")
+        if note not in found_markers:
+            found_markers.append(note)
+        if not any(s in req_content for s in _ASGI_SERVERS) and framework == "fastapi":
+            install_cmd = f"{install_cmd} uvicorn"
+        return StackInfo(framework=framework, is_standard=bool(run_cmd), install_command=install_cmd,
+                         run_command=run_cmd, has_dockerfile=has_dockerfile, entrypoint=script,
+                         detected_files=found_markers)
+
     def _analyze_python(self, repo_dir: Path, port: int, has_dockerfile: bool, found_markers: List[str]) -> StackInfo:
         req_content = ""
         req_name = find_requirements(repo_dir)
@@ -188,6 +300,7 @@ class LanguageAnalyzeMixin:
         # Detect FastAPI
         is_fastapi = "fastapi" in req_content or "fastapi" in entry_content
         if is_fastapi:
+            found = None
             fastapi_entry = self._find_entrypoint(repo_dir, ["main.py", "app.py", "server.py"])
             if fastapi_entry is None and _has_python_cli_scripts(repo_dir):
                 if _FIX75_NOTE not in found_markers:
@@ -200,15 +313,28 @@ class LanguageAnalyzeMixin:
                 # Fix #140: mason369/AI-RVC - fastapi yalniz bagimlilik, app.py Gradio baslatiyor; 'uvicorn app:app'
                 # "Attribute app not found" ile dustu. FastAPI nesnesi yok ve giris dosyasi FastAPI'yi anmiyorsa
                 # algilama diger dallara (Gradio, genel Python) birakilir. Ust duzey 'app =' (fabrika) varsa korunur.
-                pass
+                # Fix #165: Gradio betigine port ortam degiskeniyle burada da verilir; digerleri alt dallara gider.
+                ui = _ui_script(repo_dir, "gradio" in req_content)
+                if ui and ui[1] == "gradio":
+                    return self._unverified_asgi(repo_dir, port, has_dockerfile, found_markers,
+                                                 req_content, install_cmd, entry_content)
             else:
                 found = _fastapi_app_target(repo_dir, fastapi_entry)
-                if found:
-                    fastapi_entry, app_ref, app_dir = found
-                else:
-                    fastapi_entry = fastapi_entry or "main.py"
-                    module_path = fastapi_entry[:-3].replace("/", ".") if fastapi_entry.endswith(".py") else "main"
-                    app_ref, app_dir = f"{module_path}:app", None
+                if not found:
+                    # Fix #165: 'modul:app' yalniz dosya var ve app orada tanimliysa uretilir
+                    candidate = fastapi_entry or "main.py"
+                    if (repo_dir / candidate).is_file() and any(
+                            p.search(read_text_any(repo_dir / candidate)) for p in _APP_DECLARED):
+                        found = candidate, f"{candidate[:-3].replace('/', '.')}:app", None
+                    else:
+                        found = _fastapi_app_target(repo_dir, fastapi_entry, _ASGI_OBJ)
+                if not found:
+                    unverified = self._unverified_asgi(repo_dir, port, has_dockerfile, found_markers,
+                                                       req_content, install_cmd, entry_content)
+                    if unverified:
+                        return unverified
+            if found:
+                fastapi_entry, app_ref, app_dir = found
                 dir_arg = f" --app-dir {app_dir}" if app_dir else ""
                 run_cmd = f"uvicorn {app_ref}{dir_arg} --host 0.0.0.0 --port {port}"
                 # Fix #117: FastAPI sunucu getirmez; gereksinimlerde ASGI sunucusu yoksa uvicorn ayni pip komutuyla kurulur.
