@@ -394,6 +394,35 @@ class EnvManager:
                 return [str(python_bin), "-m", "pip", "install", "--progress-bar", "off"] + pip_args[1:]
         return [str(python_bin), "-m", "pip"] + pip_args
 
+    @staticmethod
+    def _pnpm_supports_strict_dep_builds(repo_dir: Path) -> bool:
+        """Fix #161: `strict-dep-builds` ayari pnpm >= 10.3'te var; surum okunamazsa False (komut degismez)."""
+        try:
+            out = subprocess.run(resolve_node_cmd(["pnpm", "--version"]), cwd=str(repo_dir), capture_output=True,
+                                 text=True, timeout=60, stdin=subprocess.DEVNULL).stdout
+            m = re.match(r"\s*(\d+)\.(\d+)", out or "")
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return bool(m) and (int(m.group(1)), int(m.group(2))) >= (10, 3)
+
+    def _node_install_retry_tokens(self, tokens: list[str], repo_dir: Path, output: str,
+                                   log_cb: Optional[Callable[[str], None]]) -> Optional[list[str]]:
+        """Fix #161 (pnpm ERR_PNPM_IGNORED_BUILDS): basarisiz kurulum icin
+        bir kerelik yeniden deneme komutu, yoksa None. Repo dosyalarina yazilmaz, `--force` kullanilmaz."""
+        head = tokens[0].lower().removesuffix(".cmd")
+        if head == "pnpm" and "ERR_PNPM_IGNORED_BUILDS" in output:
+            flag = "--config.strict-dep-builds=false"
+            if flag in tokens or not self._pnpm_supports_strict_dep_builds(repo_dir):
+                return None
+            m = re.search(r"Ignored build scripts:\s*(.+)", output)
+            names = m.group(1).strip() if m else "?"
+            if log_cb:
+                log_cb(f"[WARN] pnpm bazi paketlerin derleme betiklerini engelledi: {names}. Betikler ONAYLANMADI; "
+                       f"kurulum yalnizca bu sefer {flag} ile yeniden deneniyor (repo dosyalarina yazilmaz). "
+                       "Uygulama sonradan bu paketlerin derlemesi yuzunden dusurse sorunun kaynagi budur.")
+            return list(tokens) + [flag]
+        return None
+
     def install_dependencies(
         self,
         repo_dir: Path,
@@ -417,7 +446,18 @@ class EnvManager:
             node_cmd = resolve_node_cmd(tokens)
             if log_cb:
                 log_cb(f"Running Node installation in {repo_dir.name}: {' '.join(node_cmd)}")
-            returncode = self._run_pip_cmd(node_cmd, repo_dir, log_cb, run_id=run_id)
+            seen: list[str] = []
+
+            def _tee(line: str):
+                seen.append(line)
+                if log_cb:
+                    log_cb(line)
+
+            returncode = self._run_pip_cmd(node_cmd, repo_dir, _tee, run_id=run_id)
+            if returncode > 0:
+                retry = self._node_install_retry_tokens(tokens, repo_dir, "\n".join(seen), log_cb)
+                if retry:  # Fix #161: tek, sinirli yeniden deneme; baska durumda komut degismez
+                    returncode = self._run_pip_cmd(resolve_node_cmd(retry), repo_dir, log_cb, run_id=run_id)
             return returncode == 0
 
         # Handle .NET SDK commands (dotnet restore / dotnet build)

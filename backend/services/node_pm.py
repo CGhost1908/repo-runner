@@ -255,6 +255,13 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int) -> dict:
         # dev servers bind localhost by default: unreachable through the container port mapping
         run += " -H 0.0.0.0" if svc.get("framework") == "nextjs" else " --host 0.0.0.0"
     prep = _pnpm_prep(major) if install.startswith("pnpm") or run.startswith("pnpm") else ""
+    if install.startswith("pnpm "):
+        # Fix #161: yalniz ERR_PNPM_IGNORED_BUILDS ile dusen pnpm kurulumu bir kez `--config.strict-dep-builds=false`
+        # ile yeniden denenir (betik onayi yok); basarili kurulumda komut ayni, cikti kaydi yine yazdirilir.
+        flag, log = "--config.strict-dep-builds=false", "/tmp/rr_pm.log"
+        install = (f"(if {install} > {log} 2>&1; then cat {log}; else cat {log}; "
+                   f"grep -q ERR_PNPM_IGNORED_BUILDS {log} && echo WARN pnpm derleme betiklerini engelledi: {flag} ile "
+                   f"bir kez yeniden deneniyor && {install} {flag}; fi)")
     script = (f"{prep}[ -f node_modules/.rr_linux ] || (rm -rf node_modules && {install} && touch node_modules/.rr_linux)"
               f" && {run}")
     name = "rr_" + re.sub(r"[^a-z0-9]", "", f"{repo_dir.name}{wd}".lower())[:30] + f"_{port}"
