@@ -265,6 +265,29 @@ def _ws_needs_build(pkg: Path) -> Optional[bool]:
     return bool(missing and isinstance(build, str) and build.strip())
 
 
+def workspace_protocol_install_root(pkg_dir: Path) -> Optional[tuple[Path, str]]:
+    """Fix #164: pkg_dir `workspace:` bagimliligi bildiriyor ama kendi basina kuruluyorsa, kurulumun yapilacagi
+    workspace kokunu ve pm'i (pnpm/yarn) dondurur. Kok: pnpm-workspace.yaml ya da `workspaces` alani olan en yakin ust
+    klasor; `.git` iceren klasorun (repo koku) disina cikilmaz, `.git` bulunamazsa arama yapilmaz."""
+    from backend.services.node_pm import detect_package_manager
+    pkg_dir = Path(pkg_dir)
+    data = _ws_json(pkg_dir / "package.json")
+    specs = [v for key in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+             for v in (data.get(key) or {}).values() if isinstance(data.get(key), dict)]
+    if not any(isinstance(v, str) and v.startswith("workspace:") for v in specs):
+        return None
+    chain = [pkg_dir, *list(pkg_dir.parents)[:5]]
+    if not any((d / ".git").exists() for d in chain):
+        return None
+    for d in chain:
+        if d != pkg_dir and ((d / "pnpm-workspace.yaml").is_file() or _ws_json(d / "package.json").get("workspaces")):
+            pm = detect_package_manager(d)
+            return (d, pm) if pm in ("pnpm", "yarn") else None
+        if (d / ".git").exists():
+            return None  # repo kokune ulasildi, kok yok (ya da pkg_dir zaten kok)
+    return None
+
+
 def _ws_root(pkg_dir: Path) -> Optional[Path]:
     for d in [pkg_dir, *list(pkg_dir.parents)[:4]]:
         if (d / "pnpm-workspace.yaml").is_file() or ((d / "package.json").is_file() and _ws_json(d / "package.json").get("workspaces")):

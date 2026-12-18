@@ -525,6 +525,15 @@ class EnvManager:
         return None
 
     @staticmethod
+    def _workspace_install_target(repo_dir: Path, tokens: list[str]) -> Optional[tuple[Path, list[str]]]:
+        """Fix #164: yalniz sade `<pm> install` komutu ve kokten kopuk `workspace:` bagimliliklari icin (kok, yeni argv)."""
+        if len(tokens) != 2 or tokens[1] not in ("install", "i"):
+            return None
+        from backend.services.detector_node import workspace_protocol_install_root
+        found = workspace_protocol_install_root(repo_dir)
+        return (found[0], [found[1], "install"]) if found else None
+
+    @staticmethod
     def _npmrc_has_legacy_peer_deps(repo_dir: Path) -> bool:
         try:
             txt = (repo_dir / ".npmrc").read_text(encoding="utf-8", errors="ignore")
@@ -552,6 +561,11 @@ class EnvManager:
 
         # Handle Node.js package managers (npm, yarn, pnpm, bun)
         if tokens[0].lower() in ("npm", "npm.cmd", "yarn", "yarn.cmd", "pnpm", "pnpm.cmd", "bun"):
+            ws = self._workspace_install_target(repo_dir, tokens)
+            if ws:  # Fix #164: `workspace:` bagimliliklari alt pakette cozulemez; kurulum workspace kokunde
+                if log_cb:
+                    log_cb(f"[WORKSPACE] `workspace:` protokolü kökten kurulum gerektiriyor: {ws[1][0]} install, kök '{ws[0].name}'.")
+                repo_dir, tokens = ws[0], ws[1]
             node_cmd = resolve_node_cmd(tokens)
             if log_cb:
                 log_cb(f"Running Node installation in {repo_dir.name}: {' '.join(node_cmd)}")
