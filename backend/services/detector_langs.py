@@ -285,6 +285,45 @@ def _apply_fixed_port(repo_dir: Path, info: StackInfo, port: int) -> StackInfo:
     return info
 
 
+def _flask_script_launch(repo_dir: Path, entry: str, port: int) -> Optional[str]:
+    """Fix #171: `flask --app <dosya>` icin dosyada yalniz ICE AKTARILMIS bir `create_app` varsa (bagimsiz nesne
+    yok) Flask onu argumansiz cagirmaya calisip cokuyor ("Detected factory ... could not call it").
+    Dosyada `if __name__ == "__main__"` korumasi varsa gercek giris betigin kendisidir: `python <dosya>`
+    (goreli import'lu paket modulunde `python -m paket.modul`). Kosullar tutmazsa None -> komut degismez.
+    """
+    text, tree = _parse_py(repo_dir / entry)
+    if tree is None:
+        return None
+    imported, defined, guarded, relative = False, False, False, False
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom):
+            relative = relative or node.level > 0
+            if any(a.name == "create_app" and a.asname in (None, "create_app") for a in node.names):
+                imported = True
+            if any((a.asname or a.name) in ("app", "application") for a in node.names):
+                return None
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in ("create_app", "app", "application"):
+            defined = True
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(t, ast.Name) and t.id in ("app", "application") for t in targets):
+                return None
+        elif (isinstance(node, ast.If) and isinstance(node.test, ast.Compare)
+              and isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__"):
+            guarded = True
+    if not (imported and guarded) or defined:
+        return None
+    if relative:
+        parts = Path(entry).with_suffix("").parts
+        if len(parts) < 2 or not all((repo_dir.joinpath(*parts[:i]) / "__init__.py").is_file()
+                                     for i in range(1, len(parts))):
+            return None
+        return f"python -m {'.'.join(parts)}"
+    if "--port" in text and "--host" in text:
+        return f"python {entry} --host 0.0.0.0 --port {port}"
+    return f"python {entry}"
+
+
 def _fastapi_app_target(repo_dir: Path, preferred: Optional[str],
                         pattern: re.Pattern = _FASTAPI_APP) -> Optional[tuple[str, str, Optional[str]]]:
     """Fix #117: FastAPI nesnesinin tanimlandigi dosya -> (entrypoint, 'modul:degisken', app_dir).
@@ -431,6 +470,11 @@ class LanguageAnalyzeMixin:
             else:
                 flask_entry = flask_entry or "app.py"
                 run_cmd = f"flask --app {flask_entry} run --host=0.0.0.0 --port={port}"
+                script_cmd = _flask_script_launch(repo_dir, flask_entry, port)
+                if script_cmd:
+                    run_cmd = script_cmd
+                    found_markers.append(f"Fix #171: {flask_entry} içe aktarılmış create_app ve __main__ koruması taşıyor; "
+                                         f"flask --app yerine betik komutu kullanıldı")
                 return StackInfo(
                     framework="flask",
                     is_standard=True,
