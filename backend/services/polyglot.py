@@ -1682,6 +1682,10 @@ def _dockerfile_cmds(repo_dir: Path, port: int) -> tuple:
 
 
 UNIX_ONLY_CRATES = ("jemalloc-sys", "tikv-jemalloc-sys", "jemallocator", "nix ", "libsystemd", "rocksdb")
+# Fix #175: yerel Windows derlemesinde sistem araci (NASM / Perl modulleri) isteyen kaynaktan derleyen crate'ler.
+# aredl-backend-v2: aws-lc-sys "NASM command not found"; mCaptcha: openssl-src (vendored) `perl Configure` basarisiz.
+# Yalniz Docker varken konteyner yoluna gecilir; Docker yoksa yerel yol eskisi gibi denenir.
+WINDOWS_TOOL_CRATES = ("aws-lc-sys", "openssl-src")
 
 
 def _needs_linux(repo_dir: Path, plan: dict) -> bool:
@@ -1690,7 +1694,9 @@ def _needs_linux(repo_dir: Path, plan: dict) -> bool:
         return False
     lock = repo_dir / "Cargo.lock"
     text = lock.read_text(encoding="utf-8", errors="ignore") if lock.exists() else ""
-    return any(f'name = "{c.strip()}"' in text for c in UNIX_ONLY_CRATES)
+    if any(f'name = "{c.strip()}"' in text for c in UNIX_ONLY_CRATES):
+        return True
+    return bool(shutil.which("docker")) and any(f'name = "{c}"' in text for c in WINDOWS_TOOL_CRATES)
 
 
 # Fix #128: depo .cargo/config.toml'u konteynerde bulunmayan bir baglayici/hedef isteyebilir.
