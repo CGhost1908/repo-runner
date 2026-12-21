@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.trials.classify import classify_log, superclass  # noqa: E402
+from tools.trials.classify import START_SUBCLASSES, classify_log, superclass  # noqa: E402
 from tools.trials.loop import stage_of  # noqa: E402
 
 DATA = ROOT / "docs" / "trial-runs"
@@ -39,7 +39,7 @@ def load(path: Path) -> list[dict]:
         if r.get("verdict") == "fail" and r.get("log_tail") is not None:
             r["stage"] = stage_of(r.get("statuses") or [], bool(r.get("timed_out")), r["log_tail"])
             cls = classify_log(r["log_tail"], r.get("stage"))
-            if r.get("timed_out") and cls in ("install_other", "start_other", "no_health_response"):
+            if r.get("timed_out") and cls in ("install_other", "no_health_response", *START_SUBCLASSES):
                 cls = f"timeout_{r.get('stage')}"
             r["class"] = cls
     return recs

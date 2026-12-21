@@ -66,10 +66,41 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
     ("server_error_5xx", r"ayakta ama isteklere HTTP 500|answers HTTP 500: application error"),
 ]]
 
+# Fix #170: "start" asamasinda PATTERNS'in hicbiri eslesmediyse bu alt kurallar sirayla denenir (ozelden genele).
+# Boylece eski sonuclar degismez: yalniz eskiden "start_other" olan kayitlar alt sinif ya da "start_unknown" olur.
+# Mevcut siniflarin adlari yeniden kullanilir (missing_env_or_secret, db_unreachable, ...); yeni ad yalniz gercek
+# kanit satiri bulunan davranislar icindir.
+START_PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE)) for c, p in [
+    ("posix_only", r"this stack needs WSL2|cannot continue in this shell"),
+    ("java_version_mismatch", r"RequireJavaVersion failed|which is not in the allowed range"),
+    ("php_version_mismatch", r"requires php [\^>=~]*[\d.]+ but your php version|requi\s*re a PHP version \"?>=? ?[\d.]+"),
+    ("ruby_version_mismatch", r"Ruby >= [\d.]+ is required"),
+    ("docker_unavailable", r"Could not find a valid Docker environment"),
+    ("env_network", r"Could not transfer artifact"),
+    ("missing_toolchain", r"git was not found in your PATH|syscall: 'spawn \w+'"),
+    ("hugo_template_error", r"error building site: render|html/template:[^\n]*no such template|execute of template failed"),
+    ("db_unreachable", r"Failed to connect to database|Failed to initialize database|failed to initialize database"
+                       r"|Access denied for user|Invalid DB Port|PG::ConnectionBad|Schema\\Builder::hasTable"
+                       r"|Application startup failed[\s\S]*(asyncpg|sqlalchemy)|(asyncpg|sqlalchemy)[\s\S]*Application startup failed"),
+    ("missing_env_or_secret", r"MissingEnvironmentVariable|(?-i:\b[A-Z][A-Z0-9_]{3,}: Required\b)|--[\w-]+ is required"
+                              r"|No signing secret|Configuration is invalid: (?-i:[A-Z_]+) |Could not load the default credentials"
+                              r"|You're missing the client_id and client_secret|(?-i:[A-Z][A-Z0-9_]{3,}) (must be|is required|is not set)"
+                              r"|must be exactly \d+ characters"),
+    ("missing_config_file", r"\.env: not found"),
+    ("asset_not_built", r"Failed to resolve entry for package|No known conditions for"),
+    ("wrong_entrypoint", r"Detected factory '[\w.]+'[^\n]*could not call it|Could not import '\w+'|is not a main package"
+                         r"|a bin target must be available|No module named [\w.]+\.__main__|No start script defined"
+                         r"|Başlatma komutu 0 koduyla bitti|start command exited with code 0|Unknown option `--[\w-]+`"
+                         r"|cannot call wasm-bindgen imported functions on non-wasm targets"),
+    ("build_failed", r"Found \d+ compilation error|fatal error LNK\d+"),
+    ("port_never_opened", r"portu yanıt vermedi|No response on :\d+ after"),
+]]
+START_SUBCLASSES = frozenset(c for c, _ in START_PATTERNS) | {"start_unknown"}
+
 GENERIC_BY_STAGE = {
     "detect": "detect_error",
     "install": "install_other",
-    "start": "start_other",
+    "start": "start_unknown",
     "health": "no_health_response",
 }
 
@@ -80,6 +111,10 @@ def classify_log(lines: list[str], stage: Optional[str]) -> str:
     for name, pattern in PATTERNS:
         if pattern.search(text):
             return name
+    if stage == "start":
+        for name, pattern in START_PATTERNS:
+            if pattern.search(text):
+                return name
     return GENERIC_BY_STAGE.get(stage or "", "unclassified")
 
 
@@ -88,6 +123,7 @@ def classify_log(lines: list[str], stage: Optional[str]) -> str:
 SUPERCLASS: dict[str, str] = {
     **{k: "ortam" for k in ("env_disk_full", "env_network", "clone_failed", "docker_unavailable", "oom",
                             "port_in_use", "missing_toolchain", "missing_system_lib", "posix_only")},
+    # Fix #170: alt siniflar (db_unreachable/missing_env_or_secret/posix_only mevcut gruplarinda kalir).,
     **{k: "insan_girdisi" for k in ("db_unreachable", "missing_env_or_secret", "companion_service_down",
                                     "integrity_check_failed", "needs_approval")},
 }
