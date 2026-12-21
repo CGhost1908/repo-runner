@@ -70,7 +70,7 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
 # Boylece eski sonuclar degismez: yalniz eskiden "start_other" olan kayitlar alt sinif ya da "start_unknown" olur.
 # Mevcut siniflarin adlari yeniden kullanilir (missing_env_or_secret, db_unreachable, ...); yeni ad yalniz gercek
 # kanit satiri bulunan davranislar icindir.
-START_PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE)) for c, p in [
+START_PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE | re.MULTILINE)) for c, p in [
     ("posix_only", r"this stack needs WSL2|cannot continue in this shell"),
     ("java_version_mismatch", r"RequireJavaVersion failed|which is not in the allowed range"),
     ("php_version_mismatch", r"requires php [\^>=~]*[\d.]+ but your php version|requi\s*re a PHP version \"?>=? ?[\d.]+"),
@@ -94,6 +94,16 @@ START_PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORE
                          r"|cannot call wasm-bindgen imported functions on non-wasm targets"),
     ("build_failed", r"Found \d+ compilation error|fatal error LNK\d+"),
     ("port_never_opened", r"portu yanıt vermedi|No response on :\d+ after"),
+    # Fix #184: start_unknown ikinci alt siniflandirma. Hepsi sona eklendi; yukaridaki kurallarin sonucu degismez.
+    # Her desen en az bir gercek log_tail satirindan turetildi (tests/test_classify_start_unknown_fix184.py).
+    ("asset_not_built", r"panic: open [^\n]*[/\\]dist[/\\][^\n]*: no such file or directory"),
+    ("companion_service_down", r"Dalli::RingError|dial tcp \[::1\]:\d+: connect: connection refused"),
+    ("db_unreachable", r"UnknownHostException: (mariadb|mysql|postgres(ql)?|mongo(db)?|redis|db)\b"),
+    ("missing_env_or_secret", r"key not found: \"(?-i:[A-Z][A-Z0-9_]{2,})\" \(KeyError\)|Unable to detect a Project Id"),
+    ("missing_system_lib", r"cannot open shared object file"),
+    ("docker_unavailable", r"Connection to the Docker daemon at"),
+    ("missing_toolchain", r"Executable not found in \$PATH"),
+    ("cli_not_server", r"^Usage: \S+ \[flags\]"),
 ]]
 START_SUBCLASSES = frozenset(c for c, _ in START_PATTERNS) | {"start_unknown"}
 

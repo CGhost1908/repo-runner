@@ -43,7 +43,8 @@ def test_sveltekit_unknown_option_goes_to_wrong_entrypoint():  # sveltekit-i18n/
 
 def test_manyfold_and_pipes_start_unknown():
     assert classify_log(["Bundler::GemfileNotFound", "Could not open library 'assimp'"], "start") == "start_unknown"
-    assert classify_log(["Dalli::RingError: No server available"], "start") == "start_unknown"
+    # Fix #184: Dalli::RingError artik companion_service_down (memcached eslik servisi yok)
+    assert classify_log(["Dalli::RingError: No server available"], "start") == "companion_service_down"
 
 
 def test_other_classes_unaffected_in_start_stage():
