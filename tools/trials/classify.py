@@ -97,6 +97,11 @@ START_PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORE
 ]]
 START_SUBCLASSES = frozenset(c for c, _ in START_PATTERNS) | {"start_unknown"}
 
+# Fix #181b: bu siniflarin desenleri yalniz kurulum ciktisinda anlamlidir. Baska asamada (start/health) ayni metin
+# (ELIFECYCLE sonrasi ERR_PNPM, NiceGUI "ready" satiri yanindaki wheel gurultusu vb.) yanlis sinif uretiyordu.
+# Asama bilinmiyorsa (None) eski davranis korunur.
+INSTALL_ONLY = frozenset({"pip_build_failed", "install_failed"})
+
 GENERIC_BY_STAGE = {
     "detect": "detect_error",
     "install": "install_other",
@@ -109,6 +114,8 @@ def classify_log(lines: list[str], stage: Optional[str]) -> str:
     """Gunluk satirlarindan sinif. Son satirlar once taranir: en son hata kok nedene en yakindir."""
     text = "\n".join(lines[-250:])
     for name, pattern in PATTERNS:
+        if name in INSTALL_ONLY and stage is not None and stage != "install":
+            continue
         if pattern.search(text):
             return name
     if stage == "start":
