@@ -56,12 +56,37 @@ def shell_refusal_message(chars: list[str]) -> str:
 # yerine bu sureden sonra saglik kontrolu biter. 502/503/504 baslangic/vekil durumlari oldugundan sayilmaz.
 SERVER_ERROR_GRACE_S = 120.0
 
+# Fix #172: yalniz https sunan gelistirme sunuculari (vite `server.https`, `Local: https://localhost:8301/`) http
+# sagligina yanit vermez; uygulamanin KENDI log satirinda bildirdigi yerel https adresi bu kume ile saglik
+# kontrolune iletilir. Port yalniz bu kesin log satirindan gelir, tahmin edilmez.
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_LOCAL_HOSTS = frozenset(("127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0", "[::]"))
+_HTTPS_LOG_RE = re.compile(r"https://(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|\[::\]):(\d{2,5})\b", re.IGNORECASE)
+
+
+def https_ports_from_log_line(line: str) -> set[int]:
+    """Log satirindaki yerel `https://host:PORT` adreslerinin portlari (uzak ana makineler yok sayilir)."""
+    text = _ANSI_RE.sub("", line or "")
+    # vite `https://localhost:[1m8301[22m/` gibi renk kodlari porta girebilir: kodlar silindikten sonra eslenir
+    return {int(m.group(2)) for m in _HTTPS_LOG_RE.finditer(text) if 1 <= int(m.group(2)) <= 65535}
+
+
+def tls_verify_for_host(host: str) -> bool:
+    """https saglik kontrolunde sertifika dogrulamasi yapilsin mi?
+
+    GUVENLIK: dogrulama YALNIZ yerel adreslerde (127.0.0.1, ::1, localhost, 0.0.0.0) atlanir; gelistirme
+    sunuculari kendinden imzali sertifika (vite basicSsl/mkcert) kullanir ve bu uclar kendi makinemizdir.
+    Uzak bir ana makine icin her zaman True doner: dogrulama asla atlanmaz.
+    """
+    return (host or "").strip().lower() not in _LOCAL_HOSTS
+
 
 class ProcessRunner:
     def __init__(self):
         self._processes: dict[str, subprocess.Popen] = {}
         self._pid_details_cache: dict[int, dict] = {}
         self._containers: dict[str, list[str]] = {}  # run key -> docker containers to remove on stop
+        self._https_ports: dict[str, set[int]] = {}  # Fix #172: run key -> uygulamanin log'da bildirdigi yerel https portlari
         self._server_errors: dict[str, int] = {}  # Fix #131: run key -> sunucunun israrla dondurdugu HTTP 5xx
         self._started: dict[str, tuple[Path, float]] = {}  # Fix #139: run key -> (cwd, baslangic zamani)
 
@@ -391,9 +416,13 @@ class ProcessRunner:
         self._processes[run_id] = process
         self._started[run_id] = (Path(cwd), time.time() - 1.0)
 
+        self._https_ports.pop(run_id, None)
         if log_cb and process.stdout:
             def _stream_output():
                 for line in iter(process.stdout.readline, ""):
+                    found = https_ports_from_log_line(line)
+                    if found:
+                        self._https_ports.setdefault(run_id, set()).update(found)
                     log_cb(line.rstrip())
                 if process.stdout:
                     process.stdout.close()
@@ -457,6 +486,13 @@ class ProcessRunner:
 
     async def check_health(self, port: int, timeout_seconds: float = 5.0, run_id: Optional[str] = None) -> bool:
         urls = [f"http://127.0.0.1:{port}", f"http://localhost:{port}"]
+        # Fix #172: uygulama bu portu https olarak bildirdiyse (log satiri) yerel https adresleri de denenir;
+        # bildirmeyen projelerde url listesi ve davranis birebir ayni kalir.
+        https_urls = (
+            [f"https://127.0.0.1:{port}", f"https://localhost:{port}"]
+            if run_id and port in self._https_ports.get(run_id, ())
+            else []
+        )
         loop = asyncio.get_running_loop()
         start_time = loop.time()
 
@@ -487,6 +523,20 @@ class ProcessRunner:
                                 break
                         else:
                             first_500 = None
+                    except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError):
+                        pass
+                for url in https_urls:
+                    # tls_verify_for_host: sertifika dogrulamasi yalniz yerel adreste atlanir (asla uzakta)
+                    host = url.split("://", 1)[1].rsplit(":", 1)[0]
+                    try:
+                        async with httpx.AsyncClient(verify=tls_verify_for_host(host)) as tls_client:
+                            res = await tls_client.get(url, timeout=0.5)
+                        last_status = res.status_code
+                        if 200 <= res.status_code < 500:
+                            if run_id and run_id in self._processes:
+                                if self._processes[run_id].poll() is not None:
+                                    return False
+                            return True
                     except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError):
                         pass
                 if first_500 is not None and loop.time() - first_500 >= SERVER_ERROR_GRACE_S:
