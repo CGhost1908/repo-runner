@@ -22,7 +22,7 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
                        r"|Command \"[\w:-]+\" not found"),
     ("node_engine_mismatch", r"Unsupported engine|engine \"node\" is incompatible|requires? (a )?node(\.js)? (version )?[>=^~]"
                              r"|The engine \"node\""),
-    ("npm_peer_conflict", r"ERESOLVE|peer dep(endency)? conflict|Conflicting peer dependency"),
+    ("npm_peer_conflict", r"(?-i:\bERESOLVE\b)|peer dep(endency)? conflict|Conflicting peer dependency"),
     ("python_version_mismatch", r"requires a different Python|Requires-Python|python_requires|"
                                 r"is not supported on this version of Python|No matching distribution found for python"),
     ("pip_build_failed", r"Failed building wheel|subprocess-exited-with-error|error: Microsoft Visual C\+\+"
