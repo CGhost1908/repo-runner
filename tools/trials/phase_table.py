@@ -54,6 +54,13 @@ RULES: list[tuple[str, str, list[str]]] = [
     # #186: 3184048 gövdesindeki kanıt repoları (101249b taraması aynı dört repoyu aday gösterdi).
     ("#186", "3184048", ["Authkestra/authkestra", "rim-platform/rim-server", "rari-build/rari",
                          "hrishikeshdkakkad/fluidbox"]),
+    # #187-#192: docs/repo-trials/2026-12-22.md "Yeniden kuyruğa alınanlar" / kuyruğa eklenen repolar.
+    ("#187", "fca6aa1", ["joke/spring-factory", "joinfaces/joinfaces", "kromatv/kroma",
+                         "letsrevel/revel-backend", "lobsters/lobsters",
+                         "liberusoftware/project-real-estate-laravel-php-filament", "liaotxcn/Weave"]),
+    ("#188", "02863d4", ["metaflop/metaflop-www", "myokoym/aozorasearch"]),
+    ("#189", "185841c", ["openwaka/openwaka", "opennavo/OpenNavo", "analogjs/analog"]),
+    ("#192", "c3a2e8e", ["rari-build/rari", "qarax/qarax"]),
 ]
 
 

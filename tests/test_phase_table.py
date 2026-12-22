@@ -187,3 +187,30 @@ def test_main_backend_started_uses_git_log_only(tmp_path, monkeypatch, capsys):
                            "--backend-started", "1970-01-01T00:02:40+00:00"])
     assert rc == 0 and set(calls) <= {"show", "log"}
     assert "| kural etkin miydi |" in capsys.readouterr().out
+
+
+# --- #187/#188/#189/#192 eslemeleri (gercek RULES tablosu) ---
+def test_real_rules_cover_second_round_fixes():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#187"][0] == "fca6aa1" and "joinfaces/joinfaces" in rules["#187"][1]
+    assert len(rules["#187"][1]) == 7
+    assert rules["#188"] == ("02863d4", ["metaflop/metaflop-www", "myokoym/aozorasearch"])
+    assert rules["#189"] == ("185841c", ["openwaka/openwaka", "opennavo/OpenNavo", "analogjs/analog"])
+    assert rules["#192"] == ("c3a2e8e", ["rari-build/rari", "qarax/qarax"])
+    # tek tek tekil: ayni Fix iki kez yok, ayni (Fix, repo) cifti tekrar etmiyor
+    pairs = [(f, r.lower()) for f, _, repos in phase_table.RULES for r in repos]
+    assert len(pairs) == len(set(pairs))
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_new_rules_appear_with_backend_started_column(tmp_path, monkeypatch):
+    res, q, lo = setup(tmp_path)
+    monkeypatch.setattr(phase_table, "git", fake_git_factory([]))
+    # o/ok kaydi (at=120) ve hic kaydi olmayan repolar: gercek RULES, sahte commit zamani 150
+    d = phase_table.build(res, q, lo, "BASE", "BASE^", resolve=lambda c: c, backend_started=160.0,
+                          commit_time=lambda c: 150.0)
+    fixes = {r["fix"] for r in d["rules"]}
+    assert {"#187", "#188", "#189", "#192"} <= fixes
+    assert all(r["active"] == "kayıt yok" for r in d["rules"] if r["fix"] in ("#188", "#189", "#192"))
+    out = phase_table.render(d, "BASE", "BASE^")
+    assert "| #192 | c3a2e8e | qarax/qarax |" in out and "| kural etkin miydi |" in out
