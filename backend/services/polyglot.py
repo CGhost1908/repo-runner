@@ -827,6 +827,11 @@ def _ruby_gem_library_reason(repo_dir: Path) -> Optional[str]:
 # install-php-extensions betigiyle kurulur (yeniden uretilebilirlik icin 'latest' degil).
 PHP_EXT_INSTALLER = ("https://github.com/mlocati/docker-php-extension-installer/releases/download/2.13.4/"
                      "install-php-extensions")
+# Fix #210: resmi php:X-cli (Debian) imajinda git ve unzip yok; composer post-install betigi (`git config ...`,
+# RAWeb: cikis 127) ve kaynaktan indirme (project-real-estate: "git was not found") dusuyor. Yalniz konteynerde,
+# composer'dan once kurulur; apt hatasi uyari yazar, kuruluma devam edilir. Cift tirnak/dolar yok (sh -c "...").
+PHP_GIT_PRELUDE = ("(apt-get update && apt-get install -y --no-install-recommends git unzip"
+                   " || echo 'UYARI: git/unzip kurulamadi, kuruluma devam ediliyor')")
 # php:8.x-cli imajinda derlenmis gelen eklentiler (php -m)
 _PHP_BUILTIN_EXTS = frozenset({
     "core", "ctype", "curl", "date", "dom", "fileinfo", "filter", "hash", "iconv", "json", "libxml", "mbstring",
@@ -1801,7 +1806,8 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         exts = _php_missing_exts(repo_dir) if install else []
         if exts:  # Fix #146
             image = _php_image(repo_dir)
-            install = (f"curl -sSLf -o /usr/local/bin/install-php-extensions {PHP_EXT_INSTALLER} && "
+            install = (f"{PHP_GIT_PRELUDE} && "  # Fix #210
+                       f"curl -sSLf -o /usr/local/bin/install-php-extensions {PHP_EXT_INSTALLER} && "
                        f"chmod +x /usr/local/bin/install-php-extensions && "
                        f"install-php-extensions {' '.join(exts)} @composer && {install}")
             return dict(framework="php", tool="php", image=image, install=install, run=run,
