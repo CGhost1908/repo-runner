@@ -4,6 +4,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 from backend.config import Settings
@@ -67,6 +68,24 @@ def _disk_error_detail(stderr: str, limit: int = 200) -> str:
 
 # Fix #101: mark incomplete clones (e.g. checkout failed or timeout) so they are not reused
 INCOMPLETE_CLONE_MARKER = ".repo-runner-clone-incomplete"
+
+
+# Fix #187: transient network errors (DNS/connection) get a bounded clone retry; permanent errors never do
+CLONE_RETRY_MAX = 2  # retries after the first attempt
+CLONE_RETRY_DELAY_S = 5  # fixed wait between attempts
+_TRANSIENT_CLONE_SIGNATURES = ("could not resolve host", "connection reset", "connection timed out", "timed out",
+                               "rpc failed", "early eof")
+_PERMANENT_CLONE_SIGNATURES = ("404", "repository not found", "authentication failed", "could not read username",
+                               "terminal prompts disabled")
+
+
+def _is_transient_clone_error(stderr: str) -> bool:
+    low = (stderr or "").lower()
+    if any(m in low for m in _PERMANENT_CLONE_SIGNATURES):
+        return False
+    if any(m in low for m in _TRANSIENT_CLONE_SIGNATURES):
+        return True
+    return "failed to connect" in low and "port 443" in low
 
 
 def _is_usable_clone(d: Path) -> bool:
@@ -229,13 +248,25 @@ class RepoManager:
         # repodaki satir sonlariyla alinir: -c yeni deponun ayarina, GIT_CONFIG_* alt modul klonlarina da uygulanir.
         cmd = ["git", "clone", "-c", "core.autocrlf=false", "--depth", "1", "--recurse-submodules",
                "--shallow-submodules", repo_url, str(target_dir)]
-        try:
-            # Fix #169: git UTF-8 yazar; yerel kod sayfasi (cp1252) okuyamazsa stderr None kaliyordu
-            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                    check=False, timeout=_GIT_CLONE_TIMEOUT, stdin=subprocess.DEVNULL, env=clone_env())
-        except subprocess.TimeoutExpired:
-            _mark_incomplete_clone(target_dir)
-            raise RuntimeError(f"Git clone timed out after {_GIT_CLONE_TIMEOUT}s") from None
+        attempt = 0
+        while True:
+            try:
+                # Fix #169: git UTF-8 yazar; yerel kod sayfasi (cp1252) okuyamazsa stderr None kaliyordu
+                result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                        check=False, timeout=_GIT_CLONE_TIMEOUT, stdin=subprocess.DEVNULL,
+                                        env=clone_env())
+            except subprocess.TimeoutExpired:
+                _mark_incomplete_clone(target_dir)
+                raise RuntimeError(f"Git clone timed out after {_GIT_CLONE_TIMEOUT}s") from None
+            # Fix #187: retry only transient network failures, after removing the half clone (Fix #101 cleanup)
+            if (result.returncode != 0 and attempt < CLONE_RETRY_MAX
+                    and _is_transient_clone_error(result.stderr or "")):
+                attempt += 1
+                _rmtree_readonly_safe(target_dir)
+                time.sleep(CLONE_RETRY_DELAY_S)
+                target_dir.mkdir(parents=True, exist_ok=True)
+                continue
+            break
         if result.returncode != 0:
             _mark_incomplete_clone(target_dir)
             stderr = result.stderr or ""
