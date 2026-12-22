@@ -1905,6 +1905,39 @@ _GO_NON_APP_DIRS = {"example", "examples", "_examples", "test", "tests", "testda
 _GO_MAX_FILES = 3000
 
 
+def _rust_virtual_workspace_library_reason(repo_dir: Path, root: dict) -> Optional[str]:
+    """Fix #198: kok [package] yok (sanal workspace) ve hicbir uyede binary hedefi yoksa `cargo run` "a bin target must
+    be available" ile duser (actix/actix-extras, Authkestra/authkestra). En az bir uye kutuphane hedefi (src/lib.rs
+    ya da [lib]) gostermeli; uye cozulemezse ya da herhangi bir uyede binary varsa karar verilmez."""
+    ws = root.get("workspace") if root else None
+    if not isinstance(ws, dict):
+        return None
+    seen = libs = 0
+    for pattern in ws.get("members") or []:
+        if not isinstance(pattern, str):
+            return None
+        try:
+            dirs = sorted(repo_dir.glob(pattern))
+        except (ValueError, NotImplementedError):
+            return None
+        for d in dirs:
+            if not (d / "Cargo.toml").is_file():
+                continue
+            m = _toml(d / "Cargo.toml")
+            if not m:
+                return None
+            try:
+                if _crate_bins(d, m):
+                    return None
+            except (OSError, TypeError, AttributeError):
+                return None
+            seen += 1
+            libs += isinstance(m.get("lib"), dict) or (d / "src" / "lib.rs").is_file()
+    if not seen or not libs:
+        return None
+    return f"Fix #198: Rust kütüphane çalışma alanı ({seen} üye, hiçbirinde binary hedefi yok)"
+
+
 def _rust_library_reason(repo_dir: Path) -> Optional[str]:
     """Fix #125: kok [package] binary uretmiyor (yalniz src/lib.rs) ve hicbir uye binary'si web catisina bagli
     degilse repo bir Rust kutuphanesidir (Arthurdw/rovo: axum eklentisi; tek binary rovo-lsp editor sunucusu).
@@ -1912,7 +1945,7 @@ def _rust_library_reason(repo_dir: Path) -> Optional[str]:
     root = _toml(repo_dir / "Cargo.toml")
     pkg = root.get("package") if root else None
     if not pkg:
-        return None
+        return _rust_virtual_workspace_library_reason(repo_dir, root)
     has_lib = isinstance(root.get("lib"), dict) or (repo_dir / "src" / "lib.rs").is_file()
     if not has_lib:  # olumlu kanit: kutuphane hedefi gorulmeden karar verilmez
         return None
