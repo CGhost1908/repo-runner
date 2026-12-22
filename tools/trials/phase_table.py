@@ -75,6 +75,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#196", "f01b3ac", ["xichan96/dinotty", "MateoCerquetella/agentum"]),
     ("#197", "3d97222", ["entur/anshar", "geoserver/geoserver-cloud"]),
     ("#198", "41ae84a", ["Authkestra/authkestra", "actix/actix-extras"]),
+    ("#207", "0211c36", ["OpenDominion/OpenDominion", "RetroAchievements/RAWeb"]),
 ]
 
 
