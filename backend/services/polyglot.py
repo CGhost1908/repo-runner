@@ -1657,6 +1657,23 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
 # ortamla calisir. Yerel yolda kurulum ayri surecte oldugundan farkli profil ortami her seyi yeniden derletir.
 RUST_LEAN_ENV = ("CARGO_PROFILE_DEV_DEBUG=0", "CARGO_INCREMENTAL=0")
 
+# Fix #186: buyuk bagimlilik agaci konteynerde cok sayida rustc'yi ayni anda calistirinca Docker Desktop bellek sinirini
+# asar: "failed to write ... rmeta/rlib: Cannot allocate memory (os error 12)" (Authkestra 4 kayit, rim-server,
+# rari, fluidbox; hepsi rust_docker). Cargo.lock'ta bu kadar ya da daha cok paket varsa paralel is sayisi sinirlanir;
+# kucuk projelerin komutu degismez. Yalniz Docker yolu (yerel yolda kurulum ayri surectedir).
+RUST_LOW_MEM_JOBS_ENV = "CARGO_BUILD_JOBS=2"
+RUST_LOW_MEM_MIN_PACKAGES = 300
+
+
+def _rust_low_mem_env(repo_dir: Path) -> tuple:
+    lock = repo_dir / "Cargo.lock"
+    if not lock.is_file():
+        return ()
+    text = lock.read_text(encoding="utf-8", errors="ignore")
+    if len(re.findall(r"^\[\[package\]\]", text, re.MULTILINE)) >= RUST_LOW_MEM_MIN_PACKAGES:
+        return (RUST_LOW_MEM_JOBS_ENV,)
+    return ()
+
 
 def _containerize(repo_dir: Path, port: int, image: str, install: Optional[str], run: str,
                   extra_env: tuple = (), app_port: Optional[int] = None, pre: str = "",
@@ -1959,6 +1976,7 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         if plan["framework"] == "rust":
             cargo_env, cargo_notes = _cargo_config_overrides(repo_dir)
             extra_env = tuple(extra_env) + cargo_env + RUST_LEAN_ENV
+            extra_env = extra_env + _rust_low_mem_env(repo_dir)  # Fix #186
             found_markers = list(found_markers) + cargo_notes
         run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"], extra_env,
                             app_port=plan.get("health_port"), pre=plan.get("docker_pre") or "",
