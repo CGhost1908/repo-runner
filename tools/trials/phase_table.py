@@ -77,6 +77,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#198", "41ae84a", ["Authkestra/authkestra", "actix/actix-extras"]),
     ("#207", "0211c36", ["OpenDominion/OpenDominion", "RetroAchievements/RAWeb"]),
     ("#209", "baf6da4", ["jgthms/css-reference", "jgthms/html-reference"]),
+    ("#210", "02166f5", ["RetroAchievements/RAWeb", "liberusoftware/project-real-estate-laravel-php-filament"]),
 ]
 
 
