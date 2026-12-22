@@ -94,6 +94,42 @@ def _script_tool(script: str) -> Optional[str]:
     return None
 
 
+_WATCH_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||;|&|\|)\s*")
+_WATCH_WRAPPERS = {"cross-env", "dotenv", "env", "npx", "pnpm", "exec", "yarn", "bunx", "dlx", "--"}
+_WATCH_ALWAYS = {"tsup", "tsdown", "unbuild"}  # derleyici/paketleyici; sunucu baslatmaz
+_WATCH_WITH_FLAG = {"tsc", "rollup", "esbuild", "swc", "babel", "vite-build"}
+_WATCH_PREP = {"rimraf", "rm", "del", "del-cli", "shx", "mkdirp", "cpy", "copyfiles", "cp", "echo", "clean"}
+_WATCH_SERVES = ("--onsuccess", "--on-success", "--serve", "--servedir")
+
+
+def _watch_segment_kind(seg: str) -> str:
+    """'watch' (sunucusuz derleyici watch), 'prep' (zararsiz hazirlik) ya da 'other'."""
+    toks = [t for t in seg.split() if t and not ("=" in t and not t.startswith("-")) and t not in _WATCH_WRAPPERS]
+    if not toks:
+        return "prep"
+    tool = re.sub(r"\.(?:cmd|exe)$", "", toks[0].replace("\\", "/").rsplit("/", 1)[-1].lower())
+    rest = [t.strip("\"'").lower() for t in toks[1:]]
+    if any(t.split("=")[0] in _WATCH_SERVES for t in rest):
+        return "other"
+    if tool in _WATCH_PREP:
+        return "prep"
+    if tool in _WATCH_ALWAYS:
+        return "watch"
+    has_watch = any(t == "-w" or t.startswith("--watch") for t in rest)
+    if tool == "vite":
+        sub = next((t for t in rest if not t.startswith("-")), "")
+        return "watch" if sub == "build" else "other"
+    return "watch" if tool in _WATCH_WITH_FLAG and has_watch else "other"
+
+
+def _is_watch_build_script(script: str) -> bool:
+    """Fix #195: betik yalniz sunucu baslatmayan derleyici/paketleyici watch'u mu (vite build --watch, tsup, tsdown,
+    unbuild, rollup -w, tsc -w, esbuild --watch)? Bu betige --host/--port eklemek 'unknown option' ile dusurur
+    (otusoa/lism-ui-vue, sveltekit-i18n/lib, vivliostyle/vivliostyle-cli). vite/next/nuxt dev gibi sunuculara dokunmaz."""
+    kinds = [_watch_segment_kind(s) for s in _WATCH_SPLIT_RE.split(script or "") if s.strip()]
+    return "watch" in kinds and "other" not in kinds
+
+
 _ORCHESTRATORS = ("turbo", "nx", "lerna", "concurrently", "npm-run-all", "run-p", "run-s")
 _NPM_SCRIPT_CMD = re.compile(r"^(?:PORT=\S+\s+)?npm (?:run ([\w:.-]+)|(start))\b(?: -- (.*))?$")
 
@@ -772,6 +808,10 @@ class NodeInspectMixin:
 
         raw_scripts = data.get("scripts")
         scripts = {k: v for k, v in raw_scripts.items() if isinstance(v, str)} if isinstance(raw_scripts, dict) else {}
+        # Fix #195: sunucu baslatmayan derleyici watch betikleri (dev/start/serve) calistirma adayi sayilmaz;
+        # gercek sunucu betigi kalmazsa komutsuz yola dusulur (kutuphane/CLI ise detector.py out_of_scope yapar).
+        scripts = {k: v for k, v in scripts.items()
+                   if not (k in ("dev", "start", "serve") and _is_watch_build_script(v))}
         pkg_dir = pkg_path.parent
         deps = {}
         if isinstance(data.get("dependencies"), dict):
