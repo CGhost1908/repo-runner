@@ -1173,6 +1173,86 @@ _JAVA_BUILD_FILES = (".gradle", ".kts", ".xml")
 _JAVA_MAX_FILES = 400
 
 
+_POM_PROPS_BLOCK = re.compile(r"<properties>(.*?)</properties>", re.DOTALL)
+_POM_PROP = re.compile(r"<([\w.\-]+)>\s*([^<>]*?)\s*</\1>")
+_POM_PLACEHOLDER = re.compile(r"\$\{([^}]+)\}")
+_POM_PARENT = re.compile(r"<parent>(.*?)</parent>", re.DOTALL)
+_ENFORCER_BLOCK = re.compile(r"<requireJavaVersion>(.*?)</requireJavaVersion>", re.DOTALL)
+_ENFORCER_VERSION = re.compile(r"<version>\s*(.*?)\s*</version>", re.DOTALL)
+_ENFORCER_FLOOR = re.compile(r"^[\[(]?\s*(?:1\.)?(\d+)")
+_PARENT_MAX_DEPTH = 3
+_PARENT_SKIP_GROUPS = ("org.springframework.boot",)
+
+
+def _pom_tag(block: str, tag: str) -> str:
+    m = re.search(rf"<{tag}>\s*([^<>]*?)\s*</{tag}>", block)
+    return m.group(1) if m else ""
+
+
+def _fetch_parent_pom(group: str, artifact: str, version: str) -> str:
+    """Fix #197: depoda olmayan parent POM'u Maven Central'dan oku (kisa zaman asimi; hata '' doner)."""
+    try:
+        from urllib.request import urlopen
+        url = (f"https://repo1.maven.org/maven2/{group.replace('.', '/')}/{artifact}/{version}/"
+               f"{artifact}-{version}.pom")
+        with urlopen(url, timeout=4) as resp:  # noqa: S310 (sabit https adresi)
+            return resp.read().decode("utf-8", errors="ignore")
+    except Exception:
+        return ""
+
+
+def _pom_props(text: str) -> dict[str, str]:
+    props: dict[str, str] = {}
+    for block in _POM_PROPS_BLOCK.findall(text):
+        props.update({k: v for k, v in _POM_PROP.findall(block)})
+    return props
+
+
+def _enforcer_floors(text: str, props: dict[str, str]) -> list[int]:
+    """Fix #197: requireJavaVersion `<version>` degeri `${java.sdk.version}` gibi ozellik olabilir; coz."""
+    floors: list[int] = []
+    for block in _ENFORCER_BLOCK.findall(text):
+        m = _ENFORCER_VERSION.search(block)
+        if not m:
+            continue
+        value = m.group(1)
+        for _ in range(3):
+            value = _POM_PLACEHOLDER.sub(lambda g: props.get(g.group(1), g.group(0)), value)
+        floor = _ENFORCER_FLOOR.match(value)
+        if floor and 5 <= int(floor.group(1)) <= 40:
+            floors.append(int(floor.group(1)))
+    return floors
+
+
+def _parent_enforcer_floors(texts: list[str], props: dict[str, str]) -> list[int]:
+    """Fix #197: depoda bulunmayan parent POM zincirindeki requireJavaVersion alt siniri (anshar -> entur superpom).
+
+    Yalniz enforcer kuralindan alinir; parent'in java.version/release degeri imaji degistirmez (Spring Boot
+    parent'i atlanir), boylece parent'i olan diger projelerin komutu ayni kalir.
+    """
+    own = {_pom_tag(_POM_PARENT.sub("", t), "artifactId") for t in texts}
+    floors: list[int] = []
+    seen: set[tuple] = set()
+    queue = [(t, 0) for t in texts]
+    while queue:
+        text, depth = queue.pop(0)
+        m = _POM_PARENT.search(text)
+        if not m or depth >= _PARENT_MAX_DEPTH:
+            continue
+        g, a, v = (_pom_tag(m.group(1), t) for t in ("groupId", "artifactId", "version"))
+        key = (g, a, v)
+        if not (g and a and v) or "$" in v or a in own or key in seen or g.startswith(_PARENT_SKIP_GROUPS):
+            continue
+        seen.add(key)
+        parent = _fetch_parent_pom(g, a, v)
+        if not parent:
+            continue
+        props = {**_pom_props(parent), **props}
+        floors += _enforcer_floors(parent, props)
+        queue.append((parent, depth + 1))
+    return floors
+
+
 def _java_version(repo_dir: Path) -> Optional[int]:
     """Fix #116: build dosyalarinda sabitlenen en yuksek Java surumu (toolchain, Compatibility, pom ozellikleri).
 
@@ -1180,6 +1260,7 @@ def _java_version(repo_dir: Path) -> Optional[int]:
     tanimlanir; bu yuzden budamali tarama ile tum build dosyalarina bakilir.
     """
     found: list[int] = []
+    poms: list[str] = []
     for path in iter_repo_files(repo_dir, _JAVA_BUILD_FILES, max_files=_JAVA_MAX_FILES):
         if path.suffix == ".xml" and path.name != "pom.xml":
             continue
@@ -1190,6 +1271,18 @@ def _java_version(repo_dir: Path) -> Optional[int]:
             found += [int(m) for m in pattern.findall(text) if 5 <= int(m) <= 40]
         if path.name == "pom.xml":
             found += [int(m) for m in _JAVA_ENFORCER.findall(text) if 5 <= int(m) <= 40]
+            poms.append(text)
+    if any("<requireJavaVersion>" in t for t in poms):
+        props: dict[str, str] = {}
+        for t in poms:
+            props.update(_pom_props(t))
+        for t in poms:
+            found += _enforcer_floors(t, props)
+    if poms and not found and any("<parent>" in t for t in poms):
+        props = {}
+        for t in poms:
+            props.update(_pom_props(t))
+        found += _parent_enforcer_floors(poms, props)
     return max(found) if found else None
 
 
