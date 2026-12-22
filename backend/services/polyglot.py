@@ -1165,6 +1165,9 @@ _JAVA_PINS = [re.compile(p) for p in (
     r"(?:source|target)Compatibility\s*=\s*(?:JavaVersion\.VERSION_(?:1_)?|['\"](?:1\.)?)(\d+)",
     r"<(?:java\.version|maven\.compiler\.release|maven\.compiler\.source|release)>\s*(?:1\.)?(\d+)\s*<",
 )]
+# Fix #185: maven-enforcer requireJavaVersion alt siniri (ornek `[25,)` ya da `25`); ust sinirli `(,25)` sayilmaz.
+_JAVA_ENFORCER = re.compile(
+    r"<requireJavaVersion>.*?<version>\s*[\[(]?\s*(?:1\.)?(\d+)(?:\.[\d.]*)?\s*[,<\]\)]?", re.DOTALL)
 _JAVA_LTS = (8, 11, 17, 21, 25)
 _JAVA_BUILD_FILES = (".gradle", ".kts", ".xml")
 _JAVA_MAX_FILES = 400
@@ -1185,6 +1188,8 @@ def _java_version(repo_dir: Path) -> Optional[int]:
         text = path.read_text(encoding="utf-8", errors="ignore")
         for pattern in _JAVA_PINS:
             found += [int(m) for m in pattern.findall(text) if 5 <= int(m) <= 40]
+        if path.name == "pom.xml":
+            found += [int(m) for m in _JAVA_ENFORCER.findall(text) if 5 <= int(m) <= 40]
     return max(found) if found else None
 
 
