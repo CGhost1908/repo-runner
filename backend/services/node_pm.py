@@ -143,6 +143,62 @@ NODE_BY_YEAR = {2017: 8, 2018: 10, 2019: 12, 2020: 14, 2021: 16, 2022: 16, 2023:
 CONTAINERIZE_BEHIND_MAJORS = 8  # natively newer Node than this breaks old toolchains (node-sass, ts-node loaders)
 
 
+# Fix #209: newest Node major whose prebuilt binding exists, per node-sass release floor (node-sass README
+# "Node support policy"). Lookup uses the LOWEST version the declared range allows, so npm resolving anything
+# newer inside the range can only support the same Node or newer. Versions below 3.0 are not mapped.
+NODE_SASS_MAX_NODE = (
+    ((3, 0, 0), 5), ((3, 8, 0), 6), ((4, 0, 0), 6), ((4, 5, 3), 8), ((4, 9, 0), 10), ((4, 10, 0), 11),
+    ((4, 12, 0), 12), ((4, 13, 0), 13), ((4, 14, 0), 14), ((5, 0, 0), 15), ((6, 0, 0), 16), ((7, 0, 0), 17),
+    ((8, 0, 0), 18), ((9, 0, 0), 20),
+)
+_NODE_SASS_SPEC = re.compile(r"^\s*[\^~=v]*\s*(\d+)\.(\d+)(?:\.(\d+))?(?:[-+][\w.-]+)?\s*$")
+
+
+def node_sass_max_node(pkg_dir: Path) -> int | None:
+    """Fix #209: highest Node major node-sass in package.json ships a binding for; None if absent/unmapped.
+
+    Only plain exact / ^ / ~ specs are read; ranges (>=, ||, *, latest, git/npm: aliases) stay unmapped.
+    """
+    try:
+        data = json.loads((pkg_dir / "package.json").read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    for section in ("dependencies", "devDependencies", "optionalDependencies"):
+        deps = data.get(section)
+        spec = deps.get("node-sass") if isinstance(deps, dict) else None
+        m = _NODE_SASS_SPEC.match(spec) if isinstance(spec, str) else None
+        if m:
+            ver = (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+            best = None
+            for floor, node in NODE_SASS_MAX_NODE:
+                if ver >= floor:
+                    best = node
+            return best
+    return None
+
+
+def node_sass_container_major(pkg_dir: Path, native: int | None) -> int | None:
+    """Fix #209: Node major to containerize with when local Node is newer than node-sass supports, else None."""
+    top = node_sass_max_node(pkg_dir)
+    if top is not None and native is not None and native > top:
+        return top
+    return None
+
+
+def docker_node_tag_exists(tag: str) -> bool:
+    """Fix #209: read-only `docker manifest inspect node:<tag>` (no pull, no container); any failure -> False."""
+    import subprocess
+    if not shutil.which("docker"):
+        return False
+    try:
+        return subprocess.run(["docker", "manifest", "inspect", f"node:{tag}"], capture_output=True,
+                              timeout=30, check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def required_node_major(pkg_dir: Path, commit_date: str | None) -> int | None:
     """Node major the project targets: .nvmrc / .node-version / engines.node, else the era of its last commit."""
     import re
