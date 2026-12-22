@@ -62,6 +62,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#189", "185841c", ["openwaka/openwaka", "opennavo/OpenNavo", "analogjs/analog"]),
     ("#192", "c3a2e8e", ["rari-build/rari", "qarax/qarax"]),
     ("#194", "a1a6325", ["scalatra/scalatra", "CoelacanthusHex/blog", "DanielSarmiento04/kairos-rs"]),
+    ("#195", "1e85954", ["otusoa/lism-ui-vue", "sveltekit-i18n/lib", "vivliostyle/vivliostyle-cli"]),
 ]
 
 
