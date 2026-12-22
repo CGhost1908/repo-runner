@@ -2000,6 +2000,12 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         if plan["framework"] == "rust" and _rust_needs_libclang(repo_dir):  # Fix #192
             docker_pre = f"{docker_pre}; {RUST_LIBCLANG_PRELUDE}" if docker_pre else RUST_LIBCLANG_PRELUDE
             found_markers = list(found_markers) + [RUST_LIBCLANG_NOTE]
+        if plan["framework"] == "rust":  # Fix #196: eksik rust-embed klasoru (arayuz derleme ciktisi)
+            from backend.services import rust_embed
+            embed_pre = rust_embed.embed_prelude(repo_dir)
+            if embed_pre:
+                docker_pre = f"{docker_pre}; {embed_pre}" if docker_pre else embed_pre
+                found_markers = list(found_markers) + [rust_embed.NOTE]
         run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"], extra_env,
                             app_port=plan.get("health_port"), pre=docker_pre,
                             volumes=tuple(plan.get("volumes") or ()))  # Fix #150
