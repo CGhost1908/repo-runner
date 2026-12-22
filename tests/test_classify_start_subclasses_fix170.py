@@ -27,7 +27,7 @@ POSITIVE = [
     ("java_version_mismatch", ["[ERROR] Detected JDK /opt/java/openjdk is version 21.0.13-1 which is not in the allowed range [25,)."]),  # entur/anshar
     ("php_version_mismatch", ["- Root composer.json requires php ^8.5 but your php version (8.4.29) does not satisfy that requirement."]),
     ("ruby_version_mismatch", ["Because every version of jsonrpc-rails depends on Ruby >= 4.0", "  Ruby >= 4.0 is required."]),
-    ("docker_unavailable", ["[ERROR] Could not find a valid Docker environment. Please check configuration."]),
+    ("needs_docker_socket", ["[ERROR] Could not find a valid Docker environment. Please check configuration."]),
     ("env_network", ["[ERROR] Could not transfer artifact eu.openanalytics:containerproxy:pom:1.2.6 from/to oa-nexus-releases"]),
     ("missing_toolchain", ["git was not found in your PATH, skipping source download"]),  # liberusoftware/...
     ("missing_toolchain", ["  syscall: 'spawn pnpm',", "  code: 'ENOENT',"]),  # openwaka/openwaka

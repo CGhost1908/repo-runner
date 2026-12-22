@@ -12,7 +12,7 @@ POSITIVE = [
     ("missing_env_or_secret", ["/app/config/application.rb:50:in 'fetch': key not found: \"APP_HOST\" (KeyError)"]),  # vol1ura/sat_9am_5km
     ("missing_env_or_secret", ["Error: Unable to detect a Project Id in the current environment."]),  # golevelup/nestjs
     ("missing_system_lib", ["Could not open library 'libassimp.so': libassimp.so: cannot open shared object file: No such file or directory."]),  # manyfold3d/manyfold
-    ("docker_unavailable", ["[ERROR] Failed to execute goal ...build-image-no-fork failed: Connection to the Docker daemon at '/var/run/docker.sock' failed"]),  # terrakube-io/terrakube
+    ("needs_docker_socket", ["[ERROR] Failed to execute goal ...build-image-no-fork failed: Connection to the Docker daemon at '/var/run/docker.sock' failed"]),  # terrakube-io/terrakube
     ("missing_toolchain", ['[server] error: Executable not found in $PATH: "lsof"']),  # kromatv/kroma
     ("cli_not_server", ["Usage: /tmp/go-build1044037217/b001/exe/apidiag [flags]", "exit status 2"]),  # ehabterra/apispec
 ]

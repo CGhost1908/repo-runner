@@ -75,7 +75,8 @@ START_PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORE
     ("java_version_mismatch", r"RequireJavaVersion failed|which is not in the allowed range"),
     ("php_version_mismatch", r"requires php [\^>=~]*[\d.]+ but your php version|requi\s*re a PHP version \"?>=? ?[\d.]+"),
     ("ruby_version_mismatch", r"Ruby >= [\d.]+ is required"),
-    ("docker_unavailable", r"Could not find a valid Docker environment"),
+    # Fix #191b: konteyner ici Testcontainers/docker.sock ihtiyaci (ana makinede Docker calisiyor) kesinti degildir.
+    ("needs_docker_socket", r"Could not find a valid Docker environment"),
     ("env_network", r"Could not transfer artifact"),
     ("missing_toolchain", r"git was not found in your PATH|syscall: 'spawn \w+'"),
     ("hugo_template_error", r"error building site: render|html/template:[^\n]*no such template|execute of template failed"),
@@ -101,7 +102,7 @@ START_PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORE
     ("db_unreachable", r"UnknownHostException: (mariadb|mysql|postgres(ql)?|mongo(db)?|redis|db)\b"),
     ("missing_env_or_secret", r"key not found: \"(?-i:[A-Z][A-Z0-9_]{2,})\" \(KeyError\)|Unable to detect a Project Id"),
     ("missing_system_lib", r"cannot open shared object file"),
-    ("docker_unavailable", r"Connection to the Docker daemon at"),
+    ("needs_docker_socket", r"Connection to the Docker daemon at"),
     ("missing_toolchain", r"Executable not found in \$PATH"),
     ("cli_not_server", r"^Usage: \S+ \[flags\]"),
 ]]
