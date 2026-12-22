@@ -871,14 +871,91 @@ def _php_missing_exts(repo_dir: Path) -> list[str]:
     return sorted(missing | {"zip"}) if missing else []
 
 
+# Fix #207: izin listesindeki php imaj surumleri (kucukten buyuge). Listede olmayan surume asla gecilmez.
+_PHP_IMAGE_MINORS = ((8, 4), (8, 5))
+_PHP_TERM = re.compile(r"(\^|~|>=|<=|!=|==|>|<|=)?v?(\d+)(?:\.(\d+|\*|x))?(?:\.(\d+|\*|x))?(?:\.(?:\d+|\*|x))?")
+
+
+def _php_term_ok(op: str, parts: tuple, ver: tuple) -> bool:
+    """Tek Composer teriminin (ornegin ^8.5, >=8.5.1) ver=(major, minor, patch) icin gecerliligi."""
+    nums = [int(x) for x in parts if x is not None and x not in ("*", "x")]
+    wild = any(x in ("*", "x") for x in parts if x is not None)
+    low = tuple(nums + [0] * (3 - len(nums)))
+    n = len(nums)
+    if wild or (op in ("", "=", "==") and n < 3):
+        # 8.* / 8.5 / 8.5.* -> verilen onekle baslayan her surum
+        return tuple(ver[:n]) == tuple(nums)
+    if op in ("=", "=="):
+        return ver == low
+    if op == ">=":
+        return ver >= low
+    if op == ">":
+        return ver >= tuple(nums[:n - 1] + [nums[-1] + 1]) + (0,) * (3 - n) if n < 3 else ver > low
+    if op == "<=":
+        return ver < tuple(nums[:n - 1] + [nums[-1] + 1]) + (0,) * (3 - n) if n < 3 else ver <= low
+    if op == "<":
+        return ver < low
+    if op == "^":
+        if nums[0] > 0:
+            return low <= ver < (nums[0] + 1, 0, 0)
+        return low <= ver < (0, (nums[1] if n > 1 else 0) + 1, 0)
+    if op == "~":
+        if n == 1:
+            return low <= ver < (nums[0] + 1, 0, 0)
+        if n == 2:
+            return low <= ver < (nums[0] + 1, 0, 0)  # Composer: ~8.5 == >=8.5 <9.0
+        return low <= ver < (nums[0], nums[1] + 1, 0)
+    return False
+
+
+def _php_constraint_allows(constraint: str, ver: tuple):
+    """Composer 'php' kisitini ver icin degerlendirir. Ayristirilamazsa None (belirsiz)."""
+    text = re.sub(r"@\w+|-dev\b", "", constraint.strip())
+    text = re.sub(r"(\^|~|>=|<=|!=|==|>|<|=)\s+", r"\1", text)
+    if not text or "!=" in text or " - " in text or "-" in text.replace("-dev", ""):
+        return None
+    for alt in re.split(r"\s*\|\|?\s*", text):
+        terms = [t for t in re.split(r"[\s,]+", alt) if t]
+        if not terms:
+            return None
+        ok = True
+        for t in terms:
+            m = _PHP_TERM.fullmatch(t)
+            if not m:
+                return None
+            if not _php_term_ok(m.group(1) or "", (m.group(2), m.group(3), m.group(4)), ver):
+                ok = False
+        if ok:
+            return True
+    return False
+
+
+def _php_minor_ok(constraint: str, minor: tuple, strict: bool):
+    """8.<minor> hatti kisiti karsiliyor mu (strict: patch 99; degilse patch 0 ya da 99)."""
+    res = [_php_constraint_allows(constraint, minor + (p,)) for p in (0, 99)]
+    if None in res:
+        return None
+    # strict (hedef imaj): son yama surumu (etiket en yeni yamayi tasir) karsilamali; degilse 8.4 icin biri yeterli
+    return res[1] if strict else any(res)
+
+
 def _php_image(repo_dir: Path) -> str:
-    """composer.json 'php' kisiti PHP 7'yi isaret ediyorsa 7.4, aksi halde 8.4."""
+    """composer.json 'php' kisiti PHP 7'yi isaret ediyorsa 7.4; yalniz 8.4'un karsilayamadigi, izin listesindeki
+    bir alt sinir (ornegin ^8.5) varsa o imaj; aksi halde 8.4 (Fix #207: belirsizlikte cikti degismez)."""
     try:
         php = str((json.loads(read_text_any(repo_dir / "composer.json")).get("require") or {}).get("php") or "")
     except (OSError, ValueError, AttributeError):
         php = ""
     if re.match(r"^\s*[\^~>=]*\s*7\.", php) and "8" not in php:
         return "php:7.4-cli"
+    if php.strip():
+        try:
+            if _php_minor_ok(php, _PHP_IMAGE_MINORS[0], strict=False) is False:  # 8.4 kesin karsilamiyor
+                for minor in _PHP_IMAGE_MINORS[1:]:
+                    if _php_minor_ok(php, minor, strict=True):
+                        return f"php:{minor[0]}.{minor[1]}-cli"
+        except (ValueError, IndexError, TypeError):
+            pass
     return "php:8.4-cli"
 
 
