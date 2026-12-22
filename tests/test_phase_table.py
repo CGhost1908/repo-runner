@@ -201,6 +201,7 @@ def test_real_rules_cover_second_round_fixes():
     assert rules["#195"] == ("1e85954", ["otusoa/lism-ui-vue", "sveltekit-i18n/lib", "vivliostyle/vivliostyle-cli"])
     assert rules["#196"] == ("f01b3ac", ["xichan96/dinotty", "MateoCerquetella/agentum"])
     assert rules["#197"] == ("3d97222", ["entur/anshar", "geoserver/geoserver-cloud"])
+    assert rules["#198"] == ("41ae84a", ["Authkestra/authkestra", "actix/actix-extras"])
     # tek tek tekil: ayni Fix iki kez yok, ayni (Fix, repo) cifti tekrar etmiyor
     pairs = [(f, r.lower()) for f, _, repos in phase_table.RULES for r in repos]
     assert len(pairs) == len(set(pairs))
