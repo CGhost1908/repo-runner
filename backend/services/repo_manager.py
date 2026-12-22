@@ -97,6 +97,55 @@ def _is_transient_clone_error(stderr: str) -> bool:
     return "failed to connect" in low and "port 443" in low
 
 
+# Fix #194: Windows/NTFS cannot hold some git paths (e.g. scalatra `.jvmopts `, `<`, `*` names); the clone
+# then ends with "error: invalid path" + "Clone succeeded, but checkout failed". Recover with valid paths only.
+_NTFS_INVALID_CHARS = frozenset('<>:"|?*\\')
+_NTFS_RESERVED = frozenset({"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
+                            *(f"lpt{i}" for i in range(1, 10))})
+_NTFS_RECOVERY_TIMEOUT = 300
+
+
+def _is_ntfs_checkout_failure(stderr: str, target_dir: Path) -> bool:
+    low = (stderr or "").lower()
+    return ("error: invalid path" in low and "clone succeeded, but checkout failed" in low
+            and (target_dir / ".git").exists())
+
+
+def is_ntfs_valid_path(path: str) -> bool:
+    """True if every component of a git (forward-slash) path can be created on NTFS."""
+    if not path:
+        return False
+    for comp in path.split("/"):
+        if not comp or comp.endswith((" ", ".")):
+            return False
+        if any(c in _NTFS_INVALID_CHARS or ord(c) < 32 for c in comp):
+            return False
+        if comp.split(".")[0].lower() in _NTFS_RESERVED:
+            return False
+    return True
+
+
+def _recover_ntfs_checkout(target_dir: Path) -> bool:
+    """Check out every NTFS-valid path of HEAD; True when at least one file was written."""
+    kw = dict(capture_output=True, encoding="utf-8", errors="replace", check=False,
+              timeout=_NTFS_RECOVERY_TIMEOUT, stdin=subprocess.DEVNULL, env=clone_env(), cwd=str(target_dir))
+    try:
+        ls = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", "HEAD"], **kw)
+        if ls.returncode != 0:
+            return False
+        valid = [p for p in (ls.stdout or "").split("\0") if is_ntfs_valid_path(p)]
+        if not valid:
+            return False
+        spec = "\0".join(f":(literal){p}" for p in valid) + "\0"
+        co = subprocess.run(["git", "checkout", "HEAD", "--pathspec-from-file=-", "--pathspec-file-nul"],
+                            input=spec, **{k: v for k, v in kw.items() if k != "stdin"})
+        if co.returncode != 0:
+            return False
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any((target_dir / p).is_file() for p in valid)
+
+
 def _is_usable_clone(d: Path) -> bool:
     """Return True only when d has a .git entry and no incomplete-clone marker."""
     return (d / ".git").exists() and not (d / INCOMPLETE_CLONE_MARKER).exists()
@@ -276,6 +325,10 @@ class RepoManager:
                 target_dir.mkdir(parents=True, exist_ok=True)
                 continue
             break
+        if result.returncode != 0 and _is_ntfs_checkout_failure(result.stderr or "", target_dir):
+            # Fix #194: NTFS-gecersiz adli dosyalar yuzunden dusen klon, gecerli yollarla kurtarilir
+            if _recover_ntfs_checkout(target_dir):
+                result = subprocess.CompletedProcess(cmd, 0, result.stdout, result.stderr)
         if result.returncode != 0:
             _mark_incomplete_clone(target_dir)
             stderr = result.stderr or ""
