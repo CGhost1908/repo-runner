@@ -16,8 +16,12 @@ Insansiz basari orani report.py ile ayni formulle (summary/pct/superclass) hesap
   hayir = diger durumlar (kayit commit'ten once ya da backend eski kodla calisiyordu);
   kayit yok = repo icin hic kayit yok. Zamansiz ISO degeri yerel saat sayilir. Verilmezse cikti degismez.
 
+--closing (istege bagli): Madde 9 kapanis ciktisi. Evre basi kumesindeki her repo YALNIZ BIR kategoriye girer
+  (oncelik closing_category docstring'inde), repo tablosu + insansiz oran ile evre basi 56.2% (162/288) karsilastirmasi
+  yalniz stdout'a yazilir; mevcut cikti yerine gecer, hicbir dosya degismez.
+
 Kullanim: uv run python -m tools.trials.phase_table [--base 363ce7c] [--classify-ref 363ce7c^]
-          [--backend-started 2026-12-22T03:54:01+03:00]
+          [--backend-started 2026-12-22T03:54:01+03:00] [--closing]
 """
 import argparse
 import json
@@ -44,6 +48,11 @@ CLASSIFY_REL = "tools/trials/classify.py"
 
 OUTCOMES = ["çözüldü", "ilerledi", "kapsam dışına alındı", "insan girdisi", "leftovers.md'de", "hâlâ açık",
             "henüz yeniden denenmedi"]
+# --closing kategorileri (her repo yalniz birinde) ve evre basi insansiz oran (d190a82: 56.2% = 162/288).
+CLOSING = ["çözüldü", "ilerledi", "kapsam dışına alındı", "insan girdisi", "leftovers", "kuyrukta", "hâlâ açık"]
+BASELINE_RATE = {"pct": "56.2%", "success": 162, "auto": 288}
+OUT_OF_SCOPE_CLASSES = {"cli_not_server"}
+OUT_OF_SCOPE_FRAMEWORKS = {"library", "cli"}
 
 # Kural -> repolar (Fix numarasi, commit oneki, repolar). Commit hash'i git log ile cozulur.
 RULES: list[tuple[str, str, list[str]]] = [
@@ -177,6 +186,35 @@ def classify_repo(key: str, base_rec: dict, now_rec: Optional[dict], queue: list
     return "henüz yeniden denenmedi", "kuyruktan çekildi, kayıt yok"
 
 
+def closing_category(key: str, base_rec: dict, now_rec: Optional[dict], queue: list[str],
+                     leftovers: set[str]) -> str:
+    """Tek kategori. Oncelik (ustteki alttakini ezer, deterministik):
+    cozuldu > kapsam disina alindi > insan girdisi > leftovers > ilerledi > kuyrukta > hala acik.
+    Yani success leftovers'i ezer; leftovers'taki repo kuyrukta olsa da leftovers sayilir.
+    Kayit yoksa ya da evre basindan sonra yeni kayit yoksa yalniz leftovers/kuyruk/hala acik uygulanir.
+    ilerledi: son kayit basarisiz, sinif evre basindan farkli VE asama seviyesi (report.level) ileride.
+    kapsam disi: verdict out_of_scope, ya da framework library/cli, ya da sinif cli_not_server.
+    error/unknown (klon/algilama hatasi) gecerli deneme sayilmaz; kayit evre basindaki gibi ele alinir."""
+    newer = now_rec is not None and now_rec.get("at") != base_rec.get("at")
+    valid = now_rec is not None and newer and now_rec["verdict"] in ("success", "fail", "out_of_scope")
+    cur = now_rec if valid else None
+    if cur is not None and cur["verdict"] == "success":
+        return "çözüldü"
+    last = now_rec if now_rec is not None else base_rec
+    if (last["verdict"] == "out_of_scope" or last.get("framework") in OUT_OF_SCOPE_FRAMEWORKS
+            or last.get("class") in OUT_OF_SCOPE_CLASSES):
+        return "kapsam dışına alındı"
+    if last["verdict"] == "fail" and superclass(last.get("class")) == "insan_girdisi":
+        return "insan girdisi"
+    if key in leftovers:
+        return "leftovers"
+    if cur is not None:
+        lb, la = report.level(base_rec), report.level(cur)
+        if cur.get("class") != base_rec.get("class") and la is not None and lb is not None and la > lb:
+            return "ilerledi"
+    return "kuyrukta" if key in queue else "hâlâ açık"
+
+
 def human_rate(recs: list[dict]) -> dict:
     """report.render ile ayni insansiz oran formulu (summary/pct/superclass)."""
     s = report.summary(recs)
@@ -206,8 +244,13 @@ def build(results: Path, queue_path: Path, leftovers_path: Path, base: str, clas
         _, base_rec = start[key]
         now_rec = now.get(key)
         outcome, detail = classify_repo(key, base_rec, now_rec, queue, leftovers)
-        rows.append({"repo": (now_rec or base_rec)["repo"], "key": key, "base": state(base_rec),
-                     "now": state(now_rec), "outcome": outcome, "detail": detail})
+        rec_ = now_rec or base_rec
+        at = rec_.get("at")
+        rows.append({"repo": rec_["repo"], "key": key, "base": state(base_rec),
+                     "now": state(now_rec), "outcome": outcome, "detail": detail,
+                     "closing": closing_category(key, base_rec, now_rec, queue, leftovers),
+                     "now_at": datetime.fromtimestamp(at).strftime("%H:%M:%S") if at else "-",
+                     "fixes": ", ".join(f for f, _, rs in RULES if key in {x.lower() for x in rs}) or "-"})
     outcome_of = {r["key"]: r for r in rows}
     rules = []
     for fix, commit, repos in RULES:
@@ -258,6 +301,27 @@ def render(d: dict, base: str, classify_ref: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def render_closing(d: dict, base: str, classify_ref: str) -> str:
+    """Madde 9 kapanis ciktisi: kategori sayilari, repo tablosu, insansiz oran karsilastirmasi."""
+    counts = Counter(r["closing"] for r in d["rows"])
+    out = [f"# Madde 9 kapanış kategorileri (taban {base}, sınıflandırıcı {classify_ref})", "",
+           f"Evre başı kümesi (arac_siniri): **{d['start_n']}** repo; kuyruk {d['queue_lines']} satır; "
+           f"kayıt {d['records']}.", "", "## Kategori sayıları", "", "| kategori | repo |", "|---|---|"]
+    out += [f"| {c} | {counts.get(c, 0)} |" for c in CLOSING]
+    out.append(f"| **toplam** | {sum(counts.values())} |")
+    rt, b = d["rate"], BASELINE_RATE
+    out += ["", "## İnsansız son durum oranı", "",
+            f"- Şimdi: **{rt['pct']}** ({rt['success']}/{rt['auto']}); çalıştırılan {rt['tried']}, "
+            f"insan girdisi {rt['human']} (report.py ile aynı formül).",
+            f"- Evre başı: **{b['pct']}** ({b['success']}/{b['auto']}).",
+            f"- Fark: başarı {rt['success'] - b['success']:+d}, payda {rt['auto'] - b['auto']:+d}.",
+            "", "## Repo tablosu", "",
+            "| repo | evre başı sınıf | son sınıf | son kayıt saati | kategori | ilgili Fix |", "|---|---|---|---|---|---|"]
+    out += [f"| {r['repo']} | {r['base']} | {r['now']} | {r['now_at']} | {r['closing']} | {r['fixes']} |"
+            for r in d["rows"]]
+    return "\n".join(out) + "\n"
+
+
 def resolve_commit(prefix: str) -> str:
     try:
         return git("log", "-1", "--format=%h", prefix).strip() or prefix
@@ -280,11 +344,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--classify-ref", default=None, help="eski siniflandirici surumu (varsayilan <base>^)")
     ap.add_argument("--backend-started", default=None, metavar="ISO",
                     help="dongu backend'inin baslama zamani; verilirse kural->repo tablosuna etkinlik sutunu eklenir")
+    ap.add_argument("--closing", action="store_true", help="Madde 9 kapanis kategorileri (yalniz stdout)")
     a = ap.parse_args(argv)
     started = datetime.fromisoformat(a.backend_started).timestamp() if a.backend_started else None
     cref = a.classify_ref or f"{a.base}^"
     d = build(a.results, a.queue, a.leftovers, a.base, cref, resolve_commit, backend_started=started)
-    print(render(d, a.base, cref))
+    print((render_closing if a.closing else render)(d, a.base, cref))
     return 0
 
 

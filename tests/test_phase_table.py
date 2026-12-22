@@ -219,3 +219,58 @@ def test_new_rules_appear_with_backend_started_column(tmp_path, monkeypatch):
     assert all(r["active"] == "kayıt yok" for r in d["rules"] if r["fix"] in ("#188", "#189", "#192"))
     out = phase_table.render(d, "BASE", "BASE^")
     assert "| #192 | c3a2e8e | qarax/qarax |" in out and "| kural etkin miydi |" in out
+
+
+# --- --closing (Madde 9): tek kategori, oncelik, oran ---
+def test_closing_one_example_per_category(tmp_path, monkeypatch):
+    res, q, lo = setup(tmp_path)
+    monkeypatch.setattr(phase_table, "git", fake_git_factory([]))
+    d = phase_table.build(res, q, lo, "BASE", "BASE^")
+    got = {r["repo"]: r["closing"] for r in d["rows"]}
+    assert got == {"o/solved": "çözüldü", "o/advanced": "ilerledi", "o/scoped": "kapsam dışına alındı",
+                   "o/human": "insan girdisi", "o/left": "leftovers", "o/open": "hâlâ açık",
+                   "o/queued": "kuyrukta", "o/queued2": "kuyrukta",
+                   "o/noqueue": "hâlâ açık", "o/gone": "hâlâ açık"}
+    assert sum(phase_table.Counter(got.values()).values()) == d["start_n"]  # her repo tek kategori
+    assert set(got.values()) == set(phase_table.CLOSING)
+
+
+def test_closing_out_of_scope_library_and_cli():
+    base = rec("o/a", 1)
+    lib = rec("o/a", 2, verdict="out_of_scope", log=[], framework="library")
+    cli = rec("o/a", 3, log=["Usage: tool [flags]"])
+    cli["class"] = "cli_not_server"
+    for now in (lib, cli):
+        assert phase_table.closing_category("o/a", base, now, [], set()) == "kapsam dışına alındı"
+
+
+def test_closing_priority_success_beats_leftovers_and_queue(tmp_path, monkeypatch):
+    res, q, lo = setup(tmp_path)
+    # o/left leftovers'ta (ve kuyrukta), sonra success
+    with res.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(rec("o/left", 300, verdict="success", log=[])) + "\n")
+    q.write_text("o/left\no/queued\n", encoding="utf-8")
+    monkeypatch.setattr(phase_table, "git", fake_git_factory([]))
+    d = phase_table.build(res, q, lo, "BASE", "BASE^")
+    got = {r["repo"]: r["closing"] for r in d["rows"]}
+    assert got["o/left"] == "çözüldü"
+    # leftovers kuyruktan once gelir
+    base = rec("o/x", 1)
+    assert phase_table.closing_category("o/x", base, base, ["o/x"], {"o/x"}) == "leftovers"
+    assert phase_table.closing_category("o/x", base, base, ["o/x"], set()) == "kuyrukta"
+
+
+def test_closing_rate_and_render(tmp_path, monkeypatch, capsys):
+    res, q, lo = setup(tmp_path)
+    monkeypatch.setattr(phase_table, "git", fake_git_factory([]))
+    before = snapshot([res, q, lo])
+    rc = phase_table.main(["--closing", "--results", str(res), "--queue", str(q), "--leftovers", str(lo),
+                           "--base", "BASE"])
+    out = capsys.readouterr().out
+    assert rc == 0 and snapshot([res, q, lo]) == before
+    rt = phase_table.build(res, q, lo, "BASE", "BASE^")["rate"]
+    assert rt["success"] == 2 and rt["human"] == 1 and rt["auto"] == rt["tried"] - 1
+    assert f"**{rt['pct']}** ({rt['success']}/{rt['auto']})" in out
+    assert "**56.2%** (162/288)" in out and f"başarı {rt['success'] - 162:+d}" in out
+    assert "| çözüldü | 1 |" in out and "| **toplam** | 10 |" in out
+    assert "| repo | evre başı sınıf | son sınıf | son kayıt saati | kategori | ilgili Fix |" in out
