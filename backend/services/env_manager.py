@@ -20,6 +20,9 @@ from backend.services.stack_info import REPO_SKIP_DIRS, iter_repo_files
 # Repos touched more recently than this already match today's package versions
 TEMPORAL_MIN_AGE_DAYS = 120
 
+# Fix #189: pnpm deposundan (store) proje klasorune dosya kopyalanamadi/alinamadi
+PNPM_STORE_IMPORT_RE = re.compile(r"ERR_PNPM_ENOENT[^\n]*copyfile|failed to import \"[^\n]*pnpm[\\/]+store", re.I)
+
 DOCKER_MISSING_MSG = ("[ERROR] Ortamsal: Docker bulunamadı (docker komutu PATH'te yok); "
                       "Docker Desktop kurulu ve çalışır olmalı.")
 
@@ -514,6 +517,13 @@ class EnvManager:
                        f"kurulum yalnizca bu sefer {flag} ile yeniden deneniyor (repo dosyalarina yazilmaz). "
                        "Uygulama sonradan bu paketlerin derlemesi yuzunden dusurse sorunun kaynagi budur.")
             return list(tokens) + [flag]
+        if head == "pnpm" and PNPM_STORE_IMPORT_RE.search(output):
+            # Fix #189: ortak pnpm deposundan dosya alinamadi (paralel kurulum yarisi / eksik dosya); depo
+            # eksik dosyayi bir sonraki kurulumda yeniden indirir. Komut ayni, bayrak eklenmez, tek deneme.
+            if log_cb:
+                log_cb("[RETRY] pnpm deposundan dosya alinamadi (ENOENT/failed to import): ayni kurulum komutu bir kez "
+                       "yeniden deneniyor (bayrak eklenmez, repo dosyalarina yazilmaz).")
+            return list(tokens)
         if head == "npm" and len(tokens) >= 2 and tokens[1].lower() in ("install", "i"):
             if re.search(r"ERESOLVE|Could not resolve dependency|conflicting peer dependency", output):
                 if "--legacy-peer-deps" in tokens or "--force" in tokens or self._npmrc_has_legacy_peer_deps(repo_dir):
