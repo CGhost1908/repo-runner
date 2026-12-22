@@ -132,3 +132,58 @@ def test_git_wrapper_only_allows_show_and_log():
     with pytest.raises(ValueError):
         phase_table.git("push")
     assert "tools.trials.phase_table" in sys.modules
+
+
+# --- --backend-started: "kural etkin miydi" sutunu (git zamanlari sahte) ---
+COMMIT_TS = 150.0  # o/solved kaydi (at=200) sonra; o/ok kaydi (at=120) once
+
+
+def _rules_setup(tmp_path, monkeypatch):
+    res, q, lo = setup(tmp_path)
+    monkeypatch.setattr(phase_table, "git", fake_git_factory([]))
+    monkeypatch.setattr(phase_table, "RULES", [("#1", "abc", ["o/solved", "o/ok", "o/hic"])])
+    return res, q, lo
+
+
+def test_active_column_evet_hayir_kayit_yok(tmp_path, monkeypatch):
+    res, q, lo = _rules_setup(tmp_path, monkeypatch)
+    d = phase_table.build(res, q, lo, "BASE", "BASE^", resolve=lambda c: c, backend_started=160.0,
+                          commit_time=lambda c: COMMIT_TS)
+    a = {r["repo"]: r["active"] for r in d["rules"]}
+    assert a == {"o/solved": "evet", "o/ok": "hayır", "o/hic": "kayıt yok"}
+    out = phase_table.render(d, "BASE", "BASE^")
+    assert "| kural etkin miydi |" in out and "| o/hic |" in out and out.count("| evet |") == 1
+
+
+def test_active_hayir_when_backend_older_than_commit(tmp_path, monkeypatch):
+    res, q, lo = _rules_setup(tmp_path, monkeypatch)
+    d = phase_table.build(res, q, lo, "BASE", "BASE^", resolve=lambda c: c, backend_started=100.0,
+                          commit_time=lambda c: COMMIT_TS)
+    a = {r["repo"]: r["active"] for r in d["rules"]}
+    assert a["o/solved"] == "hayır" and a["o/hic"] == "kayıt yok"
+
+
+def test_no_arg_output_unchanged(tmp_path, monkeypatch):
+    res, q, lo = _rules_setup(tmp_path, monkeypatch)
+    plain = phase_table.render(phase_table.build(res, q, lo, "BASE", "BASE^", resolve=lambda c: c), "BASE", "BASE^")
+    assert "kural etkin miydi" not in plain
+    assert "| Fix | commit | repo | sonuç |\n|---|---|---|---|\n" in plain
+    # bagimsiz kontrol: sutunsuz tablo satirlari 4 hucreli
+    rows = [ln for ln in plain.splitlines() if ln.startswith("| #1 |")]
+    assert rows and all(ln.count("|") == 5 for ln in rows)
+
+
+def test_main_backend_started_uses_git_log_only(tmp_path, monkeypatch, capsys):
+    res, q, lo = _rules_setup(tmp_path, monkeypatch)
+    calls = []
+
+    def fg(*args):
+        calls.append(args[0])
+        if args[0] == "log" and "%ct" in args[-2]:
+            return "150\n"
+        return fake_git_factory([])(*args)
+    monkeypatch.setattr(phase_table, "git", fg)
+    rc = phase_table.main(["--results", str(res), "--queue", str(q), "--leftovers", str(lo), "--base", "BASE",
+                           "--backend-started", "1970-01-01T00:02:40+00:00"])
+    assert rc == 0 and set(calls) <= {"show", "log"}
+    assert "| kural etkin miydi |" in capsys.readouterr().out

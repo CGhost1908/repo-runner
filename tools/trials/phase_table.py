@@ -11,7 +11,13 @@ kumeyi olusturur (d190a82'de 129). Not: <base> icindeki classify.py (Fix #170 al
 Her repo icin "simdi" durumu guncel classify.py ile log_tail'den yeniden turetilir (report.load).
 Insansiz basari orani report.py ile ayni formulle (summary/pct/superclass) hesaplanir.
 
+--backend-started <ISO zaman> (istege bagli): kural->repo tablosuna "kural etkin miydi" sutunu ekler.
+  evet = repo kaydinin zamani kural commit'inden sonra VE backend commit'ten sonra baslamis;
+  hayir = diger durumlar (kayit commit'ten once ya da backend eski kodla calisiyordu);
+  kayit yok = repo icin hic kayit yok. Zamansiz ISO degeri yerel saat sayilir. Verilmezse cikti degismez.
+
 Kullanim: uv run python -m tools.trials.phase_table [--base 363ce7c] [--classify-ref 363ce7c^]
+          [--backend-started 2026-12-22T03:54:01+03:00]
 """
 import argparse
 import json
@@ -169,8 +175,16 @@ def human_rate(recs: list[dict]) -> dict:
             "pct": report.pct(s["success"], auto)}
 
 
+def active_value(rec: Optional[dict], commit_ts: float, backend_ts: float) -> str:
+    """'evet' / 'hayır' / 'kayıt yok' (kural etkin miydi)."""
+    if rec is None or rec.get("at") is None:
+        return "kayıt yok"
+    return "evet" if rec["at"] > commit_ts and backend_ts > commit_ts else "hayır"
+
+
 def build(results: Path, queue_path: Path, leftovers_path: Path, base: str, classify_ref: str,
-          resolve: Optional[Callable[[str], str]] = None) -> dict:
+          resolve: Optional[Callable[[str], str]] = None, backend_started: Optional[float] = None,
+          commit_time: Optional[Callable[[str], float]] = None) -> dict:
     recs = report.load(results)
     now = report.latest(recs)
     queue, leftovers = read_queue(queue_path), read_leftovers(leftovers_path)
@@ -197,12 +211,15 @@ def build(results: Path, queue_path: Path, leftovers_path: Path, base: str, clas
                 res = f"evre başı kümesi dışı; şimdi {state(r)}"
                 if r and r["verdict"] != "success":
                     res += f" (kuyrukta #{queue.index(k) + 1})" if k in queue else " (kuyrukta yok)"
-            rules.append({"fix": fix, "commit": full, "repo": repo, "result": res})
+            row = {"fix": fix, "commit": full, "repo": repo, "result": res}
+            if backend_started is not None:
+                row["active"] = active_value(now.get(k), (commit_time or commit_epoch)(commit), backend_started)
+            rules.append(row)
     times = [r["at"] for r in recs if r.get("at")]
     return {"rows": rows, "counts": Counter(r["outcome"] for r in rows), "rules": rules, "start_n": len(start),
             "rate": human_rate(recs), "records": len(recs), "queue_lines": len(queue),
             "last_at": datetime.fromtimestamp(max(times)) if times else None,
-            "queue_order": queue}
+            "queue_order": queue, "with_active": backend_started is not None}
 
 
 def render(d: dict, base: str, classify_ref: str) -> str:
@@ -216,8 +233,13 @@ def render(d: dict, base: str, classify_ref: str) -> str:
     rt = d["rate"]
     out += ["", f"**İnsansız başarı oranı (son durum):** {rt['pct']} ({rt['success']}/{rt['auto']}); "
             f"çalıştırılan {rt['tried']}, insan girdisi {rt['human']} (report.py ile aynı formül).",
-            "", "## Kural → repo → sonuç", "", "| Fix | commit | repo | sonuç |", "|---|---|---|---|"]
-    out += [f"| {r['fix']} | {r['commit']} | {r['repo']} | {r['result']} |" for r in d["rules"]]
+            "", "## Kural → repo → sonuç", ""]
+    if d.get("with_active"):
+        out += ["| Fix | commit | repo | sonuç | kural etkin miydi |", "|---|---|---|---|---|"]
+        out += [f"| {r['fix']} | {r['commit']} | {r['repo']} | {r['result']} | {r['active']} |" for r in d["rules"]]
+    else:
+        out += ["| Fix | commit | repo | sonuç |", "|---|---|---|---|"]
+        out += [f"| {r['fix']} | {r['commit']} | {r['repo']} | {r['result']} |" for r in d["rules"]]
     out += ["", "## Repo tablosu", "", "| repo | evre başı | şimdi | sonuç |", "|---|---|---|---|"]
     out += [f"| {r['repo']} | {r['base']} | {r['now']} | {r['outcome']}"
             f"{' (' + r['detail'] + ')' if r['detail'] else ''} |" for r in d["rows"]]
@@ -231,6 +253,11 @@ def resolve_commit(prefix: str) -> str:
         return prefix
 
 
+def commit_epoch(prefix: str) -> float:
+    """Commit zamani (epoch sn), yalniz git log."""
+    return float(git("log", "-1", "--format=%ct", prefix).strip())
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
@@ -239,9 +266,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--leftovers", type=Path, default=DATA / "leftovers.md")
     ap.add_argument("--base", default="363ce7c", help="evre basi commit (results.jsonl bu commit'ten okunur)")
     ap.add_argument("--classify-ref", default=None, help="eski siniflandirici surumu (varsayilan <base>^)")
+    ap.add_argument("--backend-started", default=None, metavar="ISO",
+                    help="dongu backend'inin baslama zamani; verilirse kural->repo tablosuna etkinlik sutunu eklenir")
     a = ap.parse_args(argv)
+    started = datetime.fromisoformat(a.backend_started).timestamp() if a.backend_started else None
     cref = a.classify_ref or f"{a.base}^"
-    d = build(a.results, a.queue, a.leftovers, a.base, cref, resolve_commit)
+    d = build(a.results, a.queue, a.leftovers, a.base, cref, resolve_commit, backend_started=started)
     print(render(d, a.base, cref))
     return 0
 
