@@ -16,12 +16,21 @@ from backend.services.env_classify import DISK_MARKERS as _DISK_MARKERS
 _GIT_CLONE_TIMEOUT = 600  # Fix #49 git clone timeout (s)
 
 
+_GITHUB_SSH_TO_HTTPS = ("'url.https://github.com/.insteadOf'='git@github.com:'",
+                        "'url.https://github.com/.insteadOf'='ssh://git@github.com/'")
+
+
 def clone_env(base: Optional[dict] = None) -> dict:
     """Fix #114: klon (ve alt modul klonlari) icin satir sonu donusumu kapali git ortami."""
     env = dict(os.environ if base is None else base)
     n = int(env.get("GIT_CONFIG_COUNT", "0") or 0)
     env.update({"GIT_CONFIG_COUNT": str(n + 1), f"GIT_CONFIG_KEY_{n}": "core.autocrlf",
                 f"GIT_CONFIG_VALUE_{n}": "false"})
+    # Fix #188: alt modulleri `git@github.com:` / `ssh://git@github.com/` ile tanimlayan repolar anahtarsiz
+    # makinede "Host key verification failed" ile dusuyordu; GitHub SSH adresleri https ile alinir (alt modul
+    # klonlarina da GIT_CONFIG_PARAMETERS ile iner; GIT_CONFIG_COUNT girdilerinin sirasi degismez).
+    env["GIT_CONFIG_PARAMETERS"] = " ".join(
+        p for p in (env.get("GIT_CONFIG_PARAMETERS", "").strip(), *_GITHUB_SSH_TO_HTTPS) if p)
     return env
 _CLONE_LOCK_TIMEOUT = _GIT_CLONE_TIMEOUT  # must be >= the git timeout
 _CLONE_LOCKS: dict[str, threading.Lock] = {}
