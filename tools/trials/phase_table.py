@@ -61,6 +61,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#188", "02863d4", ["metaflop/metaflop-www", "myokoym/aozorasearch"]),
     ("#189", "185841c", ["openwaka/openwaka", "opennavo/OpenNavo", "analogjs/analog"]),
     ("#192", "c3a2e8e", ["rari-build/rari", "qarax/qarax"]),
+    ("#194", "a1a6325", ["scalatra/scalatra", "CoelacanthusHex/blog", "DanielSarmiento04/kairos-rs"]),
 ]
 
 

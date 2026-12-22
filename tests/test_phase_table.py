@@ -197,6 +197,7 @@ def test_real_rules_cover_second_round_fixes():
     assert rules["#188"] == ("02863d4", ["metaflop/metaflop-www", "myokoym/aozorasearch"])
     assert rules["#189"] == ("185841c", ["openwaka/openwaka", "opennavo/OpenNavo", "analogjs/analog"])
     assert rules["#192"] == ("c3a2e8e", ["rari-build/rari", "qarax/qarax"])
+    assert rules["#194"] == ("a1a6325", ["scalatra/scalatra", "CoelacanthusHex/blog", "DanielSarmiento04/kairos-rs"])
     # tek tek tekil: ayni Fix iki kez yok, ayni (Fix, repo) cifti tekrar etmiyor
     pairs = [(f, r.lower()) for f, _, repos in phase_table.RULES for r in repos]
     assert len(pairs) == len(set(pairs))
