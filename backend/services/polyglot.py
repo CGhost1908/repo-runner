@@ -1787,6 +1787,24 @@ def _needs_c_noerror(repo_dir: Path) -> bool:
     return any(n.endswith("-sys") or n in C_BUILD_CRATES for n in _LOCK_NAME.findall(text))
 
 
+# Fix #192: bindgen/clang-sys libclang.so ister; resmi rust:1 imajinda yoktur ("Unable to find libclang", rari-build/rari
+# ve qarax/qarax). Cargo.lock'ta bu crate'lerden biri varsa yalniz Docker yolunda derlemeden once libclang-dev kurulur;
+# apt hatasi uyari yazar, derleme surer. Diger Rust projelerinin komutu degismez.
+LIBCLANG_CRATES = ("bindgen", "clang-sys")
+RUST_LIBCLANG_PRELUDE = ("(apt-get update && apt-get install -y --no-install-recommends libclang-dev"
+                         " || echo 'UYARI: libclang-dev kurulamadi, derlemeye devam ediliyor')")
+RUST_LIBCLANG_NOTE = "Fix #192: bindgen/clang-sys bağımlılığı; konteynerde libclang-dev kurulur"
+
+
+def _rust_needs_libclang(repo_dir: Path) -> bool:
+    lock = repo_dir / "Cargo.lock"
+    try:
+        text = lock.read_text(encoding="utf-8", errors="ignore") if lock.is_file() else ""
+    except OSError:
+        return False
+    return any(n in LIBCLANG_CRATES for n in _LOCK_NAME.findall(text))
+
+
 _GO_MAIN_PKG = re.compile(r"^package\s+main\b", re.MULTILINE)
 _GO_NON_APP_DIRS = {"example", "examples", "_examples", "test", "tests", "testdata", "docs", "doc", "benchmark",
                     "benchmarks", "tools", "hack", "scripts", "setup", "install", "installer", "gen", "generate",
@@ -1978,8 +1996,12 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
             extra_env = tuple(extra_env) + cargo_env + RUST_LEAN_ENV
             extra_env = extra_env + _rust_low_mem_env(repo_dir)  # Fix #186
             found_markers = list(found_markers) + cargo_notes
+        docker_pre = plan.get("docker_pre") or ""
+        if plan["framework"] == "rust" and _rust_needs_libclang(repo_dir):  # Fix #192
+            docker_pre = f"{docker_pre}; {RUST_LIBCLANG_PRELUDE}" if docker_pre else RUST_LIBCLANG_PRELUDE
+            found_markers = list(found_markers) + [RUST_LIBCLANG_NOTE]
         run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"], extra_env,
-                            app_port=plan.get("health_port"), pre=plan.get("docker_pre") or "",
+                            app_port=plan.get("health_port"), pre=docker_pre,
                             volumes=tuple(plan.get("volumes") or ()))  # Fix #150
         if plan.get("health_note"):  # Fix #66: container port from README curl example, health check on host port
             found_markers = list(found_markers) + [plan["health_note"]]
