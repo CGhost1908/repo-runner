@@ -1,0 +1,250 @@
+"""Duzeltme evresi kapanis tablosu (Madde 9): salt-okuma, yalniz stdout.
+
+Girdiler: results.jsonl, queue.txt, leftovers.md ve evre basi commit'i (--base, varsayilan 363ce7c).
+Hicbir dosyaya yazmaz; ag ve surec kullanmaz. Tek dis cagri `git show` / `git log` (salt-okuma, `git()`).
+
+Evre basi kumesi (d190a82'deki yontem): --base commit'indeki results.jsonl'in son kayitlari, o commit'in
+ONCEKI surumundeki (<base>^) classify.py ile bellekte siniflandirilir; son durumu `arac_siniri` kalan repolar
+kumeyi olusturur (d190a82'de 129). Not: <base> icindeki classify.py (Fix #170 alt siniflari) ayni kayitlarda
+110 verir; 129 yalniz alt siniflar yokken ("start_other" tek torba) tutar. --classify-ref ile degistirilebilir.
+
+Her repo icin "simdi" durumu guncel classify.py ile log_tail'den yeniden turetilir (report.load).
+Insansiz basari orani report.py ile ayni formulle (summary/pct/superclass) hesaplanir.
+
+Kullanim: uv run python -m tools.trials.phase_table [--base 363ce7c] [--classify-ref 363ce7c^]
+"""
+import argparse
+import json
+import subprocess
+import sys
+import types
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Optional
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.trials import report  # noqa: E402
+from tools.trials import classify as classify_now  # noqa: E402
+from tools.trials.classify import superclass  # noqa: E402
+from tools.trials.loop import stage_of  # noqa: E402
+
+DATA = ROOT / "docs" / "trial-runs"
+RESULTS_REL = "docs/trial-runs/results.jsonl"
+CLASSIFY_REL = "tools/trials/classify.py"
+
+OUTCOMES = ["çözüldü", "ilerledi", "kapsam dışına alındı", "insan girdisi", "leftovers.md'de", "hâlâ açık",
+            "henüz yeniden denenmedi"]
+
+# Kural -> repolar (Fix numarasi, commit oneki, repolar). Commit hash'i git log ile cozulur.
+RULES: list[tuple[str, str, list[str]]] = [
+    ("#171", "9ad7015", ["itsDNNS/docsight", "maile456/GPT-team-manager"]),
+    ("#172", "e9e4525", ["huangkaoya/ts-redalert2"]),
+    ("#175", "e6357c8", ["All-Rated-Extreme-Demon-List/aredl-backend-v2", "mCaptcha/mCaptcha"]),
+    ("#185", "f39f17a", ["entur/anshar", "geoserver/geoserver-cloud"]),
+    # #186: 3184048 gövdesindeki kanıt repoları (101249b taraması aynı dört repoyu aday gösterdi).
+    ("#186", "3184048", ["Authkestra/authkestra", "rim-platform/rim-server", "rari-build/rari",
+                         "hrishikeshdkakkad/fluidbox"]),
+]
+
+
+def git(*args: str) -> str:
+    """Yalniz salt-okuma git alt komutlari (show, log)."""
+    if not args or args[0] not in ("show", "log"):
+        raise ValueError(f"yalniz git show/log izinli: {args}")
+    p = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, encoding="utf-8", errors="replace")
+    if p.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)}: {p.stderr.strip()}")
+    return p.stdout
+
+
+def load_classifier(source: str) -> types.ModuleType:
+    """classify.py kaynagini dosyaya yazmadan bellekte yukler."""
+    mod = types.ModuleType("classify_at_base")
+    exec(compile(source, "classify_at_base", "exec"), mod.__dict__)
+    return mod
+
+
+def last_by_repo(text: str, classifier: types.ModuleType) -> dict[str, dict]:
+    """results.jsonl metninin her repo icin son kaydi; basarisizlar verilen siniflandiriciyla siniflanir."""
+    last: dict[str, dict] = {}
+    start_sub = set(getattr(classifier, "START_SUBCLASSES", ()))
+    generic = {"install_other", "no_health_response", "start_other", "start_unknown"} | start_sub
+    for line in text.splitlines():
+        try:
+            r = json.loads(line)
+            r["repo"] = r["repo"].lstrip("\ufeff")
+        except (ValueError, KeyError, AttributeError, TypeError):
+            continue
+        if r.get("harness_note"):
+            continue
+        if r.get("verdict") == "fail" and r.get("log_tail") is not None:
+            r["stage"] = stage_of(r.get("statuses") or [], bool(r.get("timed_out")), r["log_tail"])
+            cls = classifier.classify_log(r["log_tail"], r["stage"])
+            if r.get("timed_out") and cls in generic:
+                cls = f"timeout_{r['stage']}"
+            r["class"] = cls
+        last[r["repo"].lower()] = r
+    return last
+
+
+def phase_start_set(base: str, classify_ref: str) -> dict[str, tuple[dict, dict]]:
+    """Evre basi kumesi: <base> kayitlari + <classify_ref> siniflandiricisi, arac_siniri kalanlar.
+
+    Deger: (eski siniflandiriciyla kayit, guncel siniflandiriciyla ayni kayit). Ilerleme karsilastirmasi
+    guncel-guncel yapilir; yoksa siniflandirici surumu farki sahte "farkli sinif" uretir.
+    """
+    text = git("show", f"{base}:{RESULTS_REL}")
+    classifier = load_classifier(git("show", f"{classify_ref}:{CLASSIFY_REL}"))
+    old = last_by_repo(text, classifier)
+    cur = last_by_repo(text, classify_now)
+    return {k: (r, cur[k]) for k, r in old.items()
+            if r.get("verdict") == "fail" and classifier.superclass(r.get("class")) == "arac_siniri"}
+
+
+def read_queue(path: Path) -> list[str]:
+    if not path.exists():
+        return []
+    return [ln.strip().lstrip("\ufeff").lower() for ln in path.read_text(encoding="utf-8-sig").splitlines()
+            if ln.strip()]
+
+
+def read_leftovers(path: Path) -> set[str]:
+    if not path.exists():
+        return set()
+    out = set()
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        if "|" in ln:
+            out.add(ln.split("|", 1)[0].strip().lstrip("\ufeff").lower())
+    return out
+
+
+def state(r: Optional[dict]) -> str:
+    if r is None:
+        return "kayıt yok"
+    if r["verdict"] == "fail":
+        return f"{r.get('class')}/{r.get('stage')}"
+    return r["verdict"]
+
+
+def classify_repo(key: str, base_rec: dict, now_rec: Optional[dict], queue: list[str], leftovers: set[str]
+                  ) -> tuple[str, str]:
+    """(sonuc, ayrinti). Oncelik: cozuldu > kapsam disi > insan girdisi > leftovers > ilerledi > acik; yeniden denenmediyse kuyruk sirasi."""
+    newer = now_rec is not None and now_rec.get("at") != base_rec.get("at")
+    # error/unknown (klon ya da algilama hatasi, ag kesintisi) gecerli bir yeniden deneme degildir.
+    retried = newer and now_rec["verdict"] in ("success", "fail", "out_of_scope")
+    invalid = newer and not retried
+    if now_rec is not None and retried:
+        if now_rec["verdict"] == "success":
+            return "çözüldü", ""
+        if now_rec["verdict"] == "out_of_scope":
+            return "kapsam dışına alındı", ""
+    human = now_rec is not None and now_rec["verdict"] == "fail" and superclass(now_rec.get("class")) == "insan_girdisi"
+    if human:
+        return "insan girdisi", ""
+    if key in leftovers:
+        return "leftovers.md'de", ""
+    if retried and now_rec is not None:
+        lb, la = report.level(base_rec), report.level(now_rec)
+        advanced = (la is not None and lb is not None and la > lb) or now_rec.get("class") != base_rec.get("class")
+        return ("ilerledi", "") if advanced else ("hâlâ açık", "")
+    if key in queue:
+        return "henüz yeniden denenmedi", f"kuyrukta #{queue.index(key) + 1}"
+    if invalid:
+        return "henüz yeniden denenmedi", f"son kayıt {now_rec['verdict']} (klon/algılama hatası), geçersiz deneme"
+    # d190a82 ile ayni: kuyruktan cekilmis ama kaydi yok (kosuyor ya da kayit yazilmadi) -> henuz denenmedi.
+    return "henüz yeniden denenmedi", "kuyruktan çekildi, kayıt yok"
+
+
+def human_rate(recs: list[dict]) -> dict:
+    """report.render ile ayni insansiz oran formulu (summary/pct/superclass)."""
+    s = report.summary(recs)
+    last = report.latest(recs)
+    human = {k for k, r in last.items() if r["verdict"] == "fail" and superclass(r.get("class")) == "insan_girdisi"}
+    auto = s["tried"] - len(human)
+    return {"success": s["success"], "tried": s["tried"], "human": len(human), "auto": auto,
+            "pct": report.pct(s["success"], auto)}
+
+
+def build(results: Path, queue_path: Path, leftovers_path: Path, base: str, classify_ref: str,
+          resolve: Optional[Callable[[str], str]] = None) -> dict:
+    recs = report.load(results)
+    now = report.latest(recs)
+    queue, leftovers = read_queue(queue_path), read_leftovers(leftovers_path)
+    start = phase_start_set(base, classify_ref)  # key -> (eski sinif, guncel sinif)
+    rows = []
+    for key in sorted(start):
+        _, base_rec = start[key]
+        now_rec = now.get(key)
+        outcome, detail = classify_repo(key, base_rec, now_rec, queue, leftovers)
+        rows.append({"repo": (now_rec or base_rec)["repo"], "key": key, "base": state(base_rec),
+                     "now": state(now_rec), "outcome": outcome, "detail": detail})
+    outcome_of = {r["key"]: r for r in rows}
+    rules = []
+    for fix, commit, repos in RULES:
+        full = resolve(commit) if resolve else commit
+        for repo in repos:
+            k = repo.lower()
+            if k in outcome_of:
+                o = outcome_of[k]
+                res = o["outcome"] + (f" ({o['detail']})" if o["detail"] else "")
+                res += f"; şimdi {o['now']}"
+            else:
+                r = now.get(k)
+                res = f"evre başı kümesi dışı; şimdi {state(r)}"
+                if r and r["verdict"] != "success":
+                    res += f" (kuyrukta #{queue.index(k) + 1})" if k in queue else " (kuyrukta yok)"
+            rules.append({"fix": fix, "commit": full, "repo": repo, "result": res})
+    times = [r["at"] for r in recs if r.get("at")]
+    return {"rows": rows, "counts": Counter(r["outcome"] for r in rows), "rules": rules, "start_n": len(start),
+            "rate": human_rate(recs), "records": len(recs), "queue_lines": len(queue),
+            "last_at": datetime.fromtimestamp(max(times)) if times else None,
+            "queue_order": queue}
+
+
+def render(d: dict, base: str, classify_ref: str) -> str:
+    out = [f"# Evre kapanış tablosu (taban {base}, sınıflandırıcı {classify_ref})", "",
+           f"Evre başı kümesi (arac_siniri): **{d['start_n']}** repo. Kuyruk: {d['queue_lines']} satır. "
+           f"Kayıt: {d['records']}. Son kayıt: {d['last_at']:%Y-%m-%d %H:%M:%S}." if d["last_at"] else
+           f"Evre başı kümesi: {d['start_n']}.", "", "## Sonuç başına sayı", "", "| sonuç | repo |", "|---|---|"]
+    for o in OUTCOMES:
+        out.append(f"| {o} | {d['counts'].get(o, 0)} |")
+    out.append(f"| **toplam** | {sum(d['counts'].values())} |")
+    rt = d["rate"]
+    out += ["", f"**İnsansız başarı oranı (son durum):** {rt['pct']} ({rt['success']}/{rt['auto']}); "
+            f"çalıştırılan {rt['tried']}, insan girdisi {rt['human']} (report.py ile aynı formül).",
+            "", "## Kural → repo → sonuç", "", "| Fix | commit | repo | sonuç |", "|---|---|---|---|"]
+    out += [f"| {r['fix']} | {r['commit']} | {r['repo']} | {r['result']} |" for r in d["rules"]]
+    out += ["", "## Repo tablosu", "", "| repo | evre başı | şimdi | sonuç |", "|---|---|---|---|"]
+    out += [f"| {r['repo']} | {r['base']} | {r['now']} | {r['outcome']}"
+            f"{' (' + r['detail'] + ')' if r['detail'] else ''} |" for r in d["rows"]]
+    return "\n".join(out) + "\n"
+
+
+def resolve_commit(prefix: str) -> str:
+    try:
+        return git("log", "-1", "--format=%h", prefix).strip() or prefix
+    except RuntimeError:
+        return prefix
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--results", type=Path, default=DATA / "results.jsonl")
+    ap.add_argument("--queue", type=Path, default=DATA / "queue.txt")
+    ap.add_argument("--leftovers", type=Path, default=DATA / "leftovers.md")
+    ap.add_argument("--base", default="363ce7c", help="evre basi commit (results.jsonl bu commit'ten okunur)")
+    ap.add_argument("--classify-ref", default=None, help="eski siniflandirici surumu (varsayilan <base>^)")
+    a = ap.parse_args(argv)
+    cref = a.classify_ref or f"{a.base}^"
+    d = build(a.results, a.queue, a.leftovers, a.base, cref, resolve_commit)
+    print(render(d, a.base, cref))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

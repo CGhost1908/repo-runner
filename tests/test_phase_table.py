@@ -1,0 +1,134 @@
+"""tools/trials/phase_table.py: sahte results/queue/leftovers ve sahte git ile kapanis tablosu."""
+import json
+import sys
+from pathlib import Path
+
+from tools.trials import phase_table, report
+
+CLASSIFY_SRC = (Path(phase_table.__file__).parent / "classify.py").read_text(encoding="utf-8")
+
+ERR_5XX = ["GET / HTTP/1.1 500 Internal Server Error"]
+MISSING_KEY = ['key not found: "SECRET_KEY" (KeyError)']
+OTHER = ["something exploded"]
+
+
+def rec(repo, at, verdict="fail", log=None, statuses=("running",), **kw):
+    r = {"repo": repo, "at": at, "verdict": verdict, "commit": "abc", "statuses": list(statuses),
+         "log_tail": log if log is not None else OTHER, "source": "sample"}
+    r.update(kw)
+    return r
+
+
+# 11 repo: her sonuc turu icin en az bir ornek (evre basinda hepsi basarisiz).
+REPOS = ["o/solved", "o/advanced", "o/scoped", "o/human", "o/left", "o/open", "o/queued", "o/noqueue",
+         "o/queued2", "o/gone", "o/ok"]
+BASE_RESULTS = "\n".join(json.dumps(rec(r, 100 + i)) for i, r in enumerate(REPOS[:-1])) + "\n" + json.dumps(
+    rec("o/ok", 120, verdict="success")) + "\n"
+NEW = [
+    rec("o/solved", 200, verdict="success", log=[]),
+    rec("o/advanced", 201, statuses=("installing", "running"), timed_out=True),  # start -> health
+    rec("o/scoped", 202, verdict="out_of_scope", log=[], framework="x"),
+    rec("o/human", 203, log=MISSING_KEY),
+    rec("o/left", 204),  # leftovers.md'de
+    rec("o/open", 205),  # ayni sinif/asama: hala acik
+    rec("o/gone", 206, verdict="error", log=None),  # klon hatasi: gecersiz deneme
+]
+
+
+def fake_git_factory(classify_calls):
+    def fake_git(*args):
+        classify_calls.append(args)
+        if args[0] == "log":
+            return args[-1] + "\n"
+        assert args[0] == "show"
+        ref = args[1]
+        if ref.endswith(":docs/trial-runs/results.jsonl"):
+            return BASE_RESULTS
+        if ref.endswith(":tools/trials/classify.py"):
+            return CLASSIFY_SRC
+        raise AssertionError(ref)
+    return fake_git
+
+
+def setup(tmp_path):
+    res = tmp_path / "results.jsonl"
+    lines = [json.dumps(r) for r in [rec(x, 100 + i) for i, x in enumerate(REPOS[:-1])]]
+    lines += [json.dumps(rec("o/ok", 120, verdict="success"))]
+    lines += ["{bozuk json satiri", "", json.dumps(rec("o/x", 1)).replace("}", "", 1)]  # ayristirilamaz
+    lines += [json.dumps(r) for r in NEW]
+    res.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    q = tmp_path / "queue.txt"
+    q.write_bytes("\ufeffo/other\r\no/queued\r\no/queued2\r\n".encode("utf-8"))
+    lo = tmp_path / "leftovers.md"
+    lo.write_text("o/left | start_unknown | neden\n", encoding="utf-8")
+    return res, q, lo
+
+
+def snapshot(paths):
+    return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in paths}
+
+
+def test_outcomes_counts_and_rate(tmp_path, monkeypatch):
+    res, q, lo = setup(tmp_path)
+    calls = []
+    monkeypatch.setattr(phase_table, "git", fake_git_factory(calls))
+    d = phase_table.build(res, q, lo, "BASE", "BASE^", resolve=lambda c: c)
+    by = {r["repo"]: r for r in d["rows"]}
+    assert d["start_n"] == 10 and "o/ok" not in by
+    want = {"o/solved": "çözüldü", "o/advanced": "ilerledi", "o/scoped": "kapsam dışına alındı",
+            "o/human": "insan girdisi", "o/left": "leftovers.md'de", "o/open": "hâlâ açık",
+            "o/queued": "henüz yeniden denenmedi", "o/queued2": "henüz yeniden denenmedi",
+            "o/noqueue": "henüz yeniden denenmedi", "o/gone": "henüz yeniden denenmedi"}
+    assert "geçersiz deneme" in by["o/gone"]["detail"]
+    assert by["o/noqueue"]["detail"] == "kuyruktan çekildi, kayıt yok"
+    assert {k: v["outcome"] for k, v in by.items()} == want
+    assert by["o/queued"]["detail"] == "kuyrukta #2" and by["o/queued2"]["detail"] == "kuyrukta #3"
+    assert sum(d["counts"].values()) == 10
+    assert d["queue_lines"] == 3  # BOM'lu ilk satir dahil
+    # ayristirilamayan satirlar atlandi: 10 + ok + 6 yeni kayit
+    assert d["records"] == 10 + 1 + len(NEW)
+    # git yalniz show ile ve yalniz iki dosya icin cagrildi
+    assert all(c[0] == "show" for c in calls) and len(calls) == 2
+
+
+def test_rate_matches_report(tmp_path, monkeypatch):
+    res, q, lo = setup(tmp_path)
+    monkeypatch.setattr(phase_table, "git", fake_git_factory([]))
+    d = phase_table.build(res, q, lo, "BASE", "BASE^")
+    text = report.render(report.load(res))
+    rt = d["rate"]
+    assert f"{rt['pct']} ({rt['success']}/{rt['auto']})" in text
+    assert rt["human"] == 1 and rt["success"] == 2  # o/ok ve o/solved; o/human insan girdisi
+
+
+def test_rules_table_and_render(tmp_path, monkeypatch):
+    res, q, lo = setup(tmp_path)
+    monkeypatch.setattr(phase_table, "git", fake_git_factory([]))
+    monkeypatch.setattr(phase_table, "RULES", [("#1", "abc", ["o/solved", "o/ok", "o/hic"])])
+    d = phase_table.build(res, q, lo, "BASE", "BASE^", resolve=lambda c: c + "1")
+    r = {x["repo"]: x for x in d["rules"]}
+    assert r["o/solved"]["result"].startswith("çözüldü") and r["o/solved"]["commit"] == "abc1"
+    assert "evre başı kümesi dışı; şimdi success" in r["o/ok"]["result"]
+    assert "kayıt yok" in r["o/hic"]["result"]
+    out = phase_table.render(d, "BASE", "BASE^")
+    assert "| #1 | abc1 | o/solved |" in out and "| çözüldü | 1 |" in out
+
+
+def test_main_is_read_only(tmp_path, monkeypatch, capsys):
+    res, q, lo = setup(tmp_path)
+    monkeypatch.setattr(phase_table, "git", fake_git_factory([]))
+    before = snapshot([res, q, lo])
+    files_before = sorted(p.name for p in tmp_path.iterdir())
+    rc = phase_table.main(["--results", str(res), "--queue", str(q), "--leftovers", str(lo), "--base", "BASE"])
+    assert rc == 0
+    assert snapshot([res, q, lo]) == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == files_before
+    out = capsys.readouterr().out
+    assert "Evre başı kümesi (arac_siniri): **10**" in out and "İnsansız başarı oranı" in out
+
+
+def test_git_wrapper_only_allows_show_and_log():
+    import pytest
+    with pytest.raises(ValueError):
+        phase_table.git("push")
+    assert "tools.trials.phase_table" in sys.modules
