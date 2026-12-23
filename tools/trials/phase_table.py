@@ -207,6 +207,14 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#301", "5b8c3e0", ["qarax/qarax"]),
     # #302 (Madde 10n): Django ayarlari PostgreSQL motorunu sabit yazmis, HOST loopback, USER/PASSWORD/NAME sabit varsayilanli ve compose postgres yoksa ayni degerlerle postgres yan servisi (django_pg_sidecar, sidecars.infra_services).
     ("#302", "24ed164", ["openstax/openstax-cms"]),
+    # #303 (Madde 10o): kok package.json web uygulama catisi (SvelteKit/Vite/Nuxt/Astro/Remix) + dev/start betigi tasiyorsa ve eklenti araci yoksa alt klasordeki manifest.json eklenti sayilmaz (detector._root_is_web_app).
+    ("#303", "0f67671", ["paoloviviani/Cerea"]),
+    # #304 (Madde 10o): yeniden denemede pod kurulmadan once onceki denemenin kaydi temizlenir (process_runner.release_previous); eski temizlik yeni pod'u siliyordu, `No such container: rr_pod_<ad>`.
+    ("#304", "d99c320", ["go-eagle/eagle"]),
+    # #305 (Madde 10o): php eklenti kurulumu yapiliyorsa .env/.env.example DB_CONNECTION mysql/mariadb -> pdo_mysql, pgsql -> pdo_pgsql listeye eklenir (polyglot._php_db_driver_ext); kok neden `could not find driver`.
+    ("#305", "6f5c726", ["RetroAchievements/RAWeb"]),
+    # #306 (Madde 10o): Gradle/Maven dosyasinda acikca adi gecen, node_modules'suz npm alt dizininde (install* betigi ya da lockfile varsa) derlemeden once `npm ci` / `npm install` (polyglot._java_npm_install_dirs); kok neden npm run build-prod exit 127.
+    ("#306", "380951c", ["cezarykluczynski/stapi"]),
 ]
 
 
