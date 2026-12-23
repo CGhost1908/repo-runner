@@ -792,6 +792,12 @@ class NodeInspectMixin:
         if ws_run != run:
             info = {**info, "run_command": ws_run,
                     "note": (info.get("note", "") + " Fix #160: derlenmemiş workspace bağımlılıkları başlatmadan önce 'build' ile derlenir.").strip()}
+        # Fix #214: uretilmemis Prisma istemcisi (en basa; derlemeler de istemci tiplerine ihtiyac duyar)
+        from backend.services.node_prisma import with_prisma_generate
+        prisma_run = with_prisma_generate(pkg_path, pm, info.get("run_command"))
+        if prisma_run != info.get("run_command"):
+            info = {**info, "run_command": prisma_run,
+                    "note": (info.get("note", "") + " Fix #214: Prisma istemcisi üretilmemiş; başlatmadan önce 'prisma generate' çalışır.").strip()}
         return info
 
     def _inspect_package_json_npm(self, pkg_path: Path, default_port: int) -> dict:
