@@ -2628,13 +2628,13 @@ def _needs_linux(repo_dir: Path, plan: dict) -> bool:
 
 # Fix #128: depo .cargo/config.toml'u konteynerde bulunmayan bir baglayici/hedef isteyebilir.
 _LINUX_GNU = "x86_64-unknown-linux-gnu"
-# Fix #315: repo `[build] target` olarak x86_64 musl bildirmisse gnu'ya zorlanmaz (libc tipleri farkli: qarax-init
+# Fix #316: repo `[build] target` olarak x86_64 musl bildirmisse gnu'ya zorlanmaz (libc tipleri farkli: qarax-init
 # `ioctl(fd, SIOCGIFFLAGS as c_int)` gnu'da u64 ister -> E0308); musl-tools + rustup target ile reponun hedefi derlenir.
 _LINUX_MUSL = "x86_64-unknown-linux-musl"
 RUST_MUSL_PRELUDE = ("(apt-get update && apt-get install -y --no-install-recommends musl-tools"
                      " || echo 'UYARI: musl-tools kurulamadi, derlemeye devam ediliyor')"
                      f"; (rustup target add {_LINUX_MUSL} || echo 'UYARI: musl hedefi eklenemedi, derlemeye devam ediliyor')")
-RUST_MUSL_NOTE = f"Fix #315: .cargo/config.toml hedefi {_LINUX_MUSL}; konteynerde musl-tools + rustup target add ile o hedef derlenir"
+RUST_MUSL_NOTE = f"Fix #316: .cargo/config.toml hedefi {_LINUX_MUSL}; konteynerde musl-tools + rustup target add ile o hedef derlenir"
 
 
 def _rust_wants_musl(repo_dir: Path) -> bool:
@@ -2675,7 +2675,7 @@ def _cargo_config_overrides(repo_dir: Path) -> tuple[tuple, list]:
         env.append(f"CARGO_TARGET_{_LINUX_GNU.upper().replace('-', '_')}_LINKER=cc")
         notes.append("Fix #128: .cargo/config.toml özel linker istiyor; konteynerde cc kullanıldı")
     target = (cfg.get("build") or {}).get("target")
-    if isinstance(target, str) and target not in (_LINUX_GNU, _LINUX_MUSL):  # Fix #315: x86_64 musl zorlanmaz
+    if isinstance(target, str) and target not in (_LINUX_GNU, _LINUX_MUSL):  # Fix #316: x86_64 musl zorlanmaz
         env.append(f"CARGO_BUILD_TARGET={_LINUX_GNU}")
         notes.append(f"Fix #128: .cargo/config.toml hedefi {target}; konteynerde {_LINUX_GNU} derlendi")
     return tuple(env), notes
@@ -3045,7 +3045,7 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         if plan["framework"] == "rust" and _rust_needs_libclang(repo_dir):  # Fix #192
             docker_pre = f"{docker_pre}; {RUST_LIBCLANG_PRELUDE}" if docker_pre else RUST_LIBCLANG_PRELUDE
             found_markers = list(found_markers) + [RUST_LIBCLANG_NOTE]
-        if plan["framework"] == "rust" and _rust_wants_musl(repo_dir):  # Fix #315
+        if plan["framework"] == "rust" and _rust_wants_musl(repo_dir):  # Fix #316
             docker_pre = f"{docker_pre}; {RUST_MUSL_PRELUDE}" if docker_pre else RUST_MUSL_PRELUDE
             found_markers = list(found_markers) + [RUST_MUSL_NOTE]
         if plan["framework"] == "rust" and _rust_needs_protoc(repo_dir):  # Fix #301

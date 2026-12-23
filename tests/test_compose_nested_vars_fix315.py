@@ -1,4 +1,4 @@
-"""Fix #315: `.env.example` degeri baska anahtara basvuruyorsa (DB_PASSWORD="${DB_USERNAME}") yan servis parolasi dusmez."""
+"""Fix #317: `.env.example` degeri baska anahtara basvuruyorsa (DB_PASSWORD="${DB_USERNAME}") yan servis parolasi dusmez."""
 from backend.services import sidecars
 
 

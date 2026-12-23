@@ -1,4 +1,4 @@
-"""Fix #315: repo `.cargo/config.toml` x86_64 musl hedefi bildirirse gnu'ya zorlanmaz; konteynerde musl hazirlanir."""
+"""Fix #316: repo `.cargo/config.toml` x86_64 musl hedefi bildirirse gnu'ya zorlanmaz; konteynerde musl hazirlanir."""
 from backend.services import polyglot
 
 

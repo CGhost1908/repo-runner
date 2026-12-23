@@ -118,7 +118,7 @@ def compose_variables(repo_dir: Path) -> dict[str, str]:
 
 
 def _expand_nested(variables: dict[str, str]) -> dict[str, str]:
-    """Fix #315: compose/.env values may reference other keys (`DB_PASSWORD="${DB_USERNAME}"`, RetroAchievements/RAWeb);
+    """Fix #317: compose/.env values may reference other keys (`DB_PASSWORD="${DB_USERNAME}"`, RetroAchievements/RAWeb);
     the literal `${DB_USERNAME}` made the sidecar drop MYSQL_PASSWORD (-> `Access denied` for the app, whose .env copy
     resolves it). References are expanded from the same repo files (<= 5 passes, so cycles end); unresolvable ones stay
     literal and the entry is dropped by `resolve_vars` exactly as before. Values without `${` are untouched."""
