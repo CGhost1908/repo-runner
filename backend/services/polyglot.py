@@ -1996,9 +1996,42 @@ def _rust_low_mem_env(repo_dir: Path) -> tuple:
     return ()
 
 
+# Fix #232: clap `#[arg(env = "X_HOST", default_value = "127.0.0.1")]` sunucuyu yalniz konteyner loopback'ine baglar; env
+# adi kaynaktan okunur (aiwatchdogs.in: hub/src/main.rs:30 AIWATCHDOGS_HOST). Kesin tek bir bind env varsa 0.0.0.0
+# verilir ve ana makinede port yalniz 127.0.0.1'e yayimlanir. Kimlik dogrulama dokunulmaz: kaynakta loopback kontrolu +
+# token sarti (dinotty: is_loopback() ve DINOTTY_TOKEN) gorulurse kural uygulanmaz (insan girdisi).
+_RUST_BIND_ENV = re.compile(
+    r'env\s*=\s*"([A-Z][A-Z0-9_]{2,40})"[^\n\]]{0,120}?default_value\s*=\s*"(?:127\.0\.0\.1|localhost)"'
+    r'|default_value\s*=\s*"(?:127\.0\.0\.1|localhost)"[^\n\]]{0,120}?env\s*=\s*"([A-Z][A-Z0-9_]{2,40})"'
+)
+_RUST_BIND_NAME = re.compile(r"(?:^|_)(?:HOST|BIND|ADDR|ADDRESS|LISTEN)(?:$|_)")
+_RUST_BIND_NOT = re.compile(r"(?:^|_)(?:DB|DATABASE|REDIS|SMTP|MAIL|PG|POSTGRES|MYSQL|UPSTREAM|PROXY)(?:$|_)")
+_RUST_TOKEN_GATE = re.compile(r"is_loopback\s*\(")
+
+
+def _rust_bind_env(repo_dir: Path) -> Optional[str]:
+    """Kaynakta tek bir `env = "X_HOST", default_value = "127.0.0.1"` varsa env adi; yoksa/belirsizse/token sartliysa None."""
+    names: set[str] = set()
+    for f in iter_repo_files(repo_dir, (".rs",), max_files=400, skip_dirs=SKIP_DIRS | {"target"}):
+        try:
+            text = f.read_text(encoding="utf-8", errors="ignore")[:200_000]
+        except OSError:
+            continue
+        found = {m.group(1) or m.group(2) for m in _RUST_BIND_ENV.finditer(text)}
+        found = {n for n in found if _RUST_BIND_NAME.search(n) and not _RUST_BIND_NOT.search(n)}
+        if not found:
+            continue
+        # bind env'in bulundugu dosyada loopback degilse token isteyen bir kontrol varsa 0.0.0.0 verilmez (insan girdisi)
+        if any(re.search(r"token", text[max(0, g.start() - 600):g.end() + 600], re.IGNORECASE)
+               for g in _RUST_TOKEN_GATE.finditer(text)):
+            return None
+        names |= found
+    return next(iter(names)) if len(names) == 1 else None
+
+
 def _containerize(repo_dir: Path, port: int, image: str, install: Optional[str], run: str,
                   extra_env: tuple = (), app_port: Optional[int] = None, pre: str = "",
-                  volumes: tuple = ()) -> str:
+                  volumes: tuple = (), loopback_publish: bool = False) -> str:
     # Commands that pass the port explicitly listen on it; otherwise guess the app's hardcoded port
     if app_port is None:
         app_port = port if str(port) in run else (infer_app_port(repo_dir) or port)
@@ -2017,7 +2050,8 @@ def _containerize(repo_dir: Path, port: int, image: str, install: Optional[str],
     # zaten varsayilan). Imaj `hugo` kullanicisiyla calisir; hugomods ile ayni olsun diye root.
     shell = "--user root --entrypoint sh " if image.startswith(HUGO_GHCR_IMAGE + ":") else ""
     tail = f"{image} -c" if shell else f"{image} sh -c"
-    return (f'docker run --rm --name {name} -p {port}:{app_port} -e PORT={app_port} {env}'
+    publish = f"127.0.0.1:{port}:{app_port}" if loopback_publish else f"{port}:{app_port}"  # Fix #232
+    return (f'docker run --rm --name {name} -p {publish} -e PORT={app_port} {env}'
             f'-v "{mount}:/app"{anon} -w /app {shell}{tail} "{script}"')
 
 
@@ -2358,6 +2392,11 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         if plan["framework"] == "rust" and _rust_needs_libclang(repo_dir):  # Fix #192
             docker_pre = f"{docker_pre}; {RUST_LIBCLANG_PRELUDE}" if docker_pre else RUST_LIBCLANG_PRELUDE
             found_markers = list(found_markers) + [RUST_LIBCLANG_NOTE]
+        bind_env = _rust_bind_env(repo_dir) if plan["framework"] == "rust" else None  # Fix #232
+        if bind_env:
+            extra_env = tuple(extra_env) + (f"{bind_env}=0.0.0.0",)
+            found_markers = list(found_markers) + [
+                f"Fix #232: kaynakta {bind_env} varsayılanı 127.0.0.1; konteynerde 0.0.0.0 verildi, ana makine portu yalnız 127.0.0.1'e yayımlanır"]
         if plan["framework"] == "rust":  # Fix #196: eksik rust-embed klasoru (arayuz derleme ciktisi)
             from backend.services import rust_embed
             embed_pre = rust_embed.embed_prelude(repo_dir)
@@ -2366,7 +2405,8 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
                 found_markers = list(found_markers) + [rust_embed.NOTE]
         run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"], extra_env,
                             app_port=plan.get("health_port"), pre=docker_pre,
-                            volumes=tuple(plan.get("volumes") or ()))  # Fix #150
+                            volumes=tuple(plan.get("volumes") or ()),  # Fix #150
+                            loopback_publish=bool(bind_env))
         if plan.get("health_note"):  # Fix #66: container port from README curl example, health check on host port
             found_markers = list(found_markers) + [plan["health_note"]]
     elif has_dockerfile and not prebuilt and shutil.which("docker"):
