@@ -1141,6 +1141,28 @@ def _hugo_tag(version: str) -> Optional[str]:
     return f"hugomods/hugo:{prefix}{major}.{minor}.{patch}"
 
 
+# Fix #220: hugomods'ta etiketi olmayan surumler icin resmi imaj (ghcr.io/gohugoio/hugo). 2026-12-23 'tags/list'
+# aninda yayimlanmis v0.M.P etiketleri (minor -> yamalar). Varsayilan olarak extended derlenir (Dockerfile
+# HUGO_BUILD_TAGS=extended; ayri -extended etiketi yok). v0.135'ten onceki surumler yok.
+_HUGO_GHCR_PATCHES = {
+    135: (0,), 136: (0, 1, 2, 3, 4, 5), 137: (0, 1), 138: (0,), 139: (0, 1, 2, 3, 4, 5), 140: (1, 2), 141: (0,),
+    142: (0,), 143: (0, 1), 144: (0, 1, 2), 145: (0,), 146: (0, 1, 2, 3, 4, 6, 7),
+    147: (0, 1, 3, 4, 5, 6, 7, 8, 9), 148: (0, 1, 2), 149: (1,), 150: (0, 1), 151: (0, 1, 2), 152: (0, 1, 2),
+    153: (0, 1, 2, 3, 4, 5), 154: (0, 1, 2, 3, 4, 5), 155: (0, 1, 2, 3), 156: (0,), 157: (0,), 158: (0,),
+    159: (0, 1, 2), 160: (0, 1), 161: (0, 1), 162: (0, 1), 163: (0, 1, 2, 3), 164: (0,), 165: (0,), 166: (0,),
+    167: (0,), 168: (0,), 169: (0,), 170: (0, 1), 171: (0, 1, 2), 172: (0, 1, 2, 3, 4), 173: (0,),
+}
+HUGO_GHCR_IMAGE = "ghcr.io/gohugoio/hugo"
+
+
+def _hugo_ghcr_tag(version: str) -> Optional[str]:
+    """Fix #220: yayimlanmis resmi imaj etiketi ya da None. En yakin yama SECILMEZ: surum birebir yoksa None."""
+    major, minor, patch = (_hugo_ver(version) + (0,))[:3]
+    if major != 0 or patch not in _HUGO_GHCR_PATCHES.get(minor, ()):
+        return None
+    return f"{HUGO_GHCR_IMAGE}:v{major}.{minor}.{patch}"
+
+
 def _hugo_image(repo_dir: Path) -> str:
     """Themes break on newer Hugo (removed template APIs): use the Hugo of the commit's era.
 
@@ -1159,7 +1181,7 @@ def _hugo_image(repo_dir: Path) -> str:
     if (lo is None and hi is None) or _hugo_covers(lo, hi, cur):
         return default
     wanted = lo if lo and cur < _hugo_ver(lo) else hi
-    return _hugo_tag(wanted) or default
+    return _hugo_tag(wanted) or _hugo_ghcr_tag(wanted) or default  # Fix #220: hugomods yoksa resmi imaj
 
 
 def _hugo_version_note(repo_dir: Path) -> Optional[str]:
@@ -1168,6 +1190,8 @@ def _hugo_version_note(repo_dir: Path) -> Optional[str]:
         return warning
     wanted = lo if lo and not _hugo_covers(lo, None, HUGO_LATEST_TAG) else hi
     if _hugo_tag(wanted) is None:
+        if _hugo_ghcr_tag(wanted):
+            return f"Fix #220: bildirilen Hugo {wanted} hugomods'ta yok → resmi imaj {_hugo_ghcr_tag(wanted)}"
         return f"Fix #167: bildirilen Hugo {wanted} için imaj etiketi yok → varsayılan imaj korundu"
     return f"Fix #167: bildirilen Hugo sürümü → {wanted}"
 
@@ -1899,8 +1923,12 @@ def _containerize(repo_dir: Path, port: int, image: str, install: Optional[str],
     env = "".join(f"-e {e} " for e in extra_env)  # callers pass module constants only
     # Fix #150: anonim birimler (yalniz konteyner yolu; callers pass validated /app/... paths)
     anon = "".join(f" -v {v}" for v in volumes)
+    # Fix #220: resmi Hugo imajinin ENTRYPOINT'i `hugo "$@"`; kabuk komutu icin sh'a cevrilir (hugomods'ta kabuk
+    # zaten varsayilan). Imaj `hugo` kullanicisiyla calisir; hugomods ile ayni olsun diye root.
+    shell = "--user root --entrypoint sh " if image.startswith(HUGO_GHCR_IMAGE + ":") else ""
+    tail = f"{image} -c" if shell else f"{image} sh -c"
     return (f'docker run --rm --name {name} -p {port}:{app_port} -e PORT={app_port} {env}'
-            f'-v "{mount}:/app"{anon} -w /app {image} sh -c "{script}"')
+            f'-v "{mount}:/app"{anon} -w /app {shell}{tail} "{script}"')
 
 
 def _dockerfile_cmds(repo_dir: Path, port: int) -> tuple:

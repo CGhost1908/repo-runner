@@ -79,7 +79,7 @@ def test_old_commit_uses_declared_direction(tmp_path, monkeypatch):
     assert polyglot._hugo_image(tmp_path) == "hugomods/hugo:exts-0.154.5"
 
 
-@pytest.mark.parametrize("version", ["0.167.0", "0.100.2", "0.139.1", "1.0.0"])
+@pytest.mark.parametrize("version", ["0.167.1", "0.100.2", "1.0.0"])  # Fix #220: 0.167.0 ve 0.139.1 artik ghcr'de
 def test_unpublished_version_keeps_default_with_note(tmp_path, version):
     _write(tmp_path, {"netlify.toml": f'HUGO_VERSION = "{version}"\n', "theme.toml": 'min_version = "0.164.0"\n'})
     assert polyglot._hugo_image(tmp_path) == DEFAULT
