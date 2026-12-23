@@ -8,6 +8,7 @@ parcasini uretir. Bos klasor yeter: rust-embed'in hata ayiklama derlemesi dosyal
 klasor ve dosya degismez; arayuz derlenmesi repoya ozeldir ve burada yapilmaz. Klasor yolu manifest dizinine goredir
 (`CARGO_MANIFEST_DIR`); repo disina cikan, ortam degiskeni/mutlak yol iceren ya da guvenli olmayan adlar atlanir.
 """
+import json
 import os
 import re
 from pathlib import Path
@@ -81,3 +82,54 @@ def embed_prelude(repo_dir: Path) -> str:
     """Konteyner `pre` parcasi; eksik klasor yoksa bos dize (komut degismez)."""
     dirs = missing_embed_dirs(repo_dir)
     return f"mkdir -p {' '.join(dirs)}" if dirs else ""
+
+
+# Fix #263: eksik klasorun ust dizini bir on yuz paketiyse (package.json + scripts.build) cargo'dan once o paket kurulup
+# derlenir (xichan96/dinotty: `frontend/dist` <- frontend/package.json `build`). Tek ve kesin aday gerekir: eksik
+# klasorlerin ust dizinlerinden tam bir tanesi paket ise; birden cok aday ya da paketsiz ust dizin -> yalniz #196
+# `mkdir -p` (eski davranis). Konteynerde Node apt ile kurulur (#250 kalibi); ana makineye dokunulmaz. Derleme
+# basarisiz olursa bos klasor kalir ve akis eskisi gibi surer.
+FRONTEND_NOTE = "Fix #263: rust-embed klasörünün ön yüz paketi cargo'dan önce konteynerde kurulup derlenir"
+_NODE_APT = ("(apt-get update && apt-get install -y --no-install-recommends nodejs npm"
+             " || echo 'UYARI: nodejs/npm kurulamadi, derlemeye devam ediliyor')")
+
+
+def _has_build_script(pkg: Path) -> bool:
+    try:
+        data = json.loads(pkg.read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return False
+    scripts = data.get("scripts") if isinstance(data, dict) else None
+    return isinstance(scripts, dict) and isinstance(scripts.get("build"), str) and bool(scripts["build"].strip())
+
+
+def _pm_install(repo_dir: Path, pkg_dir: Path) -> str:
+    d = pkg_dir
+    while True:
+        if (d / "pnpm-lock.yaml").is_file():
+            return "npm install -g pnpm && pnpm install && pnpm run build"
+        if (d / "yarn.lock").is_file():
+            return "npm install -g yarn && yarn install && yarn build"
+        if (d / "package-lock.json").is_file():
+            return "npm ci && npm run build"
+        if d == repo_dir or repo_dir not in d.parents:
+            return "npm install && npm run build"
+        d = d.parent
+
+
+def frontend_build_prelude(repo_dir: Path) -> str:
+    """Tek bir on yuz paketi eksik gomulu klasoru uretiyorsa node kurulumu + paket derlemesi; yoksa bos dize."""
+    root = Path(os.path.normpath(repo_dir.resolve()))
+    pkgs: dict[str, Path] = {}
+    for rel in missing_embed_dirs(repo_dir):
+        parent = Path(rel).parent
+        if parent.as_posix() in (".", ""):
+            continue
+        pkg_dir = root / parent
+        if (pkg_dir / "package.json").is_file() and _has_build_script(pkg_dir / "package.json"):
+            pkgs[parent.as_posix()] = pkg_dir
+    if len(pkgs) != 1:
+        return ""
+    rel, pkg_dir = next(iter(pkgs.items()))
+    build = _pm_install(root, pkg_dir)
+    return f"{_NODE_APT}; (cd {rel} && {build} || echo 'UYARI: on yuz derlemesi basarisiz, bos klasorle devam')"

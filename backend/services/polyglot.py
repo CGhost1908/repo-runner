@@ -2561,6 +2561,10 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
             if embed_pre:
                 docker_pre = f"{docker_pre}; {embed_pre}" if docker_pre else embed_pre
                 found_markers = list(found_markers) + [rust_embed.NOTE]
+                fe_pre = rust_embed.frontend_build_prelude(repo_dir)  # Fix #263
+                if fe_pre:
+                    docker_pre = f"{docker_pre}; {fe_pre}"
+                    found_markers = list(found_markers) + [rust_embed.FRONTEND_NOTE]
         run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"], extra_env,
                             app_port=plan.get("health_port"), pre=docker_pre,
                             volumes=tuple(plan.get("volumes") or ()),  # Fix #150
