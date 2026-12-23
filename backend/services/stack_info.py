@@ -67,6 +67,21 @@ def read_text_any(path: Path) -> str:
     return raw.decode("utf-8-sig", errors="ignore")
 
 
+_PURPOSE_QUALIFIERS = frozenset({"dev", "develop", "development", "test", "tests", "testing", "doc", "docs", "lint", "ci",
+                                 "typing", "style", "tox", "local"})
+_PROJECT_DEP_FILES = ("pyproject.toml", "setup.py", "setup.cfg", "Pipfile")
+
+
+def _is_purpose_requirements(d: Path, name: str) -> bool:
+    """Fix #246: `requirements-dev.txt` gibi amaca ozgu dosya yazim hatasi degildir (bulanik eslesme yalniz yazim
+    hatasi icindir) ve uygulamanin bagimliliklarini tasimaz. Proje ayrica pyproject/setup/Pipfile ile bagimlilik
+    bildiriyorsa dosya gormezden gelinir; baska bildirim yoksa eski davranis korunur."""
+    parts = [p for p in re.split(r"[-_.\s]+", name.lower().removesuffix(".txt")) if p]
+    if not parts or not (set(parts[1:]) & _PURPOSE_QUALIFIERS):
+        return False
+    return any((d / f).is_file() for f in _PROJECT_DEP_FILES)
+
+
 def find_requirements(d: Path) -> Optional[str]:
     """requirements file name in d: exact, a typo of it (reqiurements.txt), or requirements/<base|prod>.txt."""
     import difflib
@@ -74,7 +89,7 @@ def find_requirements(d: Path) -> Optional[str]:
         return "requirements.txt"
     txts = [f.name for f in d.glob("*.txt")] if d.is_dir() else []
     close = difflib.get_close_matches("requirements.txt", txts, n=1, cutoff=0.8)
-    if close:
+    if close and not _is_purpose_requirements(d, close[0]):
         return close[0]
     for name in ("base.txt", "prod.txt", "production.txt", "common.txt"):
         if (d / "requirements" / name).exists():
