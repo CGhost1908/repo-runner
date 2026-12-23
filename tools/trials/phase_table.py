@@ -239,6 +239,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#317", "d99b3c7", ["RetroAchievements/RAWeb"]),
     # #318 (Madde 10w): #306 ile npm ci calisan Java alt dizininin package.json'unda Angular CLI/devkit varsa apt'in eski Node'u (22.22.1, EBADENGINE) yerine npm ci oncesi `n 24`; Angular CLI desteklenmeyen Node'da exit 3 verir
     ("#318", "b2bb9e1", ["cezarykluczynski/stapi"]),
+    # #319 (Madde 10x): README'nin belgeledigi urun binary'si (cmd/<modul adi>) dinlemeyen CLI, secilen main paketi yardimci sunucuysa framework=cli
+    ("#319", "6dc073e", ["ehabterra/apispec"]),
+    # #320 (Madde 10x): bildirilen Hugo surumu (netlify 0.100.2) yayimlanmamissa kaldirilan-ozellik (google_analytics_async) yeniden denemesi 0.124.1'e
+    ("#320", "c022281", ["coredns/coredns.io"]),
 ]
 
 
