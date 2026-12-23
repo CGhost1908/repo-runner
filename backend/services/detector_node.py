@@ -520,6 +520,73 @@ def workspace_app_package(repo_dir: Path) -> Optional[Path]:
     return best[1] if best else None
 
 
+_SUBPKG_SERVER_TOOLS = frozenset({"vite", "next", "nuxt", "nuxi", "astro", "docusaurus"})
+_SUBPKG_KINDS = (("playground", ("playground", "playgrounds")),
+                 ("example", ("example", "examples", "demo", "demos", "sandbox")),
+                 ("docs", ("docs", "doc")))
+_RECURSIVE_RUN_RE = re.compile(r"(?:\s|^)(?:-r|--recursive|-ws|--workspaces|--parallel)(?:\s|$)")
+
+
+def _root_has_no_server_script(root_scripts: dict) -> bool:
+    """Fix #244: kokteki dev/start/serve betiklerinin hicbiri tek bir sunucu baslatmiyor (yok, echo/derleyici watch'u ya da
+    tum workspace'e `-r`/`--workspaces` ile yayilan calistirici)."""
+    for key in _RUN_SCRIPTS:
+        body = root_scripts.get(key)
+        if not isinstance(body, str) or not body.strip():
+            continue
+        if _is_non_server_script(body, root_scripts) or _RECURSIVE_RUN_RE.search(body):
+            continue
+        return False
+    return True
+
+
+def _subpackage_server_kind(pkg: Path, repo_dir: Path) -> Optional[str]:
+    """playground | example | docs: alt paket kendi vite/next/nuxt/astro/docusaurus dev|start betigine sahipse tur, yoksa None."""
+    scripts, _ = _run_scripts(pkg)
+    rel = [x.lower() for x in pkg.relative_to(repo_dir).parts[:-1]]
+    body = ""
+    for key in ("dev", "start", "serve"):
+        cand = scripts.get(key)
+        if isinstance(cand, str) and _script_tool(cand) in _SUBPKG_SERVER_TOOLS and not _NON_DEV_SUBCMD_RE.search(cand):
+            body = cand
+            break
+    if not body:
+        return None
+    for kind, names in _SUBPKG_KINDS:
+        if any(x in names for x in rel) or (kind == "playground" and "playground" in body.lower()):
+            return kind
+    return None
+
+
+def alt_subpackage_server(repo_dir: Path) -> Optional[tuple[Path, str]]:
+    """Fix #244: kok kutuphane/CLI iken (cagiran bunu dogrular) calistirilabilir TEK alt paket: kendi web sunucu betigi
+    (vite/next/nuxt/nuxi/astro/docusaurus dev|start) olan playground, example ya da docs paketi. Oncelik playground >
+    example > docs; secilen turde birden cok aday varsa belirsiz sayilir (None). Donus: (package.json, tur)."""
+    root_scripts, _ = _run_scripts(repo_dir / "package.json")
+    if not _root_has_no_server_script(root_scripts):
+        return None
+    cands: list[Path] = list(_workspace_package_jsons(repo_dir))
+    for pat in ("playground*/package.json", "playground*/*/package.json", "example*/*/package.json",
+                "demo*/*/package.json", "docs/package.json", "doc/package.json"):
+        for f in sorted(repo_dir.glob(pat)):
+            if f not in cands:
+                cands.append(f)
+    by_kind: dict[str, list[Path]] = {}
+    for pkg in cands:
+        if not pkg.is_file() or pkg == repo_dir / "package.json":
+            continue
+        if any(x in ("node_modules", ".git") for x in pkg.relative_to(repo_dir).parts):
+            continue
+        kind = _subpackage_server_kind(pkg, repo_dir)
+        if kind:
+            by_kind.setdefault(kind, []).append(pkg)
+    for kind, _names in _SUBPKG_KINDS:
+        found = by_kind.get(kind)
+        if found:
+            return (found[0], kind) if len(found) == 1 else None
+    return None
+
+
 _FILTER_TARGET = re.compile(r"^(?:pnpm\s+(?:--filter|-F)[\s=]+|npm\s+(?:run\s+\S+\s+)?(?:-w|--workspace)[\s=]+"
                             r"|yarn\s+workspace\s+)(\S+)")
 

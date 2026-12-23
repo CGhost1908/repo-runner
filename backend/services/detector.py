@@ -675,11 +675,21 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             from backend.services.desktop_runner import is_tauri_repo
             from backend.services.detector_node import workspace_app_package
             app_pkg = workspace_app_package(repo_dir)  # Fix #121: kokte calistirma betigi yok -> monorepo uygulama paketi
+            alt_kind = None
+            if app_pkg is None and self._node_library_marker(repo_dir, package_json):
+                # Fix #244: kok kutuphane/CLI; kendi web sunucusu olan TEK playground/example/docs alt paketi once calisir
+                from backend.services.detector_node import alt_subpackage_server
+                alt = alt_subpackage_server(repo_dir)
+                if alt:
+                    app_pkg, alt_kind = alt
             pkg_info = self._inspect_package_json(app_pkg or package_json, port)
             svc_dir = app_pkg.parent.relative_to(repo_dir).as_posix() if app_pkg else "."
             if app_pkg:
                 app_note = (f"Fix #121/#137: kök package.json'da dev/start/serve yok ya da CLI paketine yönleniyor; "
                             f"monorepo uygulama paketi '{svc_dir}' seçildi.")
+                if alt_kind:
+                    app_note = (f"Fix #244 (alt paket): kök kütüphane/CLI; kendi web sunucusu olan {alt_kind} alt paketi "
+                                f"'{svc_dir}' seçildi (öncelik playground > example > docs).")
                 # Fix #158: paketin kendi notu (ornegin yerel arac notu) ezilmez
                 pkg_info = {**pkg_info, "note": " ".join(n for n in (app_note, pkg_info.get("note")) if n)}
             if pkg_info.get("framework") == "desktop" or is_tauri_repo(repo_dir):
