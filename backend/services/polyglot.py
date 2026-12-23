@@ -1523,8 +1523,9 @@ def _java_image(repo_dir: Path, tool: str) -> str:
 # satirinda tirnakli npm|npx|node; Maven'da exec-maven-plugin <executable> ya da antrun <exec executable>.
 # Node'u kendi indiren eklentiler (node-gradle, frontend-maven-plugin) varsa sinyal sayilmaz. Yalniz Docker yolunda,
 # derlemeden once konteyner icinde apt ile nodejs+npm kurulur; ana makineye dokunulmaz.
+# Fix #276: yazilmis gorev sinifi `new ProcessBuilder(['npm', ...])` ile calistirir (stapi NpmRunBuild; #250 yalniz Exec gorurdu).
 _GRADLE_NODE_CALL = re.compile(
-    r"""\b(?:commandLine|executable|args)\b[^\n]*['"](?:npm|npx|node)(?:\.cmd)?['"]""")
+    r"""\b(?:commandLine|executable|args|ProcessBuilder)\b[^\n]*['"](?:npm|npx|node)(?:\.cmd)?['"]""")
 _GRADLE_NODE_PLUGIN = re.compile(r"com\.github\.node-gradle|com\.moowork\.node|nodeVersion|nodeDownload")
 _MAVEN_NODE_CALL = re.compile(
     r"""<executable>\s*(?:npm|npx|node)(?:\.cmd)?\s*</executable>|<exec\s[^>]*executable\s*=\s*["'](?:npm|npx|node)(?:\.cmd)?["']""")

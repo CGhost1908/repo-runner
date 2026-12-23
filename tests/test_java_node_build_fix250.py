@@ -78,3 +78,32 @@ def test_docker_command_installs_node_inside_container(tmp_path, monkeypatch):
     script = cmd.split(" sh -c ", 1)[1]
     assert script.index("apt-get install") < script.index("./gradlew build")  # Node, derlemeden once
     assert any("Fix #250" in m for m in info.detected_files)
+
+
+# Fix #276: kendi gorev sinifi ProcessBuilder ile npm calistirdiginda da sinyal sayilir (stapi NpmRunBuild).
+_PB_CLASS = ("class NpmRunBuild extends DefaultTask {\n  @TaskAction\n  def run() {\n"
+             "    ProcessBuilder pb\n    if (windows) {\n      pb = new ProcessBuilder(['cmd', '/c', 'npm', 'run', 'build-prod'])\n"
+             "    } else {\n      pb = new ProcessBuilder(['npm', 'run', 'build-prod'])\n    }\n  }\n}")
+
+
+def test_processbuilder_npm_detected(tmp_path):
+    _w(tmp_path, "server/build.gradle", _PB_CLASS)
+    assert polyglot._java_build_calls_node(tmp_path) == "server/build.gradle"
+
+
+@pytest.mark.parametrize("text", [
+    "def pb = new ProcessBuilder(['git', 'rev-parse', 'HEAD'])",
+    "// new ProcessBuilder(['npm', 'ci'])\napply plugin: 'java'",
+    "plugins { id 'com.github.node-gradle.node' }\nnew ProcessBuilder(['npm', 'ci'])",
+])
+def test_processbuilder_other_not_detected(tmp_path, text):
+    _w(tmp_path, "build.gradle", text)
+    assert polyglot._java_build_calls_node(tmp_path) is None
+
+
+def test_processbuilder_plan_gets_node_prelude(tmp_path):
+    _w(tmp_path, "gradlew", "#!/bin/sh")
+    _w(tmp_path, "build.gradle", "apply plugin: 'java'")
+    _w(tmp_path, "server/build.gradle", _PB_CLASS)
+    plan = polyglot._plan(tmp_path, 8301)
+    assert plan["docker_pre"] == polyglot.JAVA_NODE_PRELUDE
