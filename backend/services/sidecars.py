@@ -78,6 +78,26 @@ def _image_base(image: str) -> str:
     return image.split("/")[-1].split(":")[0].lower()
 
 
+# Fix #234: compose `build:` + `image: mariadb-pv:10` names a LOCAL image (RAWeb): it is not on any registry, so
+# `docker run` failed with "pull access denied" and the whole pod was unusable. A locally built image whose name is an
+# official infra name plus a suffix is run as the official image (same major tag when it is a plain version).
+_OFFICIAL_INFRA = ("mariadb", "mysql", "postgres", "redis", "memcached")
+_PLAIN_TAG = re.compile(r"\d+(?:\.\d+){0,2}")
+
+
+def official_image(svc: dict, image_base: str) -> str:
+    """The compose image, or its official counterpart when it is a repo-built local image (`build:`) like mariadb-pv."""
+    image = svc["image"]
+    if "build" not in svc:
+        return image
+    for name in _OFFICIAL_INFRA:
+        if image_base != name and re.match(rf"{name}[-_.]", image_base):
+            last = image.split("/")[-1]
+            tag = last.split(":", 1)[1] if ":" in last else "latest"
+            return f"{name}:{tag if _PLAIN_TAG.fullmatch(tag) else 'latest'}"
+    return image
+
+
 def _is_infra_image(image_base: str) -> bool:
     """Return True if image_base names an infra service and not a management UI or exporter."""
     if not any(k in image_base for k in INFRA_KEYWORDS):
@@ -133,7 +153,7 @@ def infra_services(repo_dir: Path) -> list[dict]:
         auth_defaults = _default_auth_env(image_base, env)  # after the ${ filter: a dropped ${PASS} counts as unset
         out.append({
             "name": name,
-            "image": svc["image"],
+            "image": official_image(svc, image_base),  # Fix #234
             "env": env + auth_defaults,
             "auth_defaults": auth_defaults,
             "command": cmd if isinstance(cmd, list) else (cmd.split() if isinstance(cmd, str) else []),
