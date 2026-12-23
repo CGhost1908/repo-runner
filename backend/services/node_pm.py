@@ -222,6 +222,57 @@ def required_node_major(pkg_dir: Path, commit_date: str | None) -> int | None:
     return None
 
 
+# Fix #224: yalniz katı surum metinleri okunur: 26, 26.14, 26.14.0, 26.x, ^26.14.0, ~26.1.0, =26.0.0, v26.1.0.
+# `>=`, `<`, `||`, `-` araligi, `*`, lts/*, latest, node gibi her sey okunamaz sayilir (None).
+_STRICT_NODE_SPEC = re.compile(r"^\s*(?:[\^~=]\s*)?v?(\d{1,3})(?:\.(?:\d{1,4}|[xX*])){0,2}\s*$")
+
+
+def _strict_node_major(text) -> int | None:
+    m = _STRICT_NODE_SPEC.match(text) if isinstance(text, str) else None
+    return int(m.group(1)) if m else None
+
+
+def declared_node_major(pkg_dir: Path) -> int | None:
+    """Fix #224: bildirilen Node ana surumu, yalniz katı okunabilirse. Kaynaklar sirayla: .nvmrc / .node-version
+    (klasor ve en cok iki ust klasor), package.json `engines.node`, `volta.node`. Okunamayan kaynak atlanir."""
+    for d in (pkg_dir, *pkg_dir.parents[:2]):
+        for name in (".nvmrc", ".node-version"):
+            f = d / name
+            try:
+                lines = f.read_text(encoding="utf-8", errors="ignore").splitlines() if f.is_file() else []
+            except OSError:
+                lines = []
+            first = next((ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")), "")
+            major = _strict_node_major(first)
+            if major is not None:
+                return major
+    try:
+        data = json.loads((pkg_dir / "package.json").read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    engines, volta = data.get("engines"), data.get("volta")
+    for spec in (engines.get("node") if isinstance(engines, dict) else None,
+                 volta.get("node") if isinstance(volta, dict) else None):
+        major = _strict_node_major(spec)
+        if major is not None:
+            return major
+    return None
+
+
+def newer_node_major(pkg_dir: Path, native: int | None) -> int | None:
+    """Fix #224: bildirilen Node ana surumu yerel Node'dan YENIYSE o ana surum, aksi halde None.
+
+    iloveitaly/python-starter-template: web/ `engines.node ^26.14.0`, yerel 24.19.0 -> ERR_PNPM_UNSUPPORTED_ENGINE.
+    Esit/eski ya da okunamayan bildirimde None: davranis eskisiyle birebir ayni.
+    """
+    if native is None:
+        return None
+    major = declared_node_major(pkg_dir)
+    return major if major is not None and major > native else None
+
+
 def native_node_major() -> int | None:
     import subprocess
     try:

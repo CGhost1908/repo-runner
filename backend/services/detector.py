@@ -554,8 +554,8 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
         """Old JS projects (node-sass, ts-node loaders, webpack 4) break on a much newer Node: containerize them."""
         from backend.services.env_manager import EnvManager
         from backend.services.node_pm import (CONTAINERIZE_BEHIND_MAJORS, containerize_node_service,
-                                              docker_node_tag_exists, native_node_major,
-                                              node_sass_container_major, required_node_major)
+                                              docker_node_tag_exists, native_node_major, newer_node_major,
+                                              node_image_tag, node_sass_container_major, required_node_major)
         native = native_node_major()
         date = EnvManager.repo_commit_date(repo_dir)
         changed = []
@@ -572,6 +572,10 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             elif (sass := node_sass_container_major(pkg_dir, native)) and docker_node_tag_exists(str(sass)):
                 # Fix #209: node-sass has no binding for the local Node major: build inside node:<newest supported>
                 svc.update(containerize_node_service(svc, repo_dir, sass))
+                changed.append(svc)
+            elif (newer := newer_node_major(pkg_dir, native)) and docker_node_tag_exists(node_image_tag(pkg_dir, newer)):
+                # Fix #224: declared Node major (strictly read) is NEWER than the local one: use node:<declared>
+                svc.update(containerize_node_service(svc, repo_dir, newer))
                 changed.append(svc)
         if len(info.services or []) == 1 and changed:
             info.install_command, info.run_command = changed[0]["install_command"], changed[0]["run_command"]
