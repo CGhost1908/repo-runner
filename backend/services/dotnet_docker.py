@@ -190,8 +190,13 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
         return info
     have = installed_sdk_majors()
     have_versions = installed_sdk_versions()
-    plans = []  # (servis, port, proje, imaj|None, ana surum)
+    plans = []  # (servis, port, proje, imaj|None, ana surum); dotnet olmayan servis: (servis, None, None, None, None)
     for svc in info.services or []:
+        # Fix #223: dotnet olmayan servis (Node/SPA arayuzu) yerelde kalir; eskiden tek bu servis butun konteyner
+        # yolunu kapatiyordu (avenvail/avenvail: global.json 10.0.404 + Nuxt `frontend/`).
+        if svc.get("framework") != "dotnet":
+            plans.append((svc, None, None, None, None))
+            continue
         m = _RUN.match(svc.get("run_command") or "")
         port = svc.get("port")
         if not m or not port:
@@ -205,6 +210,9 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
     top = max(p[4] for p in plans if p[3] and p[4] is not None)
     services, images = [], []
     for svc, port, project, image, _need in plans:
+        if project is None:  # Fix #223: dotnet olmayan servis aynen kalir
+            services.append(svc)
+            continue
         image = image or SDK_IMAGE.format(major=top)  # baska servis konteynerde: hepsi ayni modda calisir
         images.append(image)
         cmd = f"dotnet run --project {project} --urls http://0.0.0.0:{port}"
