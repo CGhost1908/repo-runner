@@ -207,6 +207,10 @@ def test_real_rules_cover_second_round_fixes():
     assert rules["#210"] == ("02166f5", ["RetroAchievements/RAWeb", "liberusoftware/project-real-estate-laravel-php-filament"])
     assert rules["#214"] == ("1272bf3", ["palavido-dev/gratis-gis", "Nerimity/nerimity-server"])
     assert rules["#215"] == ("c5b4e5f", ["nuxt-modules/mcp-toolkit", "besidka/besidka"])
+    assert rules["#216"] == ("fa5240d", ["ppxb/miyabi"])
+    assert rules["#217"] == ("376328e", ["roshan-raj/Alumni-Connect"])
+    assert rules["#218"] == ("00d4f53", ["Nerimity/nerimity-server"])
+    assert rules["#219"] == ("a533845", ["sh1nj1/collavre"])
     # tek tek tekil: ayni Fix iki kez yok, ayni (Fix, repo) cifti tekrar etmiyor
     pairs = [(f, r.lower()) for f, _, repos in phase_table.RULES for r in repos]
     assert len(pairs) == len(set(pairs))

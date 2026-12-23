@@ -81,6 +81,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     # #214-#215: docs/repo-trials/2026-12-23.md "Madde 3a: eksik üretilmiş dosya" (Prisma istemcisi; Nuxt modül hazırlığı).
     ("#214", "1272bf3", ["palavido-dev/gratis-gis", "Nerimity/nerimity-server"]),
     ("#215", "c5b4e5f", ["nuxt-modules/mcp-toolkit", "besidka/besidka"]),
+    # #216-#219: docs/repo-trials/2026-12-23.md "Madde 3b: kalan üretilmiş dosya kümeleri".
+    ("#216", "fa5240d", ["ppxb/miyabi"]),
+    ("#217", "376328e", ["roshan-raj/Alumni-Connect"]),
+    ("#218", "00d4f53", ["Nerimity/nerimity-server"]),
+    ("#219", "a533845", ["sh1nj1/collavre"]),
 ]
 
 
