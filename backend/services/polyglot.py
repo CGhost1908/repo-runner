@@ -1781,6 +1781,9 @@ def _rails_engine_dummy_prepare(repo_dir: Path) -> bool:
 
 # db:prepare basarisiz olursa sunucu yine baslar: davranis onceki haliyle (hicbir sey hazirlanmamis) ayni kalir
 RAILS_SERVER_DB_PREPARE = "(bundle exec rails db:prepare || echo 'UYARI: db:prepare basarisiz, sunucu yine de baslatiliyor')"
+# Fix #289: motor binstub'inda `rails db:prepare` tanimli degildir (`Unrecognized command "db:prepare"`, yalniz db:create/db:migrate
+# sarmalayicilari vardir); dummy veritabani `db:migrate` ile (SQLite dosyasini da olusturur) hazirlanir. Basarisizlik yine yalniz uyarir.
+RAILS_ENGINE_DB_MIGRATE = "(bundle exec rails db:migrate || echo 'UYARI: db:migrate basarisiz, sunucu yine de baslatiliyor')"
 
 
 _LARAVEL_SQLITE_DB = re.compile(r"^DB_CONNECTION=['\"]?sqlite['\"]?\s*$", re.MULTILINE)
@@ -2346,8 +2349,8 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         elif rails and (tpl := _rails_database_template(repo_dir)) and _rails_sqlite_prepare(repo_dir, repo_dir / "config" / tpl):
             # Fix #270: yalniz konteyner icinde kopyalanir (gitignored hedef); mevcut database.yml'e dokunulmaz
             run = f"([ -f config/database.yml ] || cp config/{tpl} config/database.yml) && {RAILS_SERVER_DB_PREPARE} && {run}"
-        elif rails and _rails_engine_dummy_prepare(repo_dir):  # Fix #270
-            run = f"{RAILS_SERVER_DB_PREPARE} && {run}"
+        elif rails and _rails_engine_dummy_prepare(repo_dir):  # Fix #270, Fix #289 (motorda db:prepare yok -> db:migrate)
+            run = f"{RAILS_ENGINE_DB_MIGRATE} && {run}"
         apt = _ruby_apt_packages(repo_dir, gemfile)
         js_build = _rails_js_build_cmd(repo_dir, gemfile) if rails else None
         if js_build:  # Fix #219

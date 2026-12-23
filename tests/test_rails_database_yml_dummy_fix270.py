@@ -56,7 +56,9 @@ def _engine(root, with_dummy_yml=True, binstub=BINSTUB):
 def test_engine_with_dummy_database_yml_prepares_dummy_db(tmp_path):  # AlchemyCMS/alchemy_cms
     _engine(tmp_path)
     assert polyglot._rails_engine_dummy_prepare(tmp_path)
-    assert polyglot._plan(tmp_path, 3000)["run"] == f"{PREPARE} && {SERVE}"
+    # Fix #289: motor binstub'inda `rails db:prepare` yok (alchemy_cms: Unrecognized command), dummy db db:migrate ile hazirlanir
+    run = polyglot._plan(tmp_path, 3000)["run"]
+    assert run == f"{polyglot.RAILS_ENGINE_DB_MIGRATE} && {SERVE}" and "db:prepare" not in run
 
 
 def test_engine_without_dummy_config_or_plain_binstub_unchanged(tmp_path):
