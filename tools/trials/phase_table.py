@@ -237,6 +237,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#316", "4243789", ["qarax/qarax"]),
     # #317 (Madde 10v): .env.example degeri baska anahtara basvuruyorsa (DB_PASSWORD="${DB_USERNAME}") compose yan servis degiskenleri ic ice cozulur; MYSQL_PASSWORD dusmez, uygulama `Access denied` almaz
     ("#317", "d99b3c7", ["RetroAchievements/RAWeb"]),
+    # #318 (Madde 10w): #306 ile npm ci calisan Java alt dizininin package.json'unda Angular CLI/devkit varsa apt'in eski Node'u (22.22.1, EBADENGINE) yerine npm ci oncesi `n 24`; Angular CLI desteklenmeyen Node'da exit 3 verir
+    ("#318", "b2bb9e1", ["cezarykluczynski/stapi"]),
 ]
 
 
