@@ -271,6 +271,9 @@ def infra_services(repo_dir: Path) -> list[dict]:
             out.append(pg)
     from backend.services import rack_kv_sidecar  # Fix #288: Rack uygulamasi kaynakta Redis/Memcached istemcisi kuruyor
     out.extend(rack_kv_sidecar.filter_new(rack_kv_sidecar.services(repo_dir), out))
+    from backend.services import mongo_sidecar  # Fix #312: Node uygulamasi yerel MongoDB bekliyor, compose mongo kurmuyor
+    if mongo := mongo_sidecar.service(repo_dir, out):
+        out.append(mongo)
     return out
 
 
