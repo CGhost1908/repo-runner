@@ -227,6 +227,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#311", "5016c54", ["erwinkramer/bank-api"]),
     # #312 (Madde 10s): package.json mongoose/mongodb + yerel mongodb://localhost|127.0.0.1 adresi ya da MONGO*_URI/URL anahtari var, uzak MongoDB adresi yok, compose mongo kurmuyorsa pod'a atilabilir `mongo:6` yan servisi (yapilandirma kullanicisi gecici sunucuda yaratilir, port yalniz 127.0.0.1). Sinyalsiz/compose mongolu/uzak adresli projeler ayni.
     ("#312", "de65ca8", ["OpenUserJS/OpenUserJS.org"]),
+    # #313 (Madde 10t): yarn v1 kurulumu `The engine "node" is incompatible with this module` ile dusunce (alt bagimliligin engines araligi yerel Node'a uymuyor) bir kez `--ignore-engines` ile yeniden denenir; repo dosyalarina yazilmaz, npm/pnpm ayni.
+    ("#313", "902fef5", ["exa-studio/ApiVault"]),
 ]
 
 
