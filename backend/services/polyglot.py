@@ -1025,10 +1025,30 @@ def _php_required_exts(repo_dir: Path) -> set[str]:
     return {e for e in out if _PHP_EXT_NAME.match(e)}
 
 
+# Fix #305: .env / .env.example `DB_CONNECTION` surucusu (mysql/mariadb/pgsql); resmi php imajinda pdo_mysql / pdo_pgsql yoktur
+# (RAWeb: `could not find driver`). Yalniz eklenti kurulumu zaten yapilacaksa listeye eklenir; sqlite ek bir sey istemez.
+_PHP_DB_DRIVER_EXT = {"mysql": "pdo_mysql", "mariadb": "pdo_mysql", "pgsql": "pdo_pgsql"}
+_PHP_DB_CONNECTION = re.compile(r"^\s*DB_CONNECTION\s*=\s*['\"]?([A-Za-z]+)['\"]?\s*(?:#.*)?$", re.MULTILINE)
+
+
+def _php_db_driver_ext(repo_dir: Path) -> Optional[str]:
+    for name in (".env", ".env.example"):
+        path = repo_dir / name
+        if not path.is_file():
+            continue
+        m = _PHP_DB_CONNECTION.search(read_text_any(path))
+        if m:
+            return _PHP_DB_DRIVER_EXT.get(m.group(1).lower())
+    return None
+
+
 def _php_missing_exts(repo_dir: Path) -> list[str]:
     """Eksik eklentiler; kurulum yapilacaksa Composer'in arsiv acmasi icin zip de eklenir."""
     missing = _php_required_exts(repo_dir) - _PHP_BUILTIN_EXTS
-    return sorted(missing | {"zip"}) if missing else []
+    if not missing:
+        return []
+    driver = _php_db_driver_ext(repo_dir)  # Fix #305
+    return sorted(missing | {"zip"} | ({driver} if driver else set()))
 
 
 # Fix #207: izin listesindeki php imaj surumleri (kucukten buyuge). Listede olmayan surume asla gecilmez.
