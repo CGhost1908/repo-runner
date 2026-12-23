@@ -1795,7 +1795,7 @@ def _laravel_prepare(repo_dir: Path) -> list[str]:
     """Fix #239: Laravel icin sunucudan once bir kez hazirlik komutlari (sirali kabuk adimlari).
 
     OpenDominion: .env.example'da APP_KEY bos ve veritabani (mariadb, compose'ta) bos oldugu icin her istek HTTP 500.
-    - APP_KEY bossa `key:generate --force`; var olan anahtar korunur (grep korumasi), .env yoksa .env.example kopyalanir.
+    - APP_KEY bossa `key:generate --force` (Fix #297: calisma zamani grep korumasi yok; dolu anahtar plan asamasinda adimi hic eklemez), .env yoksa .env.example kopyalanir.
     - DB_CONNECTION mysql/mariadb/pgsql ve compose yan servis kuruyorsa `migrate --force`; basarisizlik yalniz uyarir.
     - Fix #267: DB_CONNECTION=sqlite ve database/database.sqlite yoksa dosyayi olusturup bir kez `migrate --force`."""
     from backend.services import sidecars
@@ -1808,7 +1808,9 @@ def _laravel_prepare(repo_dir: Path) -> list[str]:
     if re.search(r"^APP_KEY=\s*$", text, re.MULTILINE):
         if not env_file.is_file():
             steps.append("([ -f .env ] || cp .env.example .env)")
-        steps.append("(grep -Eq '^APP_KEY=.+' .env || php artisan key:generate --force)")
+        # Fix #297: the step exists only because the key is empty in the file read above, so no runtime grep guard
+        # (trial 913c86b: statamic/reviactyl kept `APP_KEY=` and MissingAppKeyException, no "key set" line in any log).
+        steps.append("(php artisan key:generate --force || echo 'UYARI: key:generate basarisiz, sunucu yine de baslatiliyor')")
     if _LARAVEL_SERVER_DB.search(text) and sidecars.infra_services(repo_dir):
         steps.append("(php artisan migrate --force || echo 'UYARI: migrate basarisiz, sunucu yine de baslatiliyor')")
     if (_LARAVEL_SQLITE_DB.search(text) and not _LARAVEL_CUSTOM_DB_FILE.search(text)

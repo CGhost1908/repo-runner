@@ -20,7 +20,7 @@ def test_empty_app_key_and_mariadb_sidecar(tmp_path):
     run = polyglot._plan(tmp_path, 3000)["run"]
     steps = run.split(" && ")
     assert steps[0] == "([ -f .env ] || cp .env.example .env)"
-    assert "key:generate --force" in steps[1] and "grep -Eq '^APP_KEY=.+' .env" in steps[1]  # existing key is kept
+    assert steps[1].startswith("(php artisan key:generate --force")  # Fix #297: no runtime grep guard
     assert steps[2].startswith("(php artisan migrate --force || echo") and steps[3] == SERVE
 
 
