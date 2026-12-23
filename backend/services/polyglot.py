@@ -333,7 +333,8 @@ def _go_cli_reason(repo_dir: Path) -> Optional[str]:
         mod_text = gomod.read_text(encoding="utf-8", errors="ignore")[:100_000]
     except OSError:
         return None
-    return _go_cli_reason_gomod(repo_dir, mod_text) or _go_cli_reason_main(repo_dir)
+    return (_go_cli_reason_gomod(repo_dir, mod_text) or _go_cli_reason_main(repo_dir)
+            or _go_cli_reason_product_binary(repo_dir))
 
 
 def _go_cli_reason_gomod(repo_dir: Path, mod_text: str) -> Optional[str]:
@@ -445,7 +446,7 @@ def _go_dockerfile_serves(repo_dir: Path) -> bool:
     return bool(re.search(r"^\s*(?:CMD|ENTRYPOINT)\b[^\n]*\b(?:serve|server|runserver)\b", text, re.M | re.I))
 
 
-def _go_cli_reason_main(repo_dir: Path) -> Optional[str]:
+def _go_cli_reason_main(repo_dir: Path, target: Optional[str] = None) -> Optional[str]:
     """Fix #155: secilen main paketi ve onun yerel paketleri (gecisli, ayni modul) dinleme cagrisi icermiyor ve CLI
     kanitina (CLI catisi, `flag`, os.Args) sahipse Go CLI/kod uretici aracidir. Kuskuda None (bugunku sonuc)."""
     if _go_dockerfile_exposes(repo_dir) or _go_dockerfile_serves(repo_dir):
@@ -456,7 +457,7 @@ def _go_cli_reason_main(repo_dir: Path) -> Optional[str]:
     scan = _go_scan_packages(repo_dir)
     if scan.truncated:
         return None
-    target = _go_main_target(repo_dir)
+    target = target or _go_main_target(repo_dir)
     key = "." if target == "." else target[2:]
     if key not in scan.pkgs or not scan.pkgs[key][1]:
         return None
@@ -519,6 +520,24 @@ def _go_cli_reason_main(repo_dir: Path) -> Optional[str]:
         return None
     return (f"Fix #155: Go CLI aracı; seçilen main paketi ({target}) ve yerel paketleri ({len(seen)}) "
             "dinleme çağrısı içermiyor")
+
+
+def _go_cli_reason_product_binary(repo_dir: Path) -> Optional[str]:
+    """Fix #319: secilen main paketi sunucu yardimcisi (orn. cmd/apidiag) ama README'nin belgeledigi urun binary'si
+    (modul adiyla ayni cmd/<ad>) dinleme cagrisi icermeyen bir CLI ise proje CLI aracidir; yardimci sunucuya
+    README'nin CLI argumanlari verilip kosturulmaz. README'de o binary'nin cagrisi yoksa ya da cmd/<ad> sunucuysa None."""
+    name = _go_module_short_name(repo_dir)
+    target = _go_main_target(repo_dir)
+    product = f"./cmd/{name}"
+    if target == product or not (repo_dir / "cmd" / name).is_dir():
+        return None
+    from backend.services.readme_args import _readme_invocations
+    if next(iter(_readme_invocations(repo_dir, [name])), None) is None:
+        return None
+    reason = _go_cli_reason_main(repo_dir, product)
+    if not reason:
+        return None
+    return f"Fix #319: Go CLI ürünü {product} (README'de belgeli); seçilen {target} yardımcı sunucu. " + reason
 
 
 _GO_LOCAL_SERVER_SEGMENTS = frozenset({
