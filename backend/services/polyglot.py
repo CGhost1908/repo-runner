@@ -208,6 +208,57 @@ def plan_go_runtime_retry(run: dict, lines, svc: dict, repo_dir: Path, manifest_
     return {**svc, "install_command": svc.get("install_command"), "run_command": _GO_DEFAULT_IMAGE.sub(image, cmd, count=1)}, image
 
 
+# Fix #287: the app reads config from <config dir>/<APP_ENV>/ and died with "config file not found" because the env
+# name was never set; the repo ships exactly one local/dev env directory -> ONE retry with that APP_ENV.
+GO_APP_ENV_RETRY_KEY = "go_app_env_retry"
+_CONFIG_NOT_FOUND = re.compile(r"config(?:uration)? file[^\n]*not found|failed to (?:load|read) config", re.IGNORECASE)
+_LOCAL_ENV_DIRS = ("local", "dev", "development")
+_CONFIG_EXTS = (".yaml", ".yml", ".toml", ".json", ".ini")
+_APP_ENV_LITERAL = re.compile(r'"APP_ENV"')
+
+
+def _has_config_files(d: Path) -> bool:
+    try:
+        return d.is_dir() and any(f.is_file() and f.suffix.lower() in _CONFIG_EXTS for f in d.iterdir())
+    except OSError:
+        return False
+
+
+def go_app_env_name(repo_dir: Path) -> Optional[str]:
+    """The single local-style env dir under config/ (config/<env>/*.yaml) when config/ itself holds no config file and
+    the Go sources read the APP_ENV variable; None when absent, ambiguous or not wired to APP_ENV."""
+    cfg = repo_dir / "config"
+    if not cfg.is_dir() or cfg.is_symlink() or _has_config_files(cfg):
+        return None
+    envs = [n for n in _LOCAL_ENV_DIRS if _has_config_files(cfg / n)]
+    if len(envs) != 1:
+        return None
+    for f in list(repo_dir.glob("**/*.go"))[:400]:
+        if "vendor" in f.parts or f.name.endswith("_test.go"):
+            continue
+        try:
+            if _APP_ENV_LITERAL.search(f.read_text(encoding="utf-8", errors="ignore")[:200_000]):
+                return envs[0]
+        except OSError:
+            continue
+    return None
+
+
+def plan_go_app_env_retry(run: dict, lines, svc: dict, repo_dir: Path) -> Optional[tuple[dict, str]]:
+    """Fix #287: container died with 'config file not found' -> ONE retry with `-e APP_ENV=<local env dir>`.
+    Returns (new service, env name) and sets `run[GO_APP_ENV_RETRY_KEY]`; otherwise None and nothing changes."""
+    cmd = svc.get("run_command") or ""
+    if run.get(GO_APP_ENV_RETRY_KEY) or "docker run " not in cmd or "APP_ENV" in cmd:
+        return None
+    if not any(_CONFIG_NOT_FOUND.search(str(line)) for line in lines or ()):
+        return None
+    env = go_app_env_name(repo_dir)
+    if not env:
+        return None
+    run[GO_APP_ENV_RETRY_KEY] = env
+    return {**svc, "run_command": cmd.replace("docker run ", f"docker run -e APP_ENV={env} ", 1)}, env
+
+
 def _go_target_listen_port(repo_dir: Path, target: str) -> Optional[int]:
     """`go run <target>` paketindeki tek sabit dinleme portu (yoksa ya da birden cok farkliysa None)."""
     pkg_dir = (repo_dir / target).resolve()
