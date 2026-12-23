@@ -231,6 +231,12 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#313", "902fef5", ["exa-studio/ApiVault"]),
     # #314 (Madde 10u): README "Run without arguments, `bin` starts the server" diyorsa ornek satirlari yalniz yonetim alt komutlariysa arguman eklenmez (`invite list` secilmiyordu); `cargo run -p X` ile ayni `-p X --bin B` derlenir (ikinci tam derleme yok). Sinyalsiz/tek kutulu projeler ayni.
     ("#314", "aff98ce", ["rim-platform/rim-server"]),
+    # #315 (Madde 10v): Runner'in kurdugu atilabilir PostgreSQL yan servisi aktifken Django gunlugunde `unapplied migration(s)` + `relation ... does not exist` (UndefinedTable) varsa `manage.py migrate --noinput` bir kez (#290 SQLite yoluna eklendi); yan servissiz/dis DB ayni
+    ("#315", "2ccbfa4", ["openstax/openstax-cms"]),
+    # #316 (Madde 10v): .cargo/config.toml acikca x86_64-unknown-linux-musl hedefi bildiriyorsa gnu'ya zorlanmaz; konteynerde musl-tools + rustup target add ile reponun musl hedefi derlenir (gnu'da libc ioctl tip uyusmazligi E0308)
+    ("#316", "4243789", ["qarax/qarax"]),
+    # #317 (Madde 10v): .env.example degeri baska anahtara basvuruyorsa (DB_PASSWORD="${DB_USERNAME}") compose yan servis degiskenleri ic ice cozulur; MYSQL_PASSWORD dusmez, uygulama `Access denied` almaz
+    ("#317", "d99b3c7", ["RetroAchievements/RAWeb"]),
 ]
 
 
