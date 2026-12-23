@@ -177,6 +177,12 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#286", "655d72c", ["analogjs/analog"]),
     # #287 (Madde 10i): `config file not found` panigi + config/ kokunde dosya yok + tek config/{local,dev,development} dizini + kaynak APP_ENV okuyor -> tek yeniden deneme -e APP_ENV=<dizin> (polyglot.plan_go_app_env_retry).
     ("#287", "51e2514", ["go-eagle/eagle", "ciliverse/cilikube"]),
+    # #288 (Madde 10j): Rack/Sinatra (Rails degil) kaynakta Redis.new / Dalli::Client.new kuruyor, Gemfile gem'i bildiriyor, loopback disi sabit adres yok, compose yok -> pod'a redis:7-alpine / memcached:1.6-alpine yan servisi (rack_kv_sidecar.py). Rails ve compose'lu projelerde davranis ayni.
+    ("#288", "2b3a1c5", ["pipes-digital/pipes", "epistrephein/rubies"]),
+    # #289 (Madde 10j): Rails motorunda (bin/rails APP_PATH dummy) `rails db:prepare` tanimsiz (Unrecognized command); dummy db `db:migrate` ile hazirlanir (polyglot.RAILS_ENGINE_DB_MIGRATE). Duz Rails uygulamasi db:prepare ile aynen devam eder.
+    ("#289", "7ed9f45", ["AlchemyCMS/alchemy_cms"]),
+    # #290 (Madde 10j): Django runserver ayakta + `unapplied migration(s)` + `sqlite3 no such table` (HTTP 500) imzasi -> sunucu durdurulur, `manage.py migrate --noinput` bir kez, ayni komutla tek yeniden deneme (django_migrate_retry.py, routes.py). SQLite disi hatalar imzayi uretmez.
+    ("#290", "d312aa8", ["juntagrico/juntagrico"]),
 ]
 
 
