@@ -312,6 +312,59 @@ def provision_required_env_files(pkg_dir: Path, log_cb=None, repo_root: Optional
     return created
 
 
+def _first_template(directory: Path, root: Path) -> tuple[str, str]:
+    for tpl in _ENV_TEMPLATES:
+        tp = directory / tpl
+        if tp.is_file() and path_guard.is_inside(root, tp):
+            try:
+                return tp.read_text(encoding="utf-8", errors="ignore"), tpl
+            except OSError:
+                return "", ""
+    return "", ""
+
+
+def provision_workspace_env_files(repo_root: Path, log_cb=None) -> list[Path]:
+    """Fix #249: workspace alt paketinin betigi zorunlu okudugu env dosyasini (`--env-file=.env`, dotenv -e ...)
+    istiyor ve dosya yoksa, alt paketteki (yoksa kokteki) .env.example/.sample/.template kopyasiyla olusturur.
+    Fix #163'ten farki: sablon yoksa dosya OLUSTURULMAZ (alt pakette bos dosya uydurulmaz); kok paketin
+    kendisine dokunulmaz (o #163'un isi); var olan dosyanin ustune yazilmaz; deger uydurulmaz, yalniz sablon kopyalanir."""
+    from backend.services.detector_node import _workspace_package_jsons  # gec ice aktarim: dongusel bagimlilik yok
+
+    created: list[Path] = []
+    if not (repo_root / "package.json").is_file():
+        return created
+    root_tpl = None
+    for pkg in _workspace_package_jsons(repo_root):
+        pkg_dir = pkg.parent
+        if pkg_dir == repo_root or not path_guard.is_inside(repo_root, pkg_dir):
+            continue
+        for raw in _required_env_files(pkg_dir):
+            if not _ENV_FILE_SAFE.match(raw) or raw.endswith("/") or ".." in raw.split("/"):
+                continue
+            target = pkg_dir / raw
+            if (not path_guard.is_inside(repo_root, target) or not path_guard.is_inside(repo_root, target.parent)
+                    or os.path.lexists(target) or not target.parent.is_dir()):
+                continue
+            content, tpl_used = _first_template(target.parent, repo_root)
+            src_dir = pkg_dir.name
+            if not tpl_used and raw == ".env":
+                if root_tpl is None:
+                    root_tpl = _first_template(repo_root, repo_root)
+                content, tpl_used = root_tpl
+                src_dir = "repo root"
+            if not tpl_used:
+                continue
+            try:
+                with open(target, "x", encoding="utf-8") as fh:
+                    fh.write(content)
+            except OSError:
+                continue
+            created.append(target)
+            if log_cb:
+                log_cb(f"[ENV] Created workspace env file '{raw}' in '{pkg_dir.name}': copied from {tpl_used} ({src_dir})")
+    return created
+
+
 class EnvManager:
     def __init__(self):
         self._active_procs: dict[str, subprocess.Popen] = {}
