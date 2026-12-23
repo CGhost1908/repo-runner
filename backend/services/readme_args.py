@@ -132,9 +132,16 @@ _ONESHOT_SUBCMDS = {"create", "init", "setup", "new", "generate", "gen", "migrat
 _SETUP_ONLY_NOTE = "README yalnız kurulum alt komutu gösteriyor ({}); çalıştırma argümanı eklenmedi"
 
 
+# Fix #300: yalniz bilgi basip cikan bayraklar (`bin --version`) alt komut degil ama tek-seferlik cagridir; rank 1 sayilinca
+# README'de ilk gorunen `rim_server --version` secilip exit 0 ile sunucu hic baslamiyordu (rim-platform/rim-server).
+_INFO_FLAGS = {"--version", "-V", "--help", "-h"}
+
+
 def _subcmd_rank(args: list) -> int:
     """0 = server subcommand, 1 = flags only / other positional (README order kept), 2 = init/one-shot."""
     first = args[0] if args else ""
+    if first in _INFO_FLAGS and len(args) == 1:
+        return 2
     if first in _SERVER_SUBCMDS:
         return 0
     if first in _ONESHOT_SUBCMDS:

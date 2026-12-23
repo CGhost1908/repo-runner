@@ -96,3 +96,19 @@ def test_frugalos_like_setup_only_note_in_detected_files(tmp_path, monkeypatch):
     info = polyglot.analyze_polyglot(tmp_path, 8000, ["Cargo.toml"], [])
     assert "create" not in info.run_command and " -- " not in info.run_command
     assert f"{NOTE_PREFIX} (create); çalıştırma argümanı eklenmedi" in info.detected_files
+
+
+@pytest.mark.parametrize("flag", ["--version", "-V", "--help", "-h"])
+def test_info_flag_never_chosen_fix300(tmp_path, flag):
+    """Fix #300: `bin --version` listed first must not become the start args; no-arg run / a real flag line wins."""
+    _readme(tmp_path, f"```\nx {flag}\nx --port 80\n```\n")
+    assert readme_cli_args(tmp_path, ["x"], port=9000) == "--port 9000"
+    _readme(tmp_path, f"```\nx {flag}\n```\n")
+    args, note = readme_cli_plan(tmp_path, ["x"])
+    assert args == "" and note and f"({flag})" in note
+
+
+def test_info_flag_with_other_args_unchanged_fix300(tmp_path):
+    """A flags-only line that merely contains --help among other args keeps rank 1 (behavior unchanged)."""
+    _readme(tmp_path, "```\nx --config a.toml --help\n```\n")
+    assert readme_cli_args(tmp_path, ["x"]) == "--config a.toml --help"
