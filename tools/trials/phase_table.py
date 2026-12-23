@@ -245,6 +245,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#320", "c022281", ["coredns/coredns.io"]),
     # #321 (Madde 10x): docker.sock bulunamadi imzasi needs_docker_socket sinifi (olcum duzeltmesi)
     ("#321", "2e1185a", ["hrishikeshdkakkad/fluidbox"]),
+    # #322 (Madde 10z): pnpm ilk kurulum IGNORED_BUILDS + bayrakli yeniden deneme "Already up to date" -> --force ile yeniden baglama
+    ("#322", "e739a7f", ["BenLorantfy/nestjs-zod"]),
 ]
 
 
