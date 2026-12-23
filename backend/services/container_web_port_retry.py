@@ -1,6 +1,6 @@
 """Fix #308: konteynerdeki uygulama kendi log satirinda kesin bir HTTP(S) dinleme portu bildiriyor ama yayimlanan konteyner portu o degil.
 
-Imza (Shmakov/Honeypot, kayit 1236): komut `-p 8308:80 -e PORT=80`; uygulama `Web server starting on https://0.0.0.0:443`
+Imza (Shmakov/Honeypot, kayit 1117, 04311b7.log:951): komut `-p 8308:80 -e PORT=80`; uygulama `Web server starting on https://0.0.0.0:443`
 dedi. Yayimlama ve saglik hedefi bos 80'e gitti (`listens_elsewhere`). #262 (betikteki sabit port) ve #231 (kaynakta tek
 dinleme literali) kurallari yalniz KOMUT/KAYNAK sinyalini okur; bu kural uygulamanin KENDI calisma zamani satirini okur.
 

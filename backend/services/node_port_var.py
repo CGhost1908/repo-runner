@@ -1,6 +1,6 @@
 """Fix #307: package.json betigi uygulamaya ozgu bir port degiskeni okuyorsa (`${X_PORT:-N}`), arac portu o degiskene de verilir.
 
-Imza (usetrmnl/kuroshiro, kayit 1240+): kok `dev` = concurrently ["dev:ui", "dev:api"]; `dev:ui` =
+Imza (usetrmnl/kuroshiro, kayit 1149, 4731182.log:271): kok `dev` = concurrently ["dev:ui", "dev:api"]; `dev:ui` =
 `wait-on tcp:${KUROSHIRO_PORT:-3000} && pnpm --filter ./packages/ui dev`. Arka uc KUROSHIRO_PORT'u (varsayilan 3000)
 dinler, arac ise yalniz PORT=8301 verdi: arka uc 3000'de acildi, saglik hedefi 8301 yanit vermedi, Vite (5173) ise
 arka ucu beklerken hic baslamadi. Ayrim: `wait-on`/`${X_PORT:-N}` hedefi bekleyen/okuyan uygulamanin kendi portudur;
