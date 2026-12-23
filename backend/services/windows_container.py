@@ -26,6 +26,9 @@ APT_PACKAGES = {
     "node": "nodejs",
 }
 _PM = ("pnpm", "npm", "yarn", "npx", "bun")
+# Fix #227: Windows'ta bulunmayan POSIX araclari (izin listesi; Linux imajinda zaten var ya da apt ile kurulur).
+POSIX_TOOLS = frozenset({"lsof", "fuser", "netstat", "ss", "kill", "pkill", "pgrep", "ps", "grep", "sed", "awk", "rm",
+                         "cp", "mv", "chmod", "touch", "cat", "ls", "which", "uname", "rsync", "zip", "unzip"})
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,19 @@ _CMD_RESOLUTION = re.compile(
     r"spawn (?:pnpm|npm|yarn|npx|bun)(?:\.cmd)? ENOENT|'[^'\s]+' is not recognized as an internal or external command")
 
 
+_POSIX_TOOL = re.compile(
+    r"Executable not found in \$PATH: \"([A-Za-z0-9_.-]+)\"|spawn ([A-Za-z0-9_.-]+) ENOENT|"
+    r"'([A-Za-z0-9_.-]+)' is not recognized as an internal or external command")
+
+
+def _posix_tool(text: str) -> str:
+    for m in _POSIX_TOOL.finditer(text):
+        name = next((g for g in m.groups() if g), "").lower()
+        if name in POSIX_TOOLS:
+            return name
+    return ""
+
+
 def _is_windows() -> bool:
     return os.name == "nt"
 
@@ -50,6 +66,8 @@ def windows_signature(lines) -> Signature | None:
     text = "\n".join(str(x) for x in list(lines or [])[-TAIL_LINES:])
     if _PNPM_STORE.search(text):
         return Signature("pnpm_store", "#225")
+    if tool := _posix_tool(text):
+        return Signature("posix_tool", "#227", tool)
     if _CMD_RESOLUTION.search(text):
         return Signature("cmd_resolution", "#226")
     return None
