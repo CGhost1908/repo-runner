@@ -365,6 +365,39 @@ def provision_workspace_env_files(repo_root: Path, log_cb=None) -> list[Path]:
     return created
 
 
+_TOOL_CONFIGS = ("wrangler.jsonc", "wrangler.json", "wrangler.toml")
+_TOOL_TEMPLATE_SUFFIXES = (".example", ".sample", ".template")
+
+
+def provision_tool_config_from_template(repo_root: Path, log_cb=None) -> list[Path]:
+    """Fix #266: kok package.json `wrangler`i anıyor (ör. postinstall `wrangler types`), hicbir wrangler yapilandirmasi
+    yok ama bir `wrangler.jsonc|json|toml` + `.example/.sample/.template` sablonu var (gercek dosya .gitignore'lu):
+    sablon AYNEN kopyalanir (#249 kalibi). Var olan dosyanin ustune yazilmaz; sablon yoksa/birden cok sablon varsa
+    hicbir sey olusturulmaz; deger uydurulmaz, hesap bilgisi eklenmez."""
+    pkg = repo_root / "package.json"
+    if not pkg.is_file() or any(os.path.lexists(repo_root / n) for n in _TOOL_CONFIGS):
+        return []
+    try:
+        if "wrangler" not in pkg.read_text(encoding="utf-8", errors="ignore"):
+            return []
+    except OSError:
+        return []
+    cands = [(n, n + sfx) for n in _TOOL_CONFIGS for sfx in _TOOL_TEMPLATE_SUFFIXES
+             if (repo_root / (n + sfx)).is_file() and path_guard.is_inside(repo_root, repo_root / (n + sfx))]
+    if len(cands) != 1:
+        return []
+    target_name, tpl_name = cands[0]
+    try:
+        content = (repo_root / tpl_name).read_text(encoding="utf-8", errors="ignore")
+        with open(repo_root / target_name, "x", encoding="utf-8") as fh:
+            fh.write(content)
+    except OSError:
+        return []
+    if log_cb:
+        log_cb(f"[ENV] Fix #266: '{target_name}' yok; sablondan kopyalandi: {tpl_name} (deger eklenmedi)")
+    return [repo_root / target_name]
+
+
 class EnvManager:
     def __init__(self):
         self._active_procs: dict[str, subprocess.Popen] = {}

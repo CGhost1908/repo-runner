@@ -17,7 +17,8 @@ from backend.models import (
 )
 from backend.services import command_risk, path_guard, recipes
 from backend.services.config_templates import provision_config_templates
-from backend.services.env_manager import provision_required_env_files, provision_workspace_env_files
+from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
+                                          provision_workspace_env_files)
 from backend.services import late_health
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
@@ -1134,6 +1135,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
                     return
 
+            provision_tool_config_from_template(target_dir, log)  # Fix #266: wrangler yapilandirmasi sablondan (kurulumdan once)
             await _ensure_nuxt_content_sqlite(run_id, svc_work_dir, stack_info.install_command, log)
             if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
                 return
