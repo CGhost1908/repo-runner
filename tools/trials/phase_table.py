@@ -89,6 +89,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     # #220-#221: docs/repo-trials/2026-12-23.md "Madde 4a: Hugo ve JDK sürümü" (resmi Hugo imajı; JDK pom taraması).
     ("#220", "f4eb706", ["rladies/rladiesguide"]),
     ("#221", "0fcccf3", ["geoserver/geoserver-cloud"]),
+    # #222-#224: docs/repo-trials/2026-12-23.md "Madde 4b: Ruby/.NET/Node/Go sürümü" (Go: aday yok).
+    ("#222", "2f7b955", ["seuros/jsonrpc-rails"]),
+    ("#223", "f60754f", ["avenvail/avenvail"]),
+    ("#224", "410b4f2", ["iloveitaly/python-starter-template"]),
 ]
 
 
