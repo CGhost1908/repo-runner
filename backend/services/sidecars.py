@@ -15,8 +15,10 @@ from typing import Callable, Optional
 
 import yaml
 
+# Fix #291: `pgvector/pgvector:pg16` (a postgres image with the vector extension) matched no INFRA_KEYWORD, so the compose `db`
+# service was never started (Abolfazlrwm/docubot: only redis came up, Django: `failed to resolve host 'db'`). It is a postgres.
 COMPOSE_FILES = ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")
-INFRA_KEYWORDS = ("mysql", "mariadb", "postgres", "postgis", "redis", "mongo", "rabbitmq", "elasticsearch",
+INFRA_KEYWORDS = ("mysql", "mariadb", "postgres", "postgis", "pgvector", "redis", "mongo", "rabbitmq", "elasticsearch",
                   "memcached", "minio", "kafka", "zookeeper", "nats", "mailhog", "mailpit", "valkey", "keydb")
 # Fix #90: admin UIs and metric exporters often embed DB/broker names (mongo-express, redisinsight, kafka-ui,
 # postgres-exporter) and would otherwise spin up as sidecars, eating RAM and stalling readiness for 90s.
@@ -68,7 +70,7 @@ def _default_auth_env(image_base: str, env: list[str]) -> list[str]:
     elif "mysql" in image_base:
         if not keys & set(_MYSQL_AUTH_KEYS):
             return ["MYSQL_ALLOW_EMPTY_PASSWORD=yes"]
-    elif "postgres" in image_base or "postgis" in image_base:
+    elif "postgres" in image_base or "postgis" in image_base or "pgvector" in image_base:  # Fix #291
         if not keys & set(_PG_AUTH_KEYS):
             return ["POSTGRES_HOST_AUTH_METHOD=trust"]
     return []
@@ -135,7 +137,7 @@ def resolve_vars(value: str, variables: dict[str, str]) -> Optional[str]:
 # Fix #236: a compose database without a `ports:` entry (kuroshiro: only the app container talks to it) used to get no
 # readiness wait and, for a natively run app, no published port, so the app got ECONNREFUSED 127.0.0.1:5432. The
 # service's well-known container port is used instead (the image decides the port, no repo-specific value).
-_DEFAULT_PORTS = (("postgis", 5432), ("postgres", 5432), ("mariadb", 3306), ("mysql", 3306), ("valkey", 6379),
+_DEFAULT_PORTS = (("postgis", 5432), ("postgres", 5432), ("pgvector", 5432), ("mariadb", 3306), ("mysql", 3306), ("valkey", 6379),
                   ("keydb", 6379), ("redis", 6379), ("memcached", 11211))
 
 
@@ -260,7 +262,7 @@ def infra_services(repo_dir: Path) -> list[dict]:
         if dev_compose(repo_dir) and (url := _dev_database_url(repo_dir, image_base, env, port_pairs)):  # Fix #282
             entry["app_env"] = {"DATABASE_URL": url}
         out.append(entry)
-    if not any("postgres" in s["image"] or "postgis" in s["image"] for s in out):  # Fix #252
+    if not any(k in s["image"] for s in out for k in ("postgres", "postgis", "pgvector")):  # Fix #252
         from backend.services import rails_pg_sidecar
         if pg := rails_pg_sidecar.service(repo_dir):
             out.append(pg)
