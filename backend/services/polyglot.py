@@ -1733,6 +1733,31 @@ def _java_npm_install_dirs(repo_dir: Path) -> list[tuple[str, str]]:
     return sorted(found.items())[:_JAVA_NPM_DIRS_MAX]
 
 
+# Fix #318: apt'in nodejs'i eski kalir (Ubuntu 22.22.1); Angular CLI 22 ^22.22.3/^24.15/>=26 ister ve desteklenmeyen
+# Node'da sessizce exit 3 ile cikar (stapi: `npm run build-prod` exit 3, log'da EBADENGINE). #306 ile kurulan npm
+# alt dizininin package.json'unda Angular CLI/devkit varsa npm ciden once Node 24'e `n` ile yukseltilir.
+JAVA_NODE_MODERN = ("(npm install -g n && n 24 && hash -r"
+                    " || echo 'UYARI: Node 24 kurulamadi, apt surumuyle devam ediliyor')")
+_MODERN_NODE_DEPS = ("@angular/cli", "@angular-devkit/build-angular", "@angular/build")
+
+
+def _java_npm_dirs_need_modern_node(repo_dir: Path, dirs: list[tuple[str, str]]) -> bool:
+    for rel, _cmd in dirs:
+        try:
+            pkg = json.loads(read_text_any(repo_dir / rel / "package.json")) or {}
+        except (OSError, ValueError):
+            continue
+        if not isinstance(pkg, dict):
+            continue
+        names: set[str] = set()
+        for key in ("dependencies", "devDependencies"):
+            if isinstance(pkg.get(key), dict):
+                names.update(pkg[key])
+        if names.intersection(_MODERN_NODE_DEPS):
+            return True
+    return False
+
+
 def _java_node_extras(repo_dir: Path) -> dict:
     """Fix #250: kesin npm/node sinyali varsa {docker_pre, note}; yoksa bos (plan eskisiyle birebir ayni)."""
     src = _java_build_calls_node(repo_dir)
@@ -1744,6 +1769,9 @@ def _java_node_extras(repo_dir: Path) -> dict:
         installs = "; ".join(
             f"(cd {shlex.quote(rel)} && {cmd} || echo 'UYARI: {cmd} basarisiz ({rel}), derlemeye devam ediliyor')"
             for rel, cmd in dirs)
+        if _java_npm_dirs_need_modern_node(repo_dir, dirs):  # Fix #318
+            pre = f"{pre}; {JAVA_NODE_MODERN}"
+            note += "; Fix #318: Angular CLI eski apt Node'unda exit 3 verir, Node 24 kurulur"
         pre = f"{pre}; {installs}"
         note += "; Fix #306: derlemeden önce " + ", ".join(f"{rel}: {cmd}" for rel, cmd in dirs)
     return {"docker_pre": pre, "note": note}
