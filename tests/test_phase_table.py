@@ -229,6 +229,10 @@ def test_real_rules_cover_second_round_fixes():
     assert rules["#268"] == ("f4ab476", ["go-eagle/eagle", "snowmerak/dbsc-go"])
     assert rules["#269"] == ("842c2c1", ["analogjs/analog"])
     assert rules["#270"] == ("4731182", ["lobsters/lobsters", "AlchemyCMS/alchemy_cms", "ilkertoklu/rokapi"])
+    assert rules["#271"] == ("52c5a6a", ["ElixirTeSS/TeSS", "archtechx/tenancy"])
+    assert rules["#272"] == ("f9fc0d4", ["liaotxcn/Weave", "boxwise/boxtribute"])
+    assert rules["#274"] == ("551180a", ["statamic/statamic", "reviactyl/panel", "durable-workflow/waterline"])
+    assert "#273" not in rules  # denendi, geri alindi
     # tek tek tekil: ayni Fix iki kez yok, ayni (Fix, repo) cifti tekrar etmiyor
     pairs = [(f, r.lower()) for f, _, repos in phase_table.RULES for r in repos]
     assert len(pairs) == len(set(pairs))

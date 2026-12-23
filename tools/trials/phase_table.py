@@ -150,6 +150,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#268", "f4ab476", ["go-eagle/eagle", "snowmerak/dbsc-go"]),
     ("#269", "842c2c1", ["analogjs/analog"]),
     ("#270", "4731182", ["lobsters/lobsters", "AlchemyCMS/alchemy_cms", "ilkertoklu/rokapi"]),
+    # #271-#274: docs/repo-trials/2026-12-23.md "Madde 10b" (test profilli compose servisi, MySQL kök parolası config dosyasından, Laravel LOG_CHANNEL=stderr); #273 denendi ve geri alındı (kural yok); her kuralda bir başarılı regresyon reposu.
+    ("#271", "52c5a6a", ["ElixirTeSS/TeSS", "archtechx/tenancy"]),
+    ("#272", "f9fc0d4", ["liaotxcn/Weave", "boxwise/boxtribute"]),
+    ("#274", "551180a", ["statamic/statamic", "reviactyl/panel", "durable-workflow/waterline"]),
 ]
 
 
