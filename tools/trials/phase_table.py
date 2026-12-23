@@ -161,6 +161,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#278", "1203b18", ["kanishka-linux/reminiscence", "activist-org/activist"]),
     # #279 (Madde 10c): web-application-type=none Spring Boot uygulamasında dinleme portu application.properties literali (Maven'da başarılı repo yok; Gradle başarılısı yalnız dokunulmadığını doğrular). #271, #272, #274 10b'de yazılmıştı.
     ("#279", "211bde0", ["entur/anshar", "bassages/home-server"]),
+    # #280 (Madde 10d): dongu siniri konteyner baslangicindan itibaren urunun saglik butcesinden hesaplanir (tools/trials/loop.py, urun degil; dongu yeniden baslayinca etkin).
+    ("#280", "7b6f3a9", ["kromatv/kroma", "openwaka/openwaka", "pretalx/pretalx"]),
 ]
 
 
