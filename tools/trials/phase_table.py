@@ -171,6 +171,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#283", "8d68745", ["go-eagle/eagle", "uozi-tech/cosy"]),
     # #284 (Madde 10g): #283 kurali routes.py tek konteyner hata yoluna baglandi (_try_go_runtime_retry); imzali gunlukte tek golang:1.X denemesi canli dongude etkin, imzasizda davranis ayni.
     ("#284", "6146ff3", ["go-eagle/eagle", "uozi-tech/cosy"]),
+    # #285 (Madde 10h): CACHE_STORE=database ama `cache` tablosunu kuran migration yok -> migrate ve sunucu CACHE_STORE=array ile calisir (polyglot.laravel_cache_env); #267 devredeydi, migrate permission_tables adiminda dustu.
+    ("#285", "9eb82bb", ["liberusoftware/project-real-estate-laravel-php-filament"]),
 ]
 
 
