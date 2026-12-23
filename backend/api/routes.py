@@ -520,6 +520,40 @@ async def _try_hugo_version_retry(run_id: str, request: RunRequest, target_dir: 
     return True
 
 
+async def _try_go_runtime_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                stack_info, log) -> bool:
+    """Fix #283 (baglanti #284): `undefined: GoMapIterator` / `runtime.*` imzasiyla dusen Go KONTEYNERINI go.mod'daki
+    `go 1.X` surumuyle `golang:1.X` imajinda bir kez yeniden dener (polyglot.plan_go_runtime_retry kosullari).
+    Yoksa False: kosu eskisi gibi biter. Yeniden deneme yeni bir `$ docker run` satiri yazar; bekleme tavani #258'in
+    `_single_service_health_timeout` kuralindan gelir (framework `*_docker`)."""
+    if not str(stack_info.framework).endswith("_docker"):
+        return False
+    from backend.services import polyglot
+    try:
+        wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
+    except ValueError:
+        return False
+    svc = {"framework": stack_info.framework, "install_command": stack_info.install_command,
+           "run_command": stack_info.run_command, "port": request.port, "working_dir": wd}
+    run = active_runs[run_id]
+    plan = await asyncio.to_thread(polyglot.plan_go_runtime_retry, run, run.get("logs", []), svc, svc_work_dir)
+    if plan is None:
+        return False
+    out, image = plan
+    if command_risk.gate([out["run_command"]], request.approved_risky):
+        run.pop(polyglot.GO_RUNTIME_RETRY_KEY, None)
+        return False
+    log(f"[RETRY] Go çalışma zamanı imzası: derleme go.mod sürümüne uyan {image} imajında bir kez yeniden deneniyor (Fix #283).")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
+                                        framework=out["framework"], working_dir=wd, install_command=out.get("install_command"),
+                                        run_command=out["run_command"], port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 async def _try_log_dir_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                              stack_info, log) -> bool:
     """Fix #254: `FileNotFoundError ... logs/<x>.log` + `Unable to configure handler` imzasiyla dusen Python kosusunda
@@ -1267,6 +1301,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             if len(enabled_services) <= 1 and await _try_hugo_version_retry(
                     run_id, request, target_dir, svc_work_dir, stack_info, log):
                 return  # Fix #251: Hugo surum yeniden denemesi sonucu o cagrida yazildi
+            if len(enabled_services) <= 1 and await _try_go_runtime_retry(
+                    run_id, request, target_dir, svc_work_dir, stack_info, log):
+                return  # Fix #283/#284: Go calisma zamani imzasi sonrasi golang:1.X ile tek yeniden deneme
             if len(enabled_services) <= 1 and await _try_log_dir_retry(
                     run_id, request, target_dir, svc_work_dir, stack_info, log):
                 return  # Fix #254: log dizini olusturulup tek yeniden deneme sonucu o cagrida yazildi
