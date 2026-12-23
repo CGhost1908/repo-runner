@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services.node_pm import posix_script_env, resolve_node_cmd, with_corepack_shims
-from backend.services import port_guard
+from backend.services import port_guard, sidecars
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +148,7 @@ class ProcessRunner:
         # `-v` yalniz bu konteynerin anonim birimlerini siler (adli birimlere ve genel temizlige dokunmaz).
         flags = ["-f", "-v"] if name.startswith("rr_") else ["-f"]
         subprocess.run(["docker", "rm", *flags, name], capture_output=True, check=False)
+        sidecars.forget_pod(name)  # Fix #212: bu pod'un ana makine portlarini serbest birak
 
     def _get_process_names(self) -> dict[int, str]:
         """Returns a mapping of PID -> process image name on Windows/POSIX."""
@@ -369,6 +370,11 @@ class ProcessRunner:
             env.setdefault(k, v)
         if extra_env:
             env.update(extra_env)
+        # Fix #212: yan servis portu baska bir pod yuzunden degistiyse, yerel uygulamanin env'i yeni porta baglanir
+        # (extra_env ve cwd/.env icinde eski porta isaret eden girdiler; surec env'i .env dosyasindan once okunur).
+        moved = sidecars.port_overrides(self._containers.get(run_id, []))
+        if moved:
+            env.update(sidecars.remap_env({**sidecars.read_dotenv(Path(cwd) / ".env"), **(extra_env or {})}, moved))
 
         # Strip leading KEY=VALUE env assignments (e.g. PORT=3000 npm start)
         actual_cmd = list(cmd)

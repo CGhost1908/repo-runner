@@ -7,6 +7,15 @@ import pytest
 from backend.services import sidecars
 
 
+@pytest.fixture(autouse=True)
+def _reset_port_registry():
+    sidecars._RESERVED_HOST_PORTS.clear()  # Fix #212: module-level reservations must not leak between tests
+    sidecars._POD_PORT_MAPS.clear()
+    yield
+    sidecars._RESERVED_HOST_PORTS.clear()
+    sidecars._POD_PORT_MAPS.clear()
+
+
 def _infra(tmp_path, image: str, env_yaml: str = "", ports_yaml: str = '      - "5434:5432"\n'):
     body = f"services:\n  db:\n    image: {image}\n"
     if env_yaml:
@@ -78,11 +87,11 @@ def fake_docker(monkeypatch):
 def test_start_pod_binds_loopback_and_logs(tmp_path, fake_docker):
     infra = _infra(tmp_path, "postgres:9.5")
     logs = []
-    sidecars.start_pod(tmp_path, infra, [(8152, 8080)], log=logs.append)
+    sidecars.start_pod(tmp_path, infra, [], log=logs.append)  # native app: sidecar ports published (Fix #212)
     pod_run = next(c for c in fake_docker if c[1] == "run" and "sleep" in c)
     pubs = [pod_run[i + 1] for i, t in enumerate(pod_run) if t == "-p"]
-    assert "127.0.0.1:5434:5432" in pubs and "127.0.0.1:8152:8080" in pubs
-    assert "5434:5432" not in pubs and "8152:8080" not in pubs
+    assert "127.0.0.1:5434:5432" in pubs
+    assert "5434:5432" not in pubs
     assert not any("0.0.0.0" in p for p in pubs) and all(p.startswith("127.0.0.1:") for p in pubs)
     sidecar_run = next(c for c in fake_docker if c[1] == "run" and "postgres:9.5" in c)
     assert "POSTGRES_HOST_AUTH_METHOD=trust" in sidecar_run

@@ -8,6 +8,7 @@ through the ports the pod publishes on the host.
 import re
 import socket
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Callable, Optional
@@ -28,6 +29,18 @@ POD_IMAGE = "alpine:3"
 DOCKER_SHORT_S = 30    # rm / exec / logs
 DOCKER_RUN_S = 600     # `docker run -d` may pull the image first
 LOOPBACK = "127.0.0.1"  # pod ports are never published on 0.0.0.0 (Fix #48)
+
+
+# Fix #212: parallel trial workers share one backend (and one host). A fixed `-p 127.0.0.1:3306:3306` made the
+# second pod fail ("port is already allocated"), and the pod run result was ignored, so every sidecar then failed
+# with "cannot join network namespace of a non running container". Sidecar host ports are now (a) published only
+# when the app really reaches them from the host, (b) moved to a free port when the wanted one is taken, and
+# (c) remembered here so the native app's env can follow them.
+_PORT_LOCK = threading.Lock()
+_RESERVED_HOST_PORTS: set[int] = set()   # ports handed out to pods of this process that may not listen yet
+_POD_PORT_MAPS: dict[str, dict[int, int]] = {}   # pod name -> {wanted host port: host port actually used}
+_PORT_CONFLICT_MARKERS = ("already allocated", "ports are not available", "address already in use")
+POD_START_ATTEMPTS = 3
 
 
 def _slug(text: str) -> str:
@@ -178,6 +191,83 @@ def _wait_in_pod(pod: str, port: int, deadline: float) -> bool:
     return False
 
 
+def _assign_host_ports(wanted: list[tuple[int, int]], force_new: bool, log: Optional[Callable[[str], None]]) -> dict[int, int]:
+    """wanted host port -> port to publish. Caller holds _PORT_LOCK. The wanted port is kept when free (single job:
+    unchanged); a taken one (or one reserved by a concurrent pod) is replaced by a free loopback port."""
+    out: dict[int, int] = {}
+    for host in dict.fromkeys(h for h, _ in wanted):
+        if not force_new and host not in _RESERVED_HOST_PORTS and not _wait_port(host, time.time() + 1):
+            out[host] = host
+        else:
+            out[host] = _free_host_port(exclude=set(out.values()))
+            if log:
+                log(f"[SIDECAR] host port :{host} busy; publishing on :{out[host]} instead")
+        _RESERVED_HOST_PORTS.add(out[host])
+    return out
+
+
+def _release_ports(ports) -> None:
+    for p in list(ports):
+        _RESERVED_HOST_PORTS.discard(p)
+
+
+def _free_host_port(exclude: set[int]) -> int:
+    """A currently unused loopback port picked by the OS (never one reserved by another pod)."""
+    for _ in range(50):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind((LOOPBACK, 0))
+            port = sock.getsockname()[1]
+        if port not in _RESERVED_HOST_PORTS and port not in exclude:
+            return port
+    raise RuntimeError("no free loopback port")
+
+
+def forget_pod(container: str) -> None:
+    """Release the host ports of a pod once it is removed (called when its containers are removed)."""
+    with _PORT_LOCK:
+        for port in _POD_PORT_MAPS.pop(container, {}).values():
+            _RESERVED_HOST_PORTS.discard(port)
+
+
+def port_overrides(containers: list[str]) -> dict[int, int]:
+    """{wanted host port: used host port} for the pods among `containers` (only ports that were moved)."""
+    merged: dict[int, int] = {}
+    for name in containers:
+        merged.update(_POD_PORT_MAPS.get(name, {}))
+    return merged
+
+
+def remap_env(env: dict[str, str], moved: dict[int, int]) -> dict[str, str]:
+    """Env entries that point at a moved sidecar port, rewritten: `3306` or a loopback `host:3306` form."""
+    out: dict[str, str] = {}
+    if not moved:
+        return out
+    loop = re.compile(r"((?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):)(\d+)")
+    for key, val in env.items():
+        text = str(val).strip()
+        if text.isdigit() and int(text) in moved:
+            out[key] = str(moved[int(text)])
+            continue
+        new = loop.sub(lambda m: m.group(1) + str(moved.get(int(m.group(2)), m.group(2))), str(val))
+        if new != val:
+            out[key] = new
+    return out
+
+
+def read_dotenv(path: Path) -> dict[str, str]:
+    """Plain KEY=VALUE lines of a .env file (no interpolation); unreadable file -> {}."""
+    out: dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        m = re.match(r"\s*(?:export\s+)?([A-Za-z_]\w*)\s*=\s*(.*)$", line)
+        if m:
+            out[m.group(1)] = m.group(2).strip().strip("'\"")
+    return out
+
+
 def start_pod(
     repo_dir: Path, services: list[dict], app_ports: list[tuple[int, int]],
     log: Optional[Callable[[str], None]] = None,
@@ -197,21 +287,47 @@ def start_pod(
     # Fix #48 security: every pod port is published on 127.0.0.1 only, so trust/empty-password sidecars (and the
     # app) are not reachable from the LAN. App ports too: check_health probes http://127.0.0.1 first, /open-browser
     # normalizes 0.0.0.0 to 127.0.0.1, and browsers that resolve `localhost` to ::1 first fall back to 127.0.0.1.
-    publish = []
+    # Fix #212: a containerized app joins the pod namespace and reaches sidecars on 127.0.0.1:<container port>
+    # (or by service name), so its sidecar ports stay inside the pod. Only a natively-run app (no app ports are
+    # published by us) reaches them from the host through published ports.
+    host_access = not app_ports
+    app_publish = []
     for host, cont in app_ports:
-        publish += ["-p", f"{LOOPBACK}:{host}:{cont}"]
-    for host, cont in dict.fromkeys(pr for s in services for pr in _pairs(s)):
-        if _wait_port(host, time.time() + 1):  # host port taken (e.g. a local MySQL): pod-internal access only
-            if log:
-                log(f"[SIDECAR] host port :{host} busy; not publishing it")
-            continue
-        publish += ["-p", f"{LOOPBACK}:{host}:{cont}"]
-    if log and publish:
-        log(f"[SIDECAR] pod portları yalnız {LOOPBACK} üzerinde yayımlanıyor (LAN'a kapalı; uygulama portları dahil: "
-            f"sağlık kontrolü {LOOPBACK} kullanıyor, tarayıcı localhost'ta ::1'den {LOOPBACK}'e düşer)")
-    # Members of a container network share the pod's /etc/hosts: docker rejects --add-host on them
+        app_publish += ["-p", f"{LOOPBACK}:{host}:{cont}"]
+    wanted = list(dict.fromkeys(pr for s in services for pr in _pairs(s))) if host_access else []
+    if log and services and not host_access:
+        log("[SIDECAR] uygulama pod ağından erişiyor; yan servis portları ana makineye yayımlanmıyor")
+    assigned: dict[int, int] = {}            # wanted host port -> host port used
     hosts = [a for s in services for a in ("--add-host", f"{s['name']}:127.0.0.1")]
-    _docker(["run", "-d", "--name", pod, *publish, *hosts, POD_IMAGE, "sleep", "infinity"], timeout=DOCKER_RUN_S)
+    # Members of a container network share the pod's /etc/hosts: docker rejects --add-host on them
+    res = None
+    for attempt in range(POD_START_ATTEMPTS):
+        with _PORT_LOCK:
+            _release_ports(assigned.values())
+            assigned = _assign_host_ports(wanted, force_new=attempt > 0, log=log)
+        publish = list(app_publish)
+        for host, cont in wanted:
+            publish += ["-p", f"{LOOPBACK}:{assigned[host]}:{cont}"]
+        if log and publish and attempt == 0:
+            log(f"[SIDECAR] pod portları yalnız {LOOPBACK} üzerinde yayımlanıyor (LAN'a kapalı; uygulama portları dahil: "
+                f"sağlık kontrolü {LOOPBACK} kullanıyor, tarayıcı localhost'ta ::1'den {LOOPBACK}'e düşer)")
+        res = _docker(["run", "-d", "--name", pod, *publish, *hosts, POD_IMAGE, "sleep", "infinity"],
+                      timeout=DOCKER_RUN_S)
+        if res.returncode == 0:
+            break
+        err = (res.stderr or "").strip()
+        if log:
+            log(f"[SIDECAR] pod başlatılamadı (deneme {attempt + 1}/{POD_START_ATTEMPTS}): {err[:200]}")
+        _docker(["rm", "-f", pod])
+        if not any(m in err.lower() for m in _PORT_CONFLICT_MARKERS):
+            break  # not a port clash: another port would not help
+    moved = {w: u for w, u in assigned.items() if w != u}
+    if moved:
+        _POD_PORT_MAPS[pod] = moved
+        if log:
+            log("[SIDECAR] ana makine portu değişti: " + ", ".join(f":{w} -> :{u}" for w, u in moved.items()))
+    else:
+        _POD_PORT_MAPS.pop(pod, None)
 
     for svc, name in zip(services, names):
         env_args = [a for e in svc["env"] for a in ("-e", e)]
