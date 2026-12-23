@@ -48,6 +48,9 @@ RUN_TIMEOUT_S = 720  # temel sinir
 PROGRESS_WINDOW_S = 60  # Fix #211: sinir dolunca son bu surede gunluge satir geldiyse sure bu kadar uzar
 # Kesin ust sinir: urunun konteyner saglik suresi (routes.py, tek kaynak); daha uzun beklemenin anlami yok.
 RUN_HARD_CAP_S = max(float(RUN_TIMEOUT_S), CONTAINER_HEALTH_TIMEOUT_S)
+# Fix #280: urun, yerel denemeden sonra (ya da dogrudan) konteyner baslatinca saglik beklemesini KENDI suresiyle
+# (CONTAINER_HEALTH_TIMEOUT_S) bastan sayar; dongu siniri bu andan itibaren ayni urun suresinden turetilir.
+CONTAINER_START_MARKER = "$ docker run"
 POLL_S = 3
 MIN_FREE_RAM_GB = 1.0
 MIN_FREE_DISK_GB = 8
@@ -108,9 +111,17 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
         s = str(st.get("status") or "")
         if not statuses or statuses[-1] != s:
             statuses.append(s)
-        n = len(st.get("logs") or [])
+        logs = st.get("logs") or []
+        n = len(logs)
         if n > last_len:
-            last_len, last_progress = n, clock() - t0
+            now = clock() - t0
+            if any(isinstance(x, str) and x.lstrip().startswith(CONTAINER_START_MARKER) for x in logs[last_len:]):
+                # Konteyner (ilk ya da yeniden deneme) basladi: urunun saglik bekleme butcesi simdi basliyor (Fix #280).
+                container_cap = now + CONTAINER_HEALTH_TIMEOUT_S + window
+                if container_cap > deadline:
+                    deadline, extended = container_cap, True
+                cap = max(cap, container_cap)
+            last_len, last_progress = n, now
         if st.get("is_healthy") or s in ("failed", "stopped") or st.get("app_error") or st.get("health_timeout"):  # Fix #131, #138
             return st, statuses, False, None
 
