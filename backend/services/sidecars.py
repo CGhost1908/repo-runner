@@ -305,8 +305,27 @@ def _dev_database_url(repo_dir: Path, image_base: str, env: list[str], port_pair
 # sidecar has another root password -> "Access denied for user 'root'@'::1'". When that file names the MySQL/MariaDB root
 # account on the local host, the sidecar's root password follows the file (local, loopback-only pod; nothing is invented:
 # the value is the one the repo's own config states). Skipped when the compose app service itself logs in as root.
-_CONFIG_FILES = ("config/config.yaml", "config/config.yml", "config.yaml", "config.yml")
+_CONFIG_FILES = ("config/config.yaml", "config/config.yml", "configs/config.yaml", "configs/config.yml",  # Fix #295: configs/
+                 "config.yaml", "config.yml")
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", ""})
+# Fix #295: same idea for a go-sql-driver DSN (`root:PASS@tcp(127.0.0.1:3306)/db?...`) in the config file (hhandhuan/ku-bbs:
+# configs/config.yaml mysql.dsn = "root:@tcp(127.0.0.1:3306)/kubbsv2": root with an EMPTY password, while the compose sidecar
+# demanded MYSQL_ROOT_PASSWORD -> "Access denied for user 'root'@'127.0.0.1' (using password: NO)").
+_ROOT_DSN = re.compile(r"^root(?::([^@]*))?@tcp\(\[?(localhost|127\.0\.0\.1|::1)\]?(?::3306)?\)/(\w*)")
+
+
+def _config_root_dsn(data) -> Optional[tuple[str, Optional[str]]]:
+    """Fix #295: (password, database) of a `dsn:` string under a mysql/database section that logs in as local root, else None.
+    The password may be empty (root without password)."""
+    if not isinstance(data, dict):
+        return None
+    for key in ("mysql", "database", "db"):
+        sect = data.get(key)
+        dsn = sect.get("dsn") if isinstance(sect, dict) else None
+        m = _ROOT_DSN.match(dsn.strip()) if isinstance(dsn, str) else None
+        if m:
+            return m.group(1) or "", (m.group(3) or None)
+    return None
 
 
 def config_root_login(repo_dir: Path) -> Optional[tuple[str, Optional[str]]]:
@@ -319,6 +338,9 @@ def config_root_login(repo_dir: Path) -> Optional[tuple[str, Optional[str]]]:
             data = yaml.safe_load(f.read_text(encoding="utf-8", errors="ignore"))
         except (yaml.YAMLError, OSError):
             continue
+        dsn = _config_root_dsn(data)  # Fix #295
+        if dsn is not None:
+            return dsn
         db = data.get("database") if isinstance(data, dict) else None
         if not isinstance(db, dict):
             continue
@@ -347,7 +369,8 @@ def _follow_config_root_password(repo_dir: Path, image_base: str, env: list[str]
         return env
     password, dbname = login
     out = [e for e in env if str(e).split("=", 1)[0].strip() not in drop]
-    out.append(f"{root_key}={password}")
+    if password:  # Fix #295: an empty config password leaves the root auth keys out; _default_auth_env adds ALLOW_EMPTY
+        out.append(f"{root_key}={password}")
     prefix = root_key.split("_")[0]
     if dbname and not any(str(e).startswith(f"{prefix}_DATABASE=") for e in out):
         out.append(f"{prefix}_DATABASE={dbname}")
