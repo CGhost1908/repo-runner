@@ -126,6 +126,23 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
             return st, statuses, False, None
 
 
+def root_statuses(st: dict, fallback_port: int) -> dict[str, Optional[int]]:
+    """Calisan uygulamanin kok adresinin HTTP kodu (port -> kod; yanit yoksa None). Urun 2xx-4xx'i ayakta sayar;
+    kok 404 donen "basari" (or. giris dosyasi olmayan kutuphanede `php -S`) olcumde ayirt edilebilsin diye kaydedilir."""
+    ports = list(dict.fromkeys([st.get("port") or fallback_port, *(st.get("ports") or [])]))
+    out: dict[str, Optional[int]] = {}
+    for port in ports:
+        out[str(port)] = None
+        for scheme in ("http", "https"):
+            try:
+                # Yalniz yerel adres: kendinden imzali sertifika dogrulanmaz
+                out[str(port)] = httpx.get(f"{scheme}://127.0.0.1:{port}/", timeout=10, verify=False).status_code
+                break
+            except httpx.HTTPError:
+                continue
+    return out
+
+
 def heavy_dirs(root: Path, depth: int = 2) -> list[Path]:
     """Kok ve alt klasorlerde (depth seviyeye kadar) bagimlilik/derleme klasorleri; .git'e girilmez."""
     out: list[Path] = []
@@ -512,6 +529,8 @@ class Trial:
 
         st, statuses, timed_out, timeout_reason = wait_for_run(get_status)
         logs = [str(x) for x in st.get("logs") or []]
+        if st.get("is_healthy"):
+            rec["root_status"] = root_statuses(st, self.port)
         try:
             self.c.post(f"/stop/{rid}", timeout=60)
         except httpx.HTTPError:
