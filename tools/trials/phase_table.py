@@ -215,6 +215,12 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#305", "6f5c726", ["RetroAchievements/RAWeb"]),
     # #306 (Madde 10o): Gradle/Maven dosyasinda acikca adi gecen, node_modules'suz npm alt dizininde (install* betigi ya da lockfile varsa) derlemeden once `npm ci` / `npm install` (polyglot._java_npm_install_dirs); kok neden npm run build-prod exit 127.
     ("#306", "380951c", ["cezarykluczynski/stapi"]),
+    # #307 (Madde 10p): betik (en cok 3 `<pm> run` derinligi) uygulamaya ozgu tek `${X_PORT:-N}` okuyorsa (wait-on tcp:${X_PORT:-N}; PORT/harici servis adlari haric) arac portu X_PORT'a da verilir (yerel on-ek + konteyner -e; node_port_var); kok neden arka uc 3000'de acildi, saglik 8301'de bos.
+    ("#307", "1512100", ["usetrmnl/kuroshiro"]),
+    # #308 (Madde 10p): konteyner uygulamasi log'da tek bir `http(s)://0.0.0.0:P` dinleme adresi bildiriyor ve P yayimlanan konteyner portu degilse `-p H:P -e PORT=P` ile TEK yeniden deneme; https portu ana makine karsiligiyla #172 saglik yoluna iletilir, ana makine yalniz 127.0.0.1 (container_web_port_retry); kok neden -p 8308:80 iken uygulama :443.
+    ("#308", "10d330d", ["Shmakov/Honeypot"]),
+    # #309 (Madde 10p): kok tsconfig var olmayan `.nuxt/tsconfig*.json`a extend ediyorsa `dev:prepare` (ya da icinde nuxi/nuxt prepare olan `prepare`) dev'den once calisir (#253 genislemesi, node_selfimport.tsconfig_prepare_script); kok neden TSCONFIG_ERROR 500.
+    ("#309", "a22fa43", ["itpropro/nuxt-oidc-auth"]),
 ]
 
 

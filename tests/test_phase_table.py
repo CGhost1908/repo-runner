@@ -305,3 +305,10 @@ def test_closing_rate_and_render(tmp_path, monkeypatch, capsys):
     assert "**56.2%** (162/288)" in out and f"başarı {rt['success'] - 162:+d}" in out
     assert "| çözüldü | 1 |" in out and "| **toplam** | 10 |" in out
     assert "| repo | evre başı sınıf | son sınıf | son kayıt saati | kategori | ilgili Fix |" in out
+
+
+def test_madde_10p_rules_map_to_their_repos():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#307"] == ("1512100", ["usetrmnl/kuroshiro"])
+    assert rules["#308"] == ("10d330d", ["Shmakov/Honeypot"])
+    assert rules["#309"] == ("a22fa43", ["itpropro/nuxt-oidc-auth"])
