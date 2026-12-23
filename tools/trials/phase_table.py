@@ -126,6 +126,13 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#249", "79e6e78", ["plotwist-app/plotwist"]),
     ("#250", "9bcf3e1", ["cezarykluczynski/stapi"]),
     ("#251", "875a024", ["zetxek/adrianmoreno.info"]),
+    # #252-#257: docs/repo-trials/2026-12-23.md "Madde 9c" (Rails postgres unix soketi, kendi paketini içe aktaran oyun alanı, log dizini, ruby ffi sistem kütüphanesi, Next tek seferlik öneri, Composer kütüphanesi).
+    ("#252", "0ef0c24", ["ossf/best-practices-badge"]),
+    ("#253", "62e3544", ["nuxt-content/nuxt-llms"]),
+    ("#254", "293dc83", ["kanishka-linux/reminiscence"]),
+    ("#255", "a51d73f", ["manyfold3d/manyfold"]),
+    ("#256", "f2ca283", ["RINOHeinrich1/onir-cms"]),
+    ("#257", "9ee1f15", ["jeffersongoncalves/filament-matomo"]),
 ]
 
 
