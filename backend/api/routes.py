@@ -615,6 +615,49 @@ async def _try_log_dir_retry(run_id: str, request: RunRequest, target_dir: Path,
     return True
 
 
+async def _try_django_migrate_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                    stack_info, log) -> bool:
+    """Fix #290: Django `runserver` ayakta, gunlukte `unapplied migration(s)` + `sqlite3.OperationalError: no such table`
+    (HTTP 500) imzasi varsa surec durdurulur, `<manage.py> migrate --noinput` bir kez calisir ve ayni komut yeniden
+    denenir. migrate basarisizsa yeniden baslatilmaz (False: kosu eskisi gibi biter)."""
+    from backend.services import django_migrate_retry
+    try:
+        wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
+    except ValueError:
+        return False
+    run = active_runs[run_id]
+    raw = await asyncio.to_thread(django_migrate_retry.plan, run, run.get("logs", []), stack_info.run_command)
+    if raw is None:
+        return False
+    cmd, extra_env = _prepare_python_cmd_and_env(raw, svc_work_dir, target_dir, stack_info.entrypoint, {})
+    if command_risk.gate([raw], request.approved_risky):
+        run.pop(django_migrate_retry.RETRY_KEY, None)
+        return False
+    await asyncio.to_thread(process_runner.stop, run_id)
+    log("[RETRY] SQLite şeması yok (Fix #290): sunucu durduruldu, `migrate --noinput` bir kez çalıştırılıyor.")
+    try:
+        done = await asyncio.to_thread(
+            subprocess.run, cmd, cwd=str(svc_work_dir), env={**os.environ, **extra_env}, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"[WARNING] migrate çalıştırılamadı: {exc}")
+        return False
+    for line in ((done.stdout or "") + (done.stderr or "")).splitlines()[-15:]:
+        log(f"[migrate] {line}")
+    if done.returncode != 0:
+        log(f"[WARNING] migrate başarısız (çıkış {done.returncode}); yeniden denenmiyor.")
+        return False
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({stack_info.framework})",
+                                        framework=stack_info.framework, working_dir=wd, install_command=None,
+                                        run_command=stack_info.run_command, port=request.port)]
+    run.pop("app_error", None)
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 async def _try_ruby_ffi_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                              stack_info, log) -> bool:
     """Fix #255: `Could not open library 'libX.so'` (ruby ffi) imzasiyla dusen Ruby KONTEYNERINDE, tablodaki kutuphanenin
@@ -1354,6 +1397,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 status="FAILED",
                 repo_url=request.repo_url
             )
+        elif (active_runs[run_id].get("app_error") == "http_500" and proc.poll() is None and len(enabled_services) <= 1
+              and await _try_django_migrate_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
+            return  # Fix #290: Django SQLite semasi yok -> migrate + tek yeniden deneme sonucu o cagrida yazildi
         elif not active_runs[run_id].get("app_error"):
             # Fix #278: surec hayatta ama sunucu kurulmadi (Django: `django-main-thread` log hatasiyla oldu, otomatik
             # yeniden yukleyici surucuyu yasatir) -> #254 imzasi ayni; surec durdurulup tek yeniden deneme yapilir
