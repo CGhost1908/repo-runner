@@ -1736,6 +1736,76 @@ def _jekyll_needs_webrick(repo_dir: Path, gemfile: str, image: str) -> bool:
     return jl is not None
 
 
+# Fix #265: eklentinin YUKLENIRKEN kaynak dizine yazdigi, .gitignore'lu cikti dizini (endoflife-date/endoflife.date:
+# _plugins/generate-api-v0.rb `API_DIR = 'api'` + mkdir_p/File.open, dosyanin son satiri `process_all_files()` ile
+# eklenti yuklenirken calisir; create-icalendar-files.rb `CALENDAR_DIR = 'calendar'`; ikisi de .gitignore'da) Jekyll
+# okuyucusunca kaynak dosya sanilir: `has_yaml_header?` listelenen api/samsung-mobile/galaxy-j2.json'u acamaz (ENOENT).
+# Uretici zaten Jekyll acilirken calistigi icin onu once calistirmak bir sey degistirmez; bunun yerine konteynerde
+# (/tmp, depo dosyasi yazilmaz/silinmez) ek bir yapilandirma uretilip `--config _config.yml,<ek>` ile bu dizinler
+# `exclude` edilir. `exclude` listeleri birlesmez, degistirilir: deponun mevcut exclude girdileri aynen tasinir.
+# Her kosul kesin olmali (aksi halde None -> komut eskisiyle ayni): _config.yml var, exclude'u tanidik bicimde
+# okunur, .gitignore'daki ust dizin adi _plugins/*.rb icinde tirnakli sabit olarak gecer ve ayni dosyada yazma cagrisi var.
+JEKYLL_EXCLUDE_FILE = "/tmp/rr_jekyll_exclude.yml"
+_JEKYLL_EXCLUDE_ITEM = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_./*-]*$")
+_JEKYLL_KNOWN_OUT = {"_site", "vendor", "node_modules", "bin", "build", "dist", "coverage", "tmp", "log", "logs"}
+_RUBY_WRITE = re.compile(r"\b(?:File\.(?:open|write)|FileUtils\.mkdir_p|Dir\.mkdir)\b")
+
+
+def _jekyll_config_excludes(text: str) -> Optional[list]:
+    """_config.yml `exclude:` girdileri (blok ya da tek satirlik liste); yoksa []; taninmayan bicimde None."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    for i, line in enumerate(lines):
+        m = re.match(r"^exclude[ \t]*:[ \t]*(.*?)[ \t]*(?:#.*)?$", line)
+        if not m:
+            continue
+        rest = m.group(1)
+        if rest.startswith("[") and rest.endswith("]"):
+            items = [x.strip().strip("'\"") for x in rest[1:-1].split(",") if x.strip()]
+        elif rest == "":
+            items = []
+            for nxt in lines[i + 1:]:
+                if not nxt.strip() or nxt.lstrip().startswith("#"):
+                    continue
+                lm = re.match(r"^[ \t]*-[ \t]+(.*?)[ \t]*(?:#.*)?$", nxt)
+                if not lm:
+                    break
+                items.append(lm.group(1).strip("'\""))
+        else:
+            return None
+        return items if all(_JEKYLL_EXCLUDE_ITEM.match(x) for x in items) else None
+    return []
+
+
+def _jekyll_generated_dirs(repo_dir: Path) -> Optional[tuple]:
+    """(konteyner hazirlik komutu, not) ya da None."""
+    cfg, ignore, plugins = repo_dir / "_config.yml", repo_dir / ".gitignore", repo_dir / "_plugins"
+    if not (cfg.is_file() and ignore.is_file() and plugins.is_dir()):
+        return None
+    existing = _jekyll_config_excludes(read_text_any(cfg))
+    if existing is None:
+        return None
+    ignored = []
+    for raw_line in read_text_any(ignore).splitlines():
+        m = re.match(r"^/?([A-Za-z0-9_][A-Za-z0-9_.-]*)/$", raw_line.strip())
+        if m and m.group(1) not in _JEKYLL_KNOWN_OUT and not m.group(1).startswith("."):
+            ignored.append(m.group(1))
+    plugin_texts = []
+    for rb in sorted(plugins.glob("*.rb"))[:60]:
+        try:
+            plugin_texts.append(read_text_any(rb))
+        except OSError:
+            continue
+    dirs = [d for d in dict.fromkeys(ignored)
+            if any(re.search(rf"""['"]{re.escape(d)}['"]""", t) and _RUBY_WRITE.search(t) for t in plugin_texts)]
+    if not dirs:
+        return None
+    merged = list(dict.fromkeys(existing + dirs))
+    cmd = f"printf 'exclude: [{', '.join(merged)}]\\n' > {JEKYLL_EXCLUDE_FILE}"
+    note = (f"Fix #265: eklentinin yüklenirken yazdığı .gitignore'lu dizin(ler) ({', '.join(dirs)}) Jekyll okumasından "
+            f"konteynerdeki ek yapılandırmayla dışlandı; depo dosyaları değişmedi")
+    return cmd, note
+
+
 def _ruby_docker_prelude(packages: list, webrick: bool) -> str:
     """Yalniz Docker yolu: bundle install'dan once calisan kabuk parcasi. Parcada cift tirnak ve dolar isareti yok
     (_containerize betigi sh -c "..." icine koyar). `||` yalniz kendi grubunu kapsar; apt/gem hatasi uyari yazar,
@@ -2015,10 +2085,16 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             # Fix #149: Jekyll < 4.3 + Ruby 3 webrick'siz kalir. `bundle add` kullanicinin Gemfile'ini degistirirdi;
             # bunun yerine webrick konteynerde /opt altina kurulur, RUBYLIB ile verilir (yalniz Docker yolu: docker_pre)
             image = _ruby_image(repo_dir)
-            return dict(framework="jekyll", tool="bundle", image=image, install="bundle install",
-                        run=f"bundle exec jekyll serve --host 0.0.0.0 --port {port}",
-                        docker_pre=_ruby_docker_prelude(_ruby_apt_packages(repo_dir, gemfile),
-                                                        _jekyll_needs_webrick(repo_dir, gemfile, image)))
+            run = f"bundle exec jekyll serve --host 0.0.0.0 --port {port}"
+            docker_pre = _ruby_docker_prelude(_ruby_apt_packages(repo_dir, gemfile),
+                                              _jekyll_needs_webrick(repo_dir, gemfile, image))
+            extra: dict = {}
+            generated = _jekyll_generated_dirs(repo_dir)  # Fix #265
+            if generated:
+                docker_pre = f"{docker_pre}; {generated[0]}" if docker_pre else generated[0]
+                extra = dict(docker_run=f"{run} --config _config.yml,{JEKYLL_EXCLUDE_FILE}", note=generated[1])
+            return dict(framework="jekyll", tool="bundle", image=image, install="bundle install", run=run,
+                        docker_pre=docker_pre, **extra)
         rails = _has_gem(gemfile, "rails") or (repo_dir / "bin" / "rails").exists()
         run = f"bundle exec rails server -b 0.0.0.0 -p {port}" if rails else _rack_run(repo_dir, gemfile, port)
         if rails and _rails_sqlite_prepare(repo_dir):  # Fix #130
@@ -2565,7 +2641,7 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
                 if fe_pre:
                     docker_pre = f"{docker_pre}; {fe_pre}"
                     found_markers = list(found_markers) + [rust_embed.FRONTEND_NOTE]
-        run = _containerize(repo_dir, port, plan["image"], plan["install"], plan["run"], extra_env,
+        run = _containerize(repo_dir, port, plan["image"], plan["install"], plan.get("docker_run") or plan["run"], extra_env,
                             app_port=plan.get("health_port"), pre=docker_pre,
                             volumes=tuple(plan.get("volumes") or ()),  # Fix #150
                             loopback_publish=bool(bind_env))
