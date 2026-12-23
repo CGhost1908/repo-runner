@@ -133,6 +133,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#255", "a51d73f", ["manyfold3d/manyfold"]),
     ("#256", "f2ca283", ["RINOHeinrich1/onir-cms"]),
     ("#257", "9ee1f15", ["jeffersongoncalves/filament-matomo"]),
+    # #258-#261: docs/repo-trials/2026-12-23.md "Madde 9d" (konteyner yeniden deneme sağlık bütçesi, etkileşimli playground seçici, içe aktarılan kardeş paketin hazırlığı, @nuxt/content v3 better-sqlite3).
+    ("#258", "74cd3e4", ["cloudcmd/deepword", "kromatv/kroma", "openwaka/openwaka", "pretalx/pretalx"]),
+    ("#259", "8fa379b", ["Hikarinagi/web"]),
+    ("#260", "c7895f3", ["vitejs/devtools"]),
+    ("#261", "9202a5a", ["oekazuma/svelte-meta-tags"]),
 ]
 
 
