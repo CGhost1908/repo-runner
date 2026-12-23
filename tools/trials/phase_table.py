@@ -145,6 +145,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#265", "0a282e6", ["endoflife-date/endoflife.date"]),
     # #266: Madde 9e (e), gitignore'lu wrangler yapılandırması şablondan kopyalanır (kurulumdan önce).
     ("#266", "3a6d12d", ["foxlau/react-router-better-auth"]),
+    # #267-#270: docs/repo-trials/2026-12-23.md "Madde 10a" (Laravel eksik SQLite dosyası, Go çalışma zamanına bağlı paket için go.mod imajı, Nx project.json serve portu, Rails database.yml şablonu ve dummy göçü); her kuralda bir başarılı regresyon reposu.
+    ("#267", "447b051", ["liberusoftware/project-real-estate-laravel-php-filament", "durable-workflow/waterline"]),
+    ("#268", "f4ab476", ["go-eagle/eagle", "snowmerak/dbsc-go"]),
+    ("#269", "842c2c1", ["analogjs/analog"]),
+    ("#270", "4731182", ["lobsters/lobsters", "AlchemyCMS/alchemy_cms", "ilkertoklu/rokapi"]),
 ]
 
 
