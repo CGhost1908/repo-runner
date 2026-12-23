@@ -107,6 +107,8 @@ START_PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORE
     ("needs_docker_socket", r"Connection to the Docker daemon at"),
     ("missing_toolchain", r"Executable not found in \$PATH"),
     ("cli_not_server", r"^Usage: \S+ \[flags\]"),
+    # Fix #321: Rust/Go istemcisi docker.sock bulamayinca (fluidbox-server: "Socket not found: /var/run/docker.sock")
+    ("needs_docker_socket", r"Socket not found: /var/run/docker\.sock"),
 ]]
 START_SUBCLASSES = frozenset(c for c, _ in START_PATTERNS) | {"start_unknown"}
 
