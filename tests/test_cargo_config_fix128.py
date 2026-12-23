@@ -21,9 +21,9 @@ def test_other_rustflags_are_not_dropped(tmp_path):
     assert polyglot._cargo_config_overrides(tmp_path)[0] == ()
 
 
-def test_musl_build_target_and_custom_linker(tmp_path):
-    # qarax/qarax
-    _cfg(tmp_path, '[build]\ntarget = "x86_64-unknown-linux-musl"\n'
+def test_foreign_build_target_and_custom_linker(tmp_path):
+    # Fix #315 sonrasi x86_64 musl zorlanmaz (test_rust_musl_target_fix315); baska hedefler gnu'ya cevrilir
+    _cfg(tmp_path, '[build]\ntarget = "aarch64-unknown-linux-musl"\n'
                    '[target.x86_64-unknown-linux-gnu]\nlinker = "clang"\n')
     env, _ = polyglot._cargo_config_overrides(tmp_path)
     assert "CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu" in env
