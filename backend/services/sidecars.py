@@ -264,6 +264,8 @@ def infra_services(repo_dir: Path) -> list[dict]:
         from backend.services import rails_pg_sidecar
         if pg := rails_pg_sidecar.service(repo_dir):
             out.append(pg)
+    from backend.services import rack_kv_sidecar  # Fix #288: Rack uygulamasi kaynakta Redis/Memcached istemcisi kuruyor
+    out.extend(rack_kv_sidecar.filter_new(rack_kv_sidecar.services(repo_dir), out))
     return out
 
 
