@@ -372,6 +372,8 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
         # dev servers bind localhost by default: unreachable through the container port mapping
         run += " -H 0.0.0.0" if svc.get("framework") == "nextjs" else " --host 0.0.0.0"
     prep = _pnpm_prep(major) if install.startswith("pnpm") or run.startswith("pnpm") else ""
+    # Fix #259: @nuxt/content v3 + better-sqlite3 yok -> kurulumdan once eklenir (konteyner yolu; yerel yol routes'ta)
+    sql = nuxt_content_sqlite_plan(repo_dir / wd, install.split()[0])
     if install.startswith("pnpm "):
         # Fix #161: yalniz ERR_PNPM_IGNORED_BUILDS ile dusen pnpm kurulumu bir kez `--config.strict-dep-builds=false`
         # ile yeniden denenir (betik onayi yok); basarili kurulumda komut ayni, cikti kaydi yine yazdirilir.
@@ -379,6 +381,8 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
         install = (f"(if {install} > {log} 2>&1; then cat {log}; else cat {log}; "
                    f"grep -q ERR_PNPM_IGNORED_BUILDS {log} && echo WARN pnpm derleme betiklerini engelledi: {flag} ile "
                    f"bir kez yeniden deneniyor && {install} {flag}; fi)")
+    if sql:
+        install = f"({sql['command']} || {sql['fallback']}) && {install}"
     script = (f"{pre}{prep}[ -f node_modules/.rr_linux ] || (rm -rf node_modules && {install} && touch node_modules/.rr_linux)"
               f" && {run}")
     name = "rr_" + re.sub(r"[^a-z0-9]", "", f"{repo_dir.name}{wd}".lower())[:30] + f"_{port}"
@@ -405,3 +409,94 @@ def posix_script_env() -> dict:
     if bash:
         env["npm_config_script_shell"] = env["pnpm_config_script_shell"] = str(bash)
     return env
+
+
+# --- Fix #259: @nuxt/content v3 needs better-sqlite3 (peer dependency, optional) -------------------------------------
+# Kanit (Hikarinagi/web, tam trial-log): `apps/consumer/web postinstall: [@nuxt/content] ERROR Nuxt Content requires
+# better-sqlite3 module to operate` (`nuxt prepare` kurulum sirasinda cikar). @nuxt/content@3 `dist/module.mjs`:
+# `ensurePackageInstalled` TTY yoksa / CI'da sormadan `process.exit(1)` yapar; yerlesik `node:sqlite` yalniz
+# `content.experimental.nativeSqlite` (nuxt.config) ile secilir, ortam degiskeni yoktur (module.mjs:3304, 3385).
+# Karar: repo yapilandirmasi duzenlenmez; Node >= 22.5 olsa bile `node:sqlite` secilmez, better-sqlite3 eklenir.
+_NUXT_CONTENT = "@nuxt/content"
+_SQLITE_PKG = "better-sqlite3"
+_DEP_KEYS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+_WS_SCAN_LIMIT = 200
+
+
+def _read_pkg_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _workspace_patterns(root: Path) -> list[str]:
+    pats: list[str] = []
+    try:
+        lines = (root / "pnpm-workspace.yaml").read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        lines = []
+    in_pk = False
+    for ln in lines:
+        if re.match(r"^packages\s*:", ln):
+            in_pk = True
+            continue
+        if in_pk and re.match(r"^\S", ln) and not ln.lstrip().startswith("#"):
+            in_pk = False
+        m = re.match(r"^\s+-\s*['\"]?([^'\"#\s]+)", ln) if in_pk else None
+        if m:
+            pats.append(m.group(1))
+    ws = _read_pkg_json(root / "package.json").get("workspaces")
+    ws = ws.get("packages") if isinstance(ws, dict) else ws
+    pats += [p for p in (ws if isinstance(ws, list) else []) if isinstance(p, str)]
+    return [p for p in pats if not p.startswith("!") and ".." not in p]
+
+
+def _package_dirs(root: Path) -> list[Path]:
+    dirs, seen = [root], {root.resolve()}
+    for pat in _workspace_patterns(root):
+        for cand in sorted(root.glob(pat.rstrip("/"))):
+            if len(dirs) >= _WS_SCAN_LIMIT:
+                return dirs
+            if cand.is_dir() and "node_modules" not in cand.parts and cand.resolve() not in seen:
+                seen.add(cand.resolve())
+                dirs.append(cand)
+    return dirs
+
+
+def _declared_major(spec) -> int | None:
+    m = re.match(r"^\s*(?:[\^~]|>=)?\s*v?(\d+)(?:\.|\s|$)", str(spec or ""))
+    return int(m.group(1)) if m else None
+
+
+def nuxt_content_sqlite_plan(root: Path, pm: str) -> dict | None:
+    """@nuxt/content v3 bagimliligi var, better-sqlite3 ne bildirilmis ne kurulu ise eklenecek komut; yoksa None.
+
+    Saf okuma. `root`: kurulumun calisacagi klasor (workspace kok olabilir). Surum 3 ancak acik yazilmis aralikta
+    kanitlanir (`^3.x`, `~3`, `3.x`, `>=3`); `latest`/`*`/`workspace:` icin None (davranis eskisiyle ayni)."""
+    pm = (pm or "").lower()
+    if pm not in ("pnpm", "npm", "yarn", "bun"):
+        return None
+    pkgs = [_read_pkg_json(d / "package.json") for d in _package_dirs(root)]
+    uses_v3 = False
+    for data in pkgs:
+        for key in _DEP_KEYS:
+            deps = data.get(key)
+            if isinstance(deps, dict) and _SQLITE_PKG in deps:
+                return None
+            if isinstance(deps, dict) and key != "peerDependencies" and _declared_major(deps.get(_NUXT_CONTENT)) == 3:
+                uses_v3 = True
+    if not uses_v3 or (root / "node_modules" / _SQLITE_PKG).exists():
+        return None
+    workspace = bool(_workspace_patterns(root))
+    allow = f" --allow-build={_SQLITE_PKG}" if pm == "pnpm" else ""
+    if pm == "pnpm":
+        cmd = f"pnpm add{' -w' if workspace else ''} {_SQLITE_PKG}"
+    elif pm == "yarn":
+        cmd = f"yarn add{' -W' if workspace else ''} {_SQLITE_PKG}"
+    elif pm == "bun":
+        cmd = f"bun add {_SQLITE_PKG}"
+    else:
+        cmd = f"npm install {_SQLITE_PKG}"
+    return {"package": _SQLITE_PKG, "command": cmd + allow, "fallback": cmd, "workspace": workspace}

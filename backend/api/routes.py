@@ -617,6 +617,26 @@ def _health_timeout(framework: str) -> float:
     return 40.0
 
 
+async def _ensure_nuxt_content_sqlite(run_id: str, work_dir: Path, install_command: str, log) -> bool:
+    """Fix #259: @nuxt/content v3 bagimliligi var ve better-sqlite3 yoksa, kurulumdan ONCE paket eklenir.
+    `nuxt prepare` (postinstall) better-sqlite3 olmadan `process.exit(1)` yapar. Eklenemezse uyari yazilir ve
+    normal kurulum eskisi gibi surer. Plan yoksa hicbir sey yapilmaz (False)."""
+    from backend.services import node_pm
+    first = (install_command or "").strip().split()[:1]
+    plan = await asyncio.to_thread(node_pm.nuxt_content_sqlite_plan, work_dir, first[0] if first else "")
+    if not plan:
+        return False
+    log(f"[RULE] @nuxt/content v3 bagimliligi var, {plan['package']} yok: kurulumdan once ekleniyor (`{plan['command']}`). "
+        f"{plan['package']} derleme betigi bu pakete ozel izinlidir. / @nuxt/content v3 needs {plan['package']}.")
+    ok = await asyncio.to_thread(env_manager.install_dependencies, work_dir, plan["command"], log, run_id)
+    if not ok and plan["fallback"] != plan["command"]:
+        log(f"[WARNING] `{plan['command']}` basarisiz; izin bayragi olmadan deneniyor: `{plan['fallback']}`.")
+        ok = await asyncio.to_thread(env_manager.install_dependencies, work_dir, plan["fallback"], log, run_id)
+    if not ok:
+        log(f"[WARNING] {plan['package']} eklenemedi; normal kurulum eskisi gibi deneniyor (hata sürebilir).")
+    return ok
+
+
 def _single_service_health_timeout(base: float, svc_framework: str) -> float:
     """Fix #258: tek servis konteyner komutuysa (Windows yeniden denemesi dahil) kurulum konteynerin icinde surer;
     istek tek serviste algilanan yerel catiyi (node: 40 sn) birakir, bekleme servisin kendi cati ile belirlenir.
@@ -1114,6 +1134,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
                     return
 
+            await _ensure_nuxt_content_sqlite(run_id, svc_work_dir, stack_info.install_command, log)
+            if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
+                return
             log(f"$ {stack_info.install_command}")
             
             success = await asyncio.to_thread(env_manager.install_dependencies, svc_work_dir, stack_info.install_command, log, run_id)
