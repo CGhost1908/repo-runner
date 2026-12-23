@@ -104,6 +104,13 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#231", "5f9f12f", ["uozi-tech/cosy"]),
     ("#232", "f083d4b", ["aiwatchdogsindia/aiwatchdogs.in"]),
     ("#233", "876e01b", ["xichan96/dinotty", "MateoCerquetella/agentum"]),
+    # #234-#239: docs/repo-trials/2026-12-23.md "Madde 7: yan servis ve göç" (yerel imaj eşlemesi, compose ${VAR}, varsayılan port, uygulama env'i, Rails db:prepare, Laravel anahtar+migrate).
+    ("#234", "2bdac46", ["RetroAchievements/RAWeb"]),
+    ("#235", "25bee68", ["All-Rated-Extreme-Demon-List/aredl-backend-v2", "OpenDominion/OpenDominion", "liaotxcn/Weave"]),
+    ("#236", "8c07c41", ["usetrmnl/kuroshiro"]),
+    ("#237", "28405ec", ["lylo/pagecord"]),
+    ("#238", "3275526", ["openSUSE/osem", "OregonDigital/OD2", "ElixirTeSS/TeSS"]),
+    ("#239", "3aa0b49", ["OpenDominion/OpenDominion"]),
 ]
 
 
