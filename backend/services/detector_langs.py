@@ -732,7 +732,11 @@ class LanguageAnalyzeMixin:
             is_web_sdk = 'sdk="microsoft.net.sdk.web"' in content_lower or "sdk='microsoft.net.sdk.web'" in content_lower
             is_blazor_wasm = "microsoft.net.sdk.blazorwebassembly" in content_lower
             is_worker_sdk = "microsoft.net.sdk.worker" in content_lower
-            is_web_host = (
+            # Gerileme (bank-api, 23 Aralik): acikca <OutputType>Library</OutputType> olan ve Program.cs'i
+            # bulunmayan proje `dotnet run` ile calistirilamaz ("current OutputType is 'Library'"); Sdk.Web
+            # olsa bile servis/web host sayilmaz.
+            is_explicit_library = "<outputtype>library</outputtype>" in content_lower and not prog_cs.exists()
+            is_web_host = not is_explicit_library and (
                 is_web_sdk
                 or "webapplication.createbuilder" in prog_lower
                 or "configurewebhostdefaults" in prog_lower
