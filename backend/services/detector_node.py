@@ -982,6 +982,12 @@ class NodeInspectMixin:
         if self_run != info.get("run_command"):
             info = {**info, "run_command": self_run,
                     "note": (info.get("note", "") + " Fix #253: oyun alanı paketin kendi adını içe aktarıyor; başlatmadan önce kökün hazırlık betiği çalışır.").strip()}
+        # Fix #261: ornek/oyun alani derlenmemis KARDES workspace paketini iceri aktariyorsa kardesin betigi (prepack > build > package)
+        from backend.services.node_selfimport import with_sibling_import_prepare
+        sib_run = with_sibling_import_prepare(pkg_path, pm, info.get("run_command"))
+        if sib_run != info.get("run_command"):
+            info = {**info, "run_command": sib_run,
+                    "note": (info.get("note", "") + " Fix #261: örnek, derlenmemiş kardeş workspace paketini içe aktarıyor; başlatmadan önce paketin hazırlık betiği çalışır.").strip()}
         # Fix #214: uretilmemis Prisma istemcisi (en basa; derlemeler de istemci tiplerine ihtiyac duyar)
         from backend.services.node_prisma import with_prisma_generate
         prisma_run = with_prisma_generate(pkg_path, pm, info.get("run_command"))

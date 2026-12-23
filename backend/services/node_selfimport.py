@@ -115,3 +115,159 @@ def with_self_import_prepare(pkg_path: Path, pm: str, run_cmd: Optional[str]) ->
             return run_cmd
     prep = f"({pm} run {script} || echo WARNING: {script} failed)"
     return f"{prep} && {env.group(0) if env else ''}{rest}"
+
+
+# --- Fix #261: ornek/oyun alani KARDES workspace paketini iceri aktariyor (#253'un genislemesi) -----------------------
+# Imza: `Error: Failed to resolve entry for package "<kardes paket>"` (+ `No known conditions for "." specifier`): kardes
+# paketin `exports/main` hedefi (`dist/`) derlenmemis. Ornek workspace uyesi; kok ya da ornek dev'i calistirir.
+# Kural yalniz kesin sinyalde calisir: ornek, kardesi workspace bagimliligi olarak bildiriyor VE kaynaginda tirnakli
+# iceri aktariyor; kardesin giris dosyalari diskte yok; betik: prepack > build > package (`package` yalniz svelte-package
+# cagiriyorsa). `build` bir uygulama derlemesiyse (vite/vp/svelte-kit/next/nuxt build) ve `package` svelte-package
+# cagiriyorsa kutuphaneyi `package` uretir, o secilir.
+SIBLING_SCRIPTS = ("prepack", "build", "package")
+_EXAMPLE_PATH_PARTS = {"example", "examples", "demo", "demos", "playground", "playgrounds"}
+_APP_BUILD_RE = re.compile(r"^(?:vp|vite|svelte-kit|next|nuxt|nuxi|astro|remix)\s+build\b")
+_SVELTE_PACKAGE_RE = re.compile(r"(?<![\w-])svelte-package(?![\w-])")
+_INSTALL_HOOKS = ("preinstall", "install", "postinstall", "prepare")
+_MAX_SIBLINGS = 3
+_SAFE_LEAF = re.compile(r"^(?:\./)?[A-Za-z0-9_][A-Za-z0-9_./-]*$")
+
+
+def _leaf_paths(data: dict) -> list[str]:
+    out: list[str] = []
+
+    def walk(node: object, depth: int = 0) -> None:
+        if isinstance(node, str):
+            out.append(node)
+        elif isinstance(node, list) and depth < 6:
+            for item in node:
+                walk(item, depth + 1)
+        elif isinstance(node, dict) and depth < 6:
+            for v in node.values():
+                walk(v, depth + 1)
+
+    for key in ("main", "module", "svelte", "exports"):
+        walk(data.get(key))
+    return [p for p in out if "*" not in p]
+
+
+def _entries_missing(pkg_dir: Path, data: dict) -> bool:
+    """True: giris dosyalari bildirilmis, hicbiri kaynak degil ve en az biri diskte yok. Guvensiz yol/kaynak giris: False."""
+    leaves = [p for p in _leaf_paths(data) if not p.lower().endswith(".d.ts")]  # yalniz calisma zamani girisleri
+    if not leaves:
+        return False
+    root = pkg_dir.resolve()
+    missing = False
+    for rel in leaves:
+        if not _SAFE_LEAF.match(rel) or ".." in rel.split("/"):
+            return False
+        rel = rel[2:] if rel.startswith("./") else rel
+        if rel.lower().endswith((".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte")):
+            return False
+        if not (root / rel).exists():
+            missing = True
+    return missing
+
+
+def sibling_prepare_script(scripts: dict) -> Optional[str]:
+    """prepack > build > package. `package` yalniz svelte-package cagiriyorsa; app-derleme `build` varken `package` kazanir."""
+    def body(k: str) -> str:
+        v = scripts.get(k)
+        return v.strip() if isinstance(v, str) else ""
+
+    svelte_pkg = bool(_SVELTE_PACKAGE_RE.search(body("package")))
+    if body("prepack"):
+        return "prepack"
+    if body("build") and not (svelte_pkg and _APP_BUILD_RE.match(body("build"))):
+        return "build"
+    return "package" if svelte_pkg else None
+
+
+def _imports_sibling(member_dir: Path, name: str) -> bool:
+    pattern = re.compile(r"""['"]""" + re.escape(name) + r"""(?:['"]|/)""")
+    seen = 0
+    stack = [member_dir]
+    while stack:
+        cur = stack.pop()
+        try:
+            entries = sorted(cur.iterdir())
+        except OSError:
+            continue
+        for e in entries:
+            if e.is_dir():
+                if e.name not in _SKIP_DIRS:
+                    stack.append(e)
+            elif e.suffix in _SOURCE_EXT:
+                seen += 1
+                if seen > _MAX_FILES:
+                    return False
+                try:
+                    if e.stat().st_size < 400_000 and pattern.search(_read(e)):
+                        return True
+                except OSError:
+                    continue
+    return False
+
+
+def _hook_calls(scripts: dict, script: str) -> bool:
+    own = re.compile(rf"(?<![\w:-]){re.escape(script)}(?![\w:-])")
+    return any(isinstance(scripts.get(k), str) and own.search(scripts[k]) for k in _INSTALL_HOOKS)
+
+
+def sibling_prepare_commands(pkg_path: Path, pm: str, run_cmd: str) -> list[tuple[str, str, str]]:
+    """[(paket adi, betik, komut)]; belirsizlikte bos liste."""
+    from backend.services.detector_node import (
+        _WS_PKG_NAME, _workspace_package_jsons, _ws_build_cmd, _ws_json, _ws_root)
+    pkg_dir = pkg_path.parent
+    ws_root = _ws_root(pkg_dir)
+    if ws_root is None:
+        return []
+    ws_root = ws_root.resolve()
+    members = {}
+    for p in _workspace_package_jsons(ws_root):
+        data = _ws_json(p)
+        if isinstance(data.get("name"), str) and data["name"]:
+            members[data["name"]] = (p.parent.resolve(), data)
+
+    def example_like(d: Path) -> bool:
+        try:
+            return any(x.lower() in _EXAMPLE_PATH_PARTS for x in d.relative_to(ws_root).parts)
+        except ValueError:
+            return False
+
+    here = pkg_dir.resolve()
+    importers = ([n for n, (d, _) in sorted(members.items()) if example_like(d)] if here == ws_root
+                 else [n for n, (d, _) in members.items() if d == here and example_like(d)])
+    root_scripts = _ws_json(ws_root / "package.json").get("scripts")
+    root_scripts = root_scripts if isinstance(root_scripts, dict) else {}
+    out: list[tuple[str, str, str]] = []
+    for imp in importers:
+        imp_dir, imp_data = members[imp]
+        deps = {k: v for key in ("dependencies", "devDependencies") if isinstance(imp_data.get(key), dict)
+                for k, v in imp_data[key].items()}
+        for name in sorted(deps):
+            if name == imp or name not in members or any(o[0] == name for o in out):
+                continue
+            sib_dir, sib = members[name]
+            scripts = sib.get("scripts") if isinstance(sib.get("scripts"), dict) else {}
+            script = sibling_prepare_script(scripts)
+            if script is None or not _WS_PKG_NAME.match(name) or not _entries_missing(sib_dir, sib):
+                continue
+            if name in run_cmd or _hook_calls(scripts, script) or _hook_calls(root_scripts, script):
+                continue
+            if not _imports_sibling(imp_dir, name):
+                continue
+            out.append((name, script, _ws_build_cmd(pm, name, script)))
+    return out[:_MAX_SIBLINGS]
+
+
+def with_sibling_import_prepare(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> Optional[str]:
+    """Fix #261: ornegin ice aktardigi derlenmemis kardes workspace paketinin betigi (prepack > build > package) dev'den
+    once bir kez calisir. Belirsizse komut ayni kalir."""
+    if not run_cmd or pm not in _PM_OK:
+        return run_cmd
+    cmds = sibling_prepare_commands(pkg_path, pm, run_cmd)
+    if not cmds:
+        return run_cmd
+    prep = " && ".join(f"({c} || echo WARNING: {s} failed for {n})" for n, s, c in cmds)
+    return f"{prep} && {run_cmd}"
