@@ -1330,6 +1330,23 @@ def _enforcer_floors(text: str, props: dict[str, str]) -> list[int]:
     return floors
 
 
+# Fix #221: surum ozellik zinciriyle verilen pin'ler (`<maven.compiler.release>${java.version}</...>`).
+_POM_PIN_PLACEHOLDER = re.compile(
+    r"<(?:java\.version|maven\.compiler\.release|maven\.compiler\.source|release)>\s*(\$\{[^}<>]+\})\s*<")
+
+
+def _placeholder_pins(text: str, props: dict[str, str]) -> list[int]:
+    """Fix #221: pin degeri ${...} ise YEREL pom ozelliklerinden (zincir, en cok 5 adim) cozulur; cozulemezse atlanir."""
+    pins: list[int] = []
+    for value in _POM_PIN_PLACEHOLDER.findall(text):
+        for _ in range(5):
+            value = _POM_PLACEHOLDER.sub(lambda g: props.get(g.group(1), g.group(0)), value)
+        m = re.fullmatch(r"\s*(?:1\.)?(\d+)\s*", value)
+        if m and 5 <= int(m.group(1)) <= 40:
+            pins.append(int(m.group(1)))
+    return pins
+
+
 def _parent_enforcer_floors(texts: list[str], props: dict[str, str]) -> list[int]:
     """Fix #197: depoda bulunmayan parent POM zincirindeki requireJavaVersion alt siniri (anshar -> entur superpom).
 
@@ -1367,23 +1384,30 @@ def _java_version(repo_dir: Path) -> Optional[int]:
     """
     found: list[int] = []
     poms: list[str] = []
-    for path in iter_repo_files(repo_dir, _JAVA_BUILD_FILES, max_files=_JAVA_MAX_FILES):
+    scanned = 0
+    # Fix #221: sinir yalniz GERCEK build dosyalarini sayar (pom.xml, *.gradle, *.gradle.kts). Eskiden her .xml sayiliyordu:
+    # geoserver-cloud'da geoserver_submodule/ altindaki ~2000 xml 400 siniri src/pom.xml'den once tuketiyordu.
+    for path in iter_repo_files(repo_dir, _JAVA_BUILD_FILES, max_files=_JAVA_MAX_FILES * 25):
         if path.suffix == ".xml" and path.name != "pom.xml":
             continue
         if path.suffix == ".kts" and not path.name.endswith(".gradle.kts"):
             continue
+        scanned += 1
+        if scanned > _JAVA_MAX_FILES:
+            break
         text = path.read_text(encoding="utf-8", errors="ignore")
         for pattern in _JAVA_PINS:
             found += [int(m) for m in pattern.findall(text) if 5 <= int(m) <= 40]
         if path.name == "pom.xml":
             found += [int(m) for m in _JAVA_ENFORCER.findall(text) if 5 <= int(m) <= 40]
             poms.append(text)
-    if any("<requireJavaVersion>" in t for t in poms):
+    if any("<requireJavaVersion>" in t or _POM_PIN_PLACEHOLDER.search(t) for t in poms):
         props: dict[str, str] = {}
         for t in poms:
             props.update(_pom_props(t))
         for t in poms:
             found += _enforcer_floors(t, props)
+            found += _placeholder_pins(t, props)  # Fix #221: `<release>${my.jdk}</release>` -> yerel ozellik zinciri
     if poms and not found and any("<parent>" in t for t in poms):
         props = {}
         for t in poms:
