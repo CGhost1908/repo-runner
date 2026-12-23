@@ -36,6 +36,9 @@ class Signature:
 
 
 _PNPM_STORE = re.compile(r"ERR_PNPM_ENOENT[^\n]*[A-Za-z]:\\")
+# Fix #226: Windows'ta cmd.exe `bin/x.js` gibi yolu komut sanir; Node `spawn pnpm` .cmd kabugunu bulamaz.
+_CMD_RESOLUTION = re.compile(
+    r"spawn (?:pnpm|npm|yarn|npx|bun)(?:\.cmd)? ENOENT|'[^'\s]+' is not recognized as an internal or external command")
 
 
 def _is_windows() -> bool:
@@ -47,6 +50,8 @@ def windows_signature(lines) -> Signature | None:
     text = "\n".join(str(x) for x in list(lines or [])[-TAIL_LINES:])
     if _PNPM_STORE.search(text):
         return Signature("pnpm_store", "#225")
+    if _CMD_RESOLUTION.search(text):
+        return Signature("cmd_resolution", "#226")
     return None
 
 
