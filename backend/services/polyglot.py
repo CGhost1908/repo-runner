@@ -2623,6 +2623,27 @@ def _rust_needs_libclang(repo_dir: Path) -> bool:
     return any(n in LIBCLANG_CRATES for n in _LOCK_NAME.findall(text))
 
 
+# Fix #301: prost-build (tonic-build / tonic-prost-build ona dayanir) `protoc` calistirir; resmi rust:1 imajinda yoktur
+# ("Could not find `protoc`", qarax/qarax build script). Cargo.lock'ta prost-build var VE protoc'u kendisi getiren bir
+# crate (protoc-bin-vendored, protobuf-src, protoc-prebuilt) yoksa Docker yolunda derlemeden once protobuf-compiler kurulur;
+# apt hatasi uyari yazar, derleme surer. Diger Rust projelerinin komutu degismez.
+PROTOC_CRATES = ("prost-build",)
+PROTOC_BUNDLED_CRATES = ("protoc-bin-vendored", "protobuf-src", "protoc-prebuilt")
+RUST_PROTOC_PRELUDE = ("(apt-get update && apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev"
+                       " || echo 'UYARI: protobuf-compiler kurulamadi, derlemeye devam ediliyor')")
+RUST_PROTOC_NOTE = "Fix #301: prost-build bağımlılığı (protoc gerekir); konteynerde protobuf-compiler kurulur"
+
+
+def _rust_needs_protoc(repo_dir: Path) -> bool:
+    lock = repo_dir / "Cargo.lock"
+    try:
+        text = lock.read_text(encoding="utf-8", errors="ignore") if lock.is_file() else ""
+    except OSError:
+        return False
+    names = set(_LOCK_NAME.findall(text))
+    return any(n in names for n in PROTOC_CRATES) and not any(n in names for n in PROTOC_BUNDLED_CRATES)
+
+
 _GO_MAIN_PKG = re.compile(r"^package\s+main\b", re.MULTILINE)
 _GO_NON_APP_DIRS = {"example", "examples", "_examples", "test", "tests", "testdata", "docs", "doc", "benchmark",
                     "benchmarks", "tools", "hack", "scripts", "setup", "install", "installer", "gen", "generate",
@@ -2921,6 +2942,9 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         if plan["framework"] == "rust" and _rust_needs_libclang(repo_dir):  # Fix #192
             docker_pre = f"{docker_pre}; {RUST_LIBCLANG_PRELUDE}" if docker_pre else RUST_LIBCLANG_PRELUDE
             found_markers = list(found_markers) + [RUST_LIBCLANG_NOTE]
+        if plan["framework"] == "rust" and _rust_needs_protoc(repo_dir):  # Fix #301
+            docker_pre = f"{docker_pre}; {RUST_PROTOC_PRELUDE}" if docker_pre else RUST_PROTOC_PRELUDE
+            found_markers = list(found_markers) + [RUST_PROTOC_NOTE]
         bind_env = _rust_bind_env(repo_dir) if plan["framework"] == "rust" else None  # Fix #232
         if bind_env:
             extra_env = tuple(extra_env) + (f"{bind_env}=0.0.0.0",)
