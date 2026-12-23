@@ -208,6 +208,10 @@ def infra_services(repo_dir: Path) -> list[dict]:
             "ports": [h for h, _ in port_pairs],  # host side (kept for callers that only need host ports)
             "port_pairs": port_pairs,              # (host, container): container side is where the service listens
         })
+    if not any("postgres" in s["image"] or "postgis" in s["image"] for s in out):  # Fix #252
+        from backend.services import rails_pg_sidecar
+        if pg := rails_pg_sidecar.service(repo_dir):
+            out.append(pg)
     return out
 
 
@@ -470,6 +474,9 @@ def join_pod(cmd: list[str], repo_dir: Path, services: list[dict]) -> list[str]:
         out.append(tok)
     given = {t.split("=", 1)[0] for i, t in enumerate(out) if i and out[i - 1] == "-e"}  # never override an explicit -e
     env_args = [a for k, v in compose_app_env(repo_dir).items() if k not in given for a in ("-e", f"{k}={v}")]  # Fix #237
+    given |= {a.split("=", 1)[0] for i, a in enumerate(env_args) if i and env_args[i - 1] == "-e"}
+    env_args += [a for s in services for k, v in (s.get("app_env") or {}).items() if k not in given  # Fix #252
+                 for a in ("-e", f"{k}={v}")]
     return out[:2] + ["--network", f"container:{pod_name(repo_dir)}"] + env_args + out[2:]
 
 

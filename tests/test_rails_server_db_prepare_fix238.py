@@ -28,7 +28,8 @@ def test_mysql_adapter_also_prepares(tmp_path):
 
 
 def test_without_sidecar_or_old_rails_or_sqlite_behaviour_is_unchanged(tmp_path):
-    _rails(tmp_path, compose=None)
+    # sabit host: yan servis kurulmaz (hostsuz postgresql icin bkz. Fix #252)
+    _rails(tmp_path, PG + "  host: db.internal\n", compose=None)
     assert polyglot._plan(tmp_path, 3000)["run"] == SERVER
     _rails(tmp_path, lock_ver="5.2.8")
     assert not polyglot._rails_server_db_prepare(tmp_path)
