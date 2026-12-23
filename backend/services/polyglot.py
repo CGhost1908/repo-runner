@@ -1791,6 +1791,33 @@ def laravel_log_env(repo_dir: Path) -> tuple[str, ...]:
     return ("LOG_CHANNEL=stderr",)
 
 
+_LARAVEL_CACHE_DB = re.compile(r"^CACHE_(?:STORE|DRIVER)=['\"]?database['\"]?\s*(?:#.*)?$", re.MULTILINE)
+_LARAVEL_CACHE_TABLE = re.compile(r"""Schema::create\(\s*['"]cache['"]""")
+_SKIP_MIGRATION_DIRS = frozenset({"vendor", "node_modules", ".git"})
+
+
+def laravel_cache_env(repo_dir: Path) -> tuple[str, ...]:
+    """Fix #285: ("CACHE_STORE=array",) when the cache store is `database` but no migration creates the `cache` table.
+
+    liberusoftware/project-real-estate-laravel-php-filament: .env.example has CACHE_STORE=database and the repo ships no
+    `cache` table migration, so the roles migration's `Cache::forget()` fails with "no such table: cache" (migrate
+    stopped at 2024_02_21_190705_create_permission_tables, telescope_entries never created, every request HTTP 500;
+    Fix #267 had created the file and run migrate, so it is not that rule's condition). A real environment variable wins
+    over .env, so migrate and the server use an in-memory cache. Only applied when .env (or .env.example) selects the
+    database cache store AND no migration under the repo (vendor excluded) creates a `cache` table; the DB driver,
+    APP_KEY and authentication are not touched. Projects with the standard cache migration get ()."""
+    source = next((f for f in (repo_dir / ".env", repo_dir / ".env.example") if f.is_file()), None)
+    if source is None or not _LARAVEL_CACHE_DB.search(read_text_any(source)):
+        return ()
+    for path in repo_dir.rglob("*.php"):
+        rel = path.relative_to(repo_dir).parts
+        if path.parent.name != "migrations" or _SKIP_MIGRATION_DIRS.intersection(rel):
+            continue
+        if _LARAVEL_CACHE_TABLE.search(read_text_any(path)):
+            return ()
+    return ("CACHE_STORE=array",)
+
+
 def _jekyll_theme(repo_dir: Path, gemfile: str) -> bool:
     """Fix #133: Jekyll temasi Jekyll'i Gemfile'da degil gemspec'te bildirir (ItsPatrq/minimal-music-project:
     Gemfile = 'gemspec' + jekyll-* eklentileri). _config.yml varken gemspec Jekyll'e bagimliysa ya da Gemfile
@@ -2797,6 +2824,11 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
                 extra_env = tuple(extra_env) + log_env
                 found_markers = list(found_markers) + [
                     "Fix #274: Laravel konteynerinde LOG_CHANNEL=stderr verildi; HTTP 500 yığın izi konteyner günlüğüne düşer"]
+            cache_env = laravel_cache_env(repo_dir)  # Fix #285
+            if cache_env:
+                extra_env = tuple(extra_env) + cache_env
+                found_markers = list(found_markers) + [
+                    "Fix #285: CACHE_STORE=database ama `cache` tablosunu kuran migration yok; migrate ve sunucu CACHE_STORE=array ile çalışır"]
         docker_pre = plan.get("docker_pre") or ""
         if plan["framework"] == "rust" and _rust_needs_libclang(repo_dir):  # Fix #192
             docker_pre = f"{docker_pre}; {RUST_LIBCLANG_PRELUDE}" if docker_pre else RUST_LIBCLANG_PRELUDE
