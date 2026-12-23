@@ -167,8 +167,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#281", "21d0416", ["BlackShoreTech/gittok.dev", "foxlau/react-router-better-auth"]),
     # #282 (Madde 10f): kokte compose yok, tek kok disi dev compose (deploy/docker altinda) db servisi tanimliyorsa sidecar kurulur, DATABASE_URL host/portu yeniden yazilir; hrishikeshdkakkad/fluidbox canli dongude denenecek.
     ("#282", "7118be7", ["hrishikeshdkakkad/fluidbox", "steponeerror/ip-radar"]),
-    # #283 (Madde 10f): derleme gunlugunde Go runtime ic yapisi imzasi varsa go.mod surumune uyan golang:1.X ile tek yeniden deneme (polyglot.py; routes.py baglantisi yok, bkz. gunluk).
+    # #283 (Madde 10f): derleme gunlugunde Go runtime ic yapisi imzasi varsa go.mod surumune uyan golang:1.X ile tek yeniden deneme (polyglot.py; routes.py baglantisi #284 ile yapildi).
     ("#283", "8d68745", ["go-eagle/eagle", "uozi-tech/cosy"]),
+    # #284 (Madde 10g): #283 kurali routes.py tek konteyner hata yoluna baglandi (_try_go_runtime_retry); imzali gunlukte tek golang:1.X denemesi canli dongude etkin, imzasizda davranis ayni.
+    ("#284", "6146ff3", ["go-eagle/eagle", "uozi-tech/cosy"]),
 ]
 
 
