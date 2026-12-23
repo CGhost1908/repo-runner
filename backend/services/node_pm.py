@@ -99,8 +99,14 @@ def with_corepack_shims(env: dict) -> dict:
 _CHAIN_RUNNER = (
     "import json,subprocess,sys\n"
     "for s in json.loads(sys.argv[1]):\n"
-    "    print('[Fix #159] ' + ' '.join(s), flush=True)\n"
-    "    rc = subprocess.call(s)\n"
+    "    alts = s['alt'] if isinstance(s, dict) else [s]\n"  # Fix #277: `(A || B)` grubu = alternatifler
+    "    for s in alts:\n"
+    "        print('[Fix #159] ' + ' '.join(s), flush=True)\n"
+    "        rc = 0 if s[0] == 'echo' else subprocess.call(s)\n"  # echo kabuk yerlesigi, kabuksuz calismaz
+    "        if s[0] == 'echo':\n"
+    "            print(' '.join(s[1:]), flush=True)\n"
+    "        if not rc:\n"
+    "            break\n"
     "    if rc:\n"
     "        print('[Fix #159] adim basarisiz (cikis %d): %s' % (rc, ' '.join(s)), flush=True)\n"
     "        sys.exit(rc)\n"
@@ -118,7 +124,24 @@ def _chain_argv(tokens: list) -> list:
         else:
             cur.append(t)
     steps.append(cur)
-    return [sys.executable, "-c", _CHAIN_RUNNER, json.dumps([resolve_node_cmd(s) for s in steps if s])]
+    return [sys.executable, "-c", _CHAIN_RUNNER, json.dumps([_chain_step(s) for s in steps if s])]
+
+
+def _chain_step(step: list):
+    """Fix #277: `(A || B)` grubu kabuksuz calismaz ("(pnpm" bir program degil); alternatifler olarak sarmalayiciya verilir."""
+    if len(step) > 2 and step[0].startswith("(") and step[-1].endswith(")") and "||" in step:
+        inner = [step[0][1:], *step[1:-1], step[-1][:-1]]
+        alts, cur = [], []
+        for t in inner:
+            if t == "||":
+                alts.append(cur)
+                cur = []
+            else:
+                cur.append(t)
+        alts.append(cur)
+        if all(alts):
+            return {"alt": [resolve_node_cmd(a) if a[0] != "echo" else a for a in alts]}
+    return resolve_node_cmd(step)
 
 
 def resolve_node_cmd(tokens: list) -> list:
