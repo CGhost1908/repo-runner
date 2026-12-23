@@ -33,6 +33,8 @@ def test_existing_key_is_never_regenerated(tmp_path):
 def test_sqlite_or_no_sidecar_or_no_env_example_is_unchanged(tmp_path):
     _laravel(tmp_path, "APP_KEY=base64:x\nDB_CONNECTION=mysql\n")  # no compose sidecar -> no migrate
     assert polyglot._plan(tmp_path, 3000)["run"] == SERVE
+    (tmp_path / "database").mkdir()
+    (tmp_path / "database" / "database.sqlite").write_text("", encoding="utf-8")  # Fix #267: existing file -> untouched
     _laravel(tmp_path, "APP_KEY=base64:x\nDB_CONNECTION=sqlite\n", COMPOSE)
     assert polyglot._plan(tmp_path, 3000)["run"] == SERVE
     (tmp_path / ".env.example").unlink()

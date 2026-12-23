@@ -1603,6 +1603,8 @@ def _rails_server_db_prepare(repo_dir: Path) -> bool:
 RAILS_SERVER_DB_PREPARE = "(bundle exec rails db:prepare || echo 'UYARI: db:prepare basarisiz, sunucu yine de baslatiliyor')"
 
 
+_LARAVEL_SQLITE_DB = re.compile(r"^DB_CONNECTION=['\"]?sqlite['\"]?\s*$", re.MULTILINE)
+_LARAVEL_CUSTOM_DB_FILE = re.compile(r"^DB_DATABASE=\S", re.MULTILINE)  # active (uncommented) custom path -> ambiguous
 _LARAVEL_SERVER_DB = re.compile(r"^DB_CONNECTION=['\"]?(mysql|mariadb|pgsql)['\"]?\s*$", re.MULTILINE)
 
 
@@ -1611,7 +1613,8 @@ def _laravel_prepare(repo_dir: Path) -> list[str]:
 
     OpenDominion: .env.example'da APP_KEY bos ve veritabani (mariadb, compose'ta) bos oldugu icin her istek HTTP 500.
     - APP_KEY bossa `key:generate --force`; var olan anahtar korunur (grep korumasi), .env yoksa .env.example kopyalanir.
-    - DB_CONNECTION mysql/mariadb/pgsql ve compose yan servis kuruyorsa `migrate --force`; basarisizlik yalniz uyarir."""
+    - DB_CONNECTION mysql/mariadb/pgsql ve compose yan servis kuruyorsa `migrate --force`; basarisizlik yalniz uyarir.
+    - Fix #267: DB_CONNECTION=sqlite ve database/database.sqlite yoksa dosyayi olusturup bir kez `migrate --force`."""
     from backend.services import sidecars
     env_file, template = repo_dir / ".env", repo_dir / ".env.example"
     source = env_file if env_file.is_file() else template
@@ -1625,6 +1628,12 @@ def _laravel_prepare(repo_dir: Path) -> list[str]:
         steps.append("(grep -Eq '^APP_KEY=.+' .env || php artisan key:generate --force)")
     if _LARAVEL_SERVER_DB.search(text) and sidecars.infra_services(repo_dir):
         steps.append("(php artisan migrate --force || echo 'UYARI: migrate basarisiz, sunucu yine de baslatiliyor')")
+    if (_LARAVEL_SQLITE_DB.search(text) and not _LARAVEL_CUSTOM_DB_FILE.search(text)
+            and not (repo_dir / "database" / "database.sqlite").exists()):
+        # Fix #267: gitignored default SQLite file is absent in a fresh clone -> every DB request is HTTP 500
+        # (liberusoftware/project-real-estate-laravel-php-filament). Create it and migrate once; an existing file is left alone.
+        steps.append("([ -f database/database.sqlite ] || (mkdir -p database && touch database/database.sqlite && "
+                     "(php artisan migrate --force || echo 'UYARI: migrate basarisiz, sunucu yine de baslatiliyor')))")
     return steps
 
 
