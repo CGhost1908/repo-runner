@@ -1573,14 +1573,14 @@ _DB_ADAPTER = re.compile(r"^\s*adapter:\s*(\S+)", re.MULTILINE)
 _LOCK_RAILS = re.compile(r"^    rails \((\d+)\.", re.MULTILINE)
 
 
-def _rails_sqlite_prepare(repo_dir: Path) -> bool:
+def _rails_sqlite_prepare(repo_dir: Path, db: Optional[Path] = None) -> bool:
     """Fix #130: tum veritabanlari SQLite (yerel dosya) olan Rails >= 6 uygulamasinda sunucudan once db:prepare.
 
     sh1nj1/collavre (ActiveRecord::PendingMigrationError) ve ilkertoklu/rokapi (solid_queue tablolari yok) sunucu
     ayaga kalktigi halde her istege 500 dondu. db:prepare veritabanini olusturur, semayi yukler ve gocleri calistirir;
     SQLite'ta dis servis gerektirmez. PostgreSQL/MySQL ya da ERB ile secilen adaptorde dokunulmaz.
     """
-    db = repo_dir / "config" / "database.yml"
+    db = db or repo_dir / "config" / "database.yml"  # Fix #270: a database.yml.sample/.example template may be passed
     if not db.is_file():
         return False
     text = read_text_any(db)
@@ -1615,6 +1615,35 @@ def _rails_server_db_prepare(repo_dir: Path) -> bool:
     lock = repo_dir / "Gemfile.lock"
     m = _LOCK_RAILS.search(read_text_any(lock)) if lock.is_file() else None
     return m is None or int(m.group(1)) >= 6
+
+
+def _rails_database_template(repo_dir: Path) -> Optional[str]:
+    """Fix #270: config/database.yml yoksa ve TEK kesin sablon (database.yml.sample / .example) varsa adi; yoksa/belirsizse None.
+
+    lobsters/lobsters: database.yml gitignored, depoda yalniz database.yml.sample var; plan kurulurken dosya henuz
+    olmadigindan #130 db:prepare'i eklemiyor ve sunucu 'schema_migrations already exists' ile HTTP 500 veriyordu."""
+    if (repo_dir / "config" / "database.yml").exists():
+        return None
+    found = [n for n in ("database.yml.sample", "database.yml.example") if (repo_dir / "config" / n).is_file()]
+    return found[0] if len(found) == 1 else None
+
+
+_DUMMY_APP_PATH = re.compile(r"APP_PATH\s*=\s*File\.expand_path\(\s*['\"]\.\./([\w./-]*dummy)/config/application\.rb['\"]")
+
+
+def _rails_engine_dummy_prepare(repo_dir: Path) -> bool:
+    """Fix #270: kokte Rails uygulamasi olmayan motor (bin/rails APP_PATH = <...>/dummy/config/application.rb) dummy
+    uygulamanin config/database.yml'ine sahipse sunucudan once db:prepare. Rails.root dummy oldugundan komut
+    motor binstub'i uzerinden dummy veritabanini hazirlar (AlchemyCMS/alchemy_cms: 17 bekleyen goc -> HTTP 500)."""
+    binstub = repo_dir / "bin" / "rails"
+    if not binstub.is_file() or (repo_dir / "config" / "application.rb").exists():
+        return False
+    m = _DUMMY_APP_PATH.search(read_text_any(binstub))
+    if not m or not (repo_dir / m.group(1) / "config" / "database.yml").is_file():
+        return False
+    lock = repo_dir / "Gemfile.lock"
+    lm = _LOCK_RAILS.search(read_text_any(lock)) if lock.is_file() else None
+    return lm is None or int(lm.group(1)) >= 6
 
 
 # db:prepare basarisiz olursa sunucu yine baslar: davranis onceki haliyle (hicbir sey hazirlanmamis) ayni kalir
@@ -2127,6 +2156,11 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         if rails and _rails_sqlite_prepare(repo_dir):  # Fix #130
             run = f"bundle exec rails db:prepare && {run}"
         elif rails and _rails_server_db_prepare(repo_dir):  # Fix #238
+            run = f"{RAILS_SERVER_DB_PREPARE} && {run}"
+        elif rails and (tpl := _rails_database_template(repo_dir)) and _rails_sqlite_prepare(repo_dir, repo_dir / "config" / tpl):
+            # Fix #270: yalniz konteyner icinde kopyalanir (gitignored hedef); mevcut database.yml'e dokunulmaz
+            run = f"([ -f config/database.yml ] || cp config/{tpl} config/database.yml) && {RAILS_SERVER_DB_PREPARE} && {run}"
+        elif rails and _rails_engine_dummy_prepare(repo_dir):  # Fix #270
             run = f"{RAILS_SERVER_DB_PREPARE} && {run}"
         apt = _ruby_apt_packages(repo_dir, gemfile)
         js_build = _rails_js_build_cmd(repo_dir, gemfile) if rails else None
