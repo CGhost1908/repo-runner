@@ -1050,6 +1050,12 @@ class NodeInspectMixin:
         if https_run != info.get("run_command"):
             info = {**info, "run_command": https_run,
                     "note": (info.get("note", "") + " Fix #281: vite yapılandırması yerel HTTPS eklentisini varsayılan açık tutuyor; projenin kendi ortam değişkeniyle düz HTTP verilir.").strip()}
+        # Fix #307: betik uygulamaya ozgu `${X_PORT:-N}` okuyorsa arac portu o degiskene de verilir (PORT yetmez)
+        from backend.services.node_port_var import with_app_port_var
+        pv_run = with_app_port_var(pkg_path.parent, info.get("run_command"), info.get("port"))
+        if pv_run != info.get("run_command"):
+            info = {**info, "run_command": pv_run,
+                    "note": (info.get("note", "") + " Fix #307: betik uygulamaya özgü bir port değişkeni okuyor; araç portu o değişkene de verildi.").strip()}
         return info
 
     def _inspect_package_json_npm(self, pkg_path: Path, default_port: int) -> dict:

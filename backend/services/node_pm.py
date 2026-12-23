@@ -410,7 +410,10 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
               f" && {run}")
     name = "rr_" + re.sub(r"[^a-z0-9]", "", f"{repo_dir.name}{wd}".lower())[:30] + f"_{port}"
     mount = repo_dir.resolve().as_posix()
-    cmd = (f'docker run --rm --name {name} -p {port}:{port} -e PORT={port} -e HOST=0.0.0.0 '
+    from backend.services.node_port_var import app_port_var
+    pv = app_port_var(repo_dir / wd, run)  # Fix #307: uygulamaya ozgu `${X_PORT:-N}` degiskeni de konteynere verilir
+    pv_env = f"-e {pv}={port} " if pv else ""
+    cmd = (f'docker run --rm --name {name} -p {port}:{port} -e PORT={port} -e HOST=0.0.0.0 {pv_env}'
            f'-v "{mount}:/app" -w /app/{wd} node:{node_image_tag(repo_dir / wd, major)} sh -c "{script}"')
     return {**svc, "framework": f"{svc.get('framework', 'node')}_docker", "install_command": None, "run_command": cmd}
 
