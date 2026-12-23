@@ -64,6 +64,21 @@ _POSIX_GUARD = re.compile(
     r"'(?:bash|sh)(?:\.exe)?' is not recognized as an internal or external command", re.IGNORECASE)
 
 
+# Fix #229: Python derleme/kurulum adimi `subprocess.<fn>(["npm", ...])` ile .cmd kabuguna ihtiyac duyan araci cagirir;
+# Windows'ta `FileNotFoundError: [WinError 2]`. Arac yalniz konteynerde apt ile kurulabilen izin listesindendir.
+_WINERROR2 = re.compile(r"FileNotFoundError: \[WinError 2\]")
+_SUBPROC_TOOL = re.compile(r"(?:check_call|check_output|run|call|Popen)\(\s*\[\s*[\"']([A-Za-z0-9_.-]+)[\"']")
+
+
+def _python_build_tool(text: str) -> str:
+    if not _WINERROR2.search(text):
+        return ""
+    for m in _SUBPROC_TOOL.finditer(text):
+        if m.group(1).lower() in APT_PACKAGES:
+            return m.group(1).lower()
+    return ""
+
+
 def _is_windows() -> bool:
     return os.name == "nt"
 
@@ -79,6 +94,8 @@ def windows_signature(lines) -> Signature | None:
         return Signature("posix_tool", "#227", tool)
     if _CMD_RESOLUTION.search(text):
         return Signature("cmd_resolution", "#226")
+    if tool := _python_build_tool(text):
+        return Signature("python_build_tool", "#229", tool)
     return None
 
 
@@ -116,12 +133,33 @@ def _node_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
     return node_pm.containerize_node_service(svc, repo_dir, major, pre=pre)
 
 
+def _is_python_service(svc: dict) -> bool:
+    return _first(svc.get("install_command")) in ("pip", "pip3", "python", "python3") or \
+        _first(svc.get("run_command")) in ("python", "python3")
+
+
+def _python_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
+    """Resmi `python:3` imaji; ayni pip kurulumu ve calistirma komutu, eksik arac yalniz konteynerde apt ile."""
+    from backend.services import node_pm, polyglot
+    wd = node_pm._container_workdir(svc.get("working_dir"))
+    cd = f"cd {wd} && " if wd else ""
+    install = svc.get("install_command")
+    run = _strip_env(svc["run_command"])
+    if install and not re.fullmatch(r"[\w .,=:/\\@+<>~*-]+", install):
+        return None  # kabuk metakarakteri: komut aynen tasinamaz
+    cmd = polyglot._containerize(repo_dir, svc["port"], "python:3", f"{cd}{install}" if install else None,
+                                 f"{cd}{run}" if not install else run, app_port=svc["port"], pre=_apt_prefix(sig.tool).rstrip("; "))
+    return {**svc, "framework": f"{svc.get('framework', 'python')}_docker", "install_command": None, "run_command": cmd}
+
+
 def container_service(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
     """Ayni kurulum/calistirma komutunun resmi Linux imajinda kosan hali; uygulanamazsa None."""
     if not svc.get("run_command") or str(svc.get("framework", "")).endswith("_docker"):
         return None
     if _first(svc.get("run_command")) == "docker" or _first(svc.get("install_command")) == "docker":
         return None
+    if sig.family == "python_build_tool":
+        return _python_container(svc, repo_dir, sig) if _is_python_service(svc) else None
     if _is_node_service(svc):
         return _node_container(svc, repo_dir, sig)
     return None
