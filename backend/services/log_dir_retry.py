@@ -74,3 +74,11 @@ def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> Optional[tuple[di
         return None
     run[RETRY_KEY] = str(target)
     return {**svc, "install_command": None}, target
+
+
+def retryable_while_alive(run: dict, lines, repo_dir: Path) -> bool:
+    """Fix #278: #254 imzasi var ama surec hala yasiyor ve plan_retry olusturacak dizin hazir mi (hicbir sey olusturmaz)."""
+    if run.get(RETRY_KEY):
+        return False
+    raw = log_path_from_log(lines)
+    return bool(raw) and target_dir_for(raw, repo_dir) is not None

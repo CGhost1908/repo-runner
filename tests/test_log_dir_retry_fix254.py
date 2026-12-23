@@ -74,3 +74,15 @@ def test_symlinked_parent_is_refused(tmp_path):
         pytest.skip("symlink olusturulamadi")
     assert ldr.plan_retry({}, _lines(repo / "link" / "logs" / "x.log"), SVC, repo) is None
     assert not (real / "logs").exists()
+
+
+# Fix #278: surec hayatta kalsa da (Django otomatik yeniden yukleyici) imza ayni; yalniz karar, hicbir sey olusturmaz.
+def test_retryable_while_alive_decides_without_creating(tmp_path):
+    lines = _lines(tmp_path / "logs" / "app.log", doubled=True)
+    assert ldr.retryable_while_alive({}, lines, tmp_path) is True
+    assert not (tmp_path / "logs").exists()
+    assert ldr.retryable_while_alive({ldr.RETRY_KEY: "x"}, lines, tmp_path) is False   # 2. deneme yok
+    assert ldr.retryable_while_alive({}, ["Watching for file changes"], tmp_path) is False
+    assert ldr.retryable_while_alive({}, _lines(tmp_path.parent / "out" / "x.log"), tmp_path) is False  # repo disi
+    (tmp_path / "logs").mkdir()
+    assert ldr.retryable_while_alive({}, lines, tmp_path) is False   # dizin zaten var

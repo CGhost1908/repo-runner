@@ -1283,6 +1283,15 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 repo_url=request.repo_url
             )
         elif not active_runs[run_id].get("app_error"):
+            # Fix #278: surec hayatta ama sunucu kurulmadi (Django: `django-main-thread` log hatasiyla oldu, otomatik
+            # yeniden yukleyici surucuyu yasatir) -> #254 imzasi ayni; surec durdurulup tek yeniden deneme yapilir
+            if len(enabled_services) <= 1 and proc.poll() is None:
+                from backend.services import log_dir_retry
+                if await asyncio.to_thread(log_dir_retry.retryable_while_alive, active_runs[run_id],
+                                           active_runs[run_id].get("logs", []), target_dir):
+                    await asyncio.to_thread(process_runner.stop, run_id)
+                    if await _try_log_dir_retry(run_id, request, target_dir, svc_work_dir, stack_info, log):
+                        return
             log(f"[INFO] Process spawned (PID active). Awaiting port response: http://localhost:{request.port}")
 
             def _late_failed(msg: str) -> None:
