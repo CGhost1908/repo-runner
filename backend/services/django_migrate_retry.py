@@ -1,4 +1,4 @@
-"""Fix #290: Django `runserver` ayakta ama SQLite semasi yok -> `migrate --noinput` bir kez, sonra ayni komutla yeniden deneme.
+"""Fix #290 (+#315 PostgreSQL yan servisi): Django `runserver` ayakta ama SQLite semasi yok -> `migrate --noinput` bir kez, sonra ayni komutla yeniden deneme.
 
 Imza (juntagrico/juntagrico): gunlukte `You have N unapplied migration(s)` (runserver acilisinda) VE her istekte
 `sqlite3.OperationalError: no such table: <t>` (HTTP 500). Tablo yoksa sunucu hicbir sayfayi sunamaz; urun `migrate`
@@ -15,6 +15,11 @@ from typing import Optional
 RETRY_KEY = "django_migrate_retry"
 _UNAPPLIED = re.compile(r"You have \d+ unapplied migration")
 _NO_TABLE = re.compile(r"(?:sqlite3|django\.db\.utils)\.OperationalError: no such table:")
+# Fix #315: ayni imza Runner'in kurdugu atilabilir PostgreSQL yan servisinde (openstax/openstax-cms: `relation "wagtailcore_site"
+# does not exist`, 824 unapplied migration). Yalniz gunlukte `[SIDECAR] <ad> (<postgres/postgis/pgvector imaji>) started` varsa
+# gecerlidir; yan servis yoksa (gercek/dis veritabani) PostgreSQL hatasi eskisi gibi migrate tetiklemez.
+_PG_NO_TABLE = re.compile(r'(?:psycopg2?\.errors\.UndefinedTable|django\.db\.utils\.ProgrammingError): relation "[^"]+" does not exist')
+_PG_SIDECAR = re.compile(r"\[SIDECAR\] \S+ \([^)]*(?:postgres|postgis|pgvector)[^)]*\) started")
 _RUNSERVER = re.compile(r"^\s*(?:python3?|py)\s+(\S*manage\.py)\s+runserver\b")
 
 
@@ -26,7 +31,11 @@ def migrate_command(run_command: Optional[str]) -> Optional[str]:
 
 def signature(lines) -> bool:
     text = [str(l) for l in lines]
-    return any(_UNAPPLIED.search(t) for t in text) and any(_NO_TABLE.search(t) for t in text)
+    if not any(_UNAPPLIED.search(t) for t in text):
+        return False
+    if any(_NO_TABLE.search(t) for t in text):
+        return True
+    return any(_PG_SIDECAR.search(t) for t in text) and any(_PG_NO_TABLE.search(t) for t in text)
 
 
 def plan(run: dict, lines, run_command: Optional[str]) -> Optional[str]:
