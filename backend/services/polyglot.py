@@ -135,6 +135,40 @@ def _go_main_target(repo_dir: Path) -> str:
     return "."  # aday yok: `_go_library_reason` repoyu kutuphane sayar; Dockerfile'li repolar eskisi gibi
 
 
+# Fix #231: `go run` hedef paketinde tek bir sabit dinleme adresi (`r.Run(":9001")`) varsa uygulama $PORT'u yok sayiyordur
+# (uozi-tech/cosy: playground/main.go:27 `r.Run(":9001")`, log "Listening and serving HTTP on :9001", eslem 3000'e gidiyordu).
+# Yalniz hedef paketin kendi .go dosyalari taranir; birden cok farkli literal varsa hicbiri secilmez.
+_GO_LISTEN_LITERAL = re.compile(
+    r'\.(?:Run|Start|Listen|ListenAndServe|ListenAndServeTLS)\(\s*(?:"tcp"\s*,\s*)?"(?:0\.0\.0\.0)?:(\d{4,5})"'
+    r'|\bhttp\.ListenAndServe(?:TLS)?\(\s*"(?:0\.0\.0\.0)?:(\d{4,5})"'
+    r'|\bnet\.Listen\(\s*"tcp"\s*,\s*"(?:0\.0\.0\.0)?:(\d{4,5})"'
+)
+
+
+def _go_target_listen_port(repo_dir: Path, target: str) -> Optional[int]:
+    """`go run <target>` paketindeki tek sabit dinleme portu (yoksa ya da birden cok farkliysa None)."""
+    pkg_dir = (repo_dir / target).resolve()
+    try:
+        pkg_dir.relative_to(repo_dir.resolve())
+    except ValueError:
+        return None
+    if not pkg_dir.is_dir():
+        return None
+    ports: set[int] = set()
+    for f in sorted(pkg_dir.glob("*.go"))[:60]:
+        if f.name.endswith("_test.go"):
+            continue
+        try:
+            text = f.read_text(encoding="utf-8", errors="ignore")[:200_000]
+        except OSError:
+            continue
+        for m in _GO_LISTEN_LITERAL.finditer(text):
+            n = int(next(g for g in m.groups() if g))
+            if 1024 <= n <= 65535:
+                ports.add(n)
+    return next(iter(ports)) if len(ports) == 1 else None
+
+
 def _go_main_target_legacy(repo_dir: Path) -> str:
     if (repo_dir / "main.go").exists():
         return "."
@@ -1837,6 +1871,11 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
                     readme_note=readme_note, **_health(extra))
         if embed:
             plan.update(docker_pre=embed["docker_pre"], docker_only=True)
+        if "health_port" not in plan:  # Fix #231: README'de port yoksa hedef paketteki tek sabit dinleme literali
+            literal = _go_target_listen_port(repo_dir, _go_main_target(repo_dir))
+            if literal:
+                plan["health_port"] = literal
+                notes.append(f"Fix #231: hedef pakette sabit dinleme portu :{literal}; eşleme ve sağlık kontrolü bu porta")
         if notes:
             plan["note"] = " | ".join(notes)
         return plan
