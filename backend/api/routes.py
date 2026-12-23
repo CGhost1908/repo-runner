@@ -489,6 +489,36 @@ async def _try_container_retry(run_id: str, request: RunRequest, target_dir: Pat
     return True
 
 
+async def _try_hugo_version_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                  stack_info, log) -> bool:
+    """Fix #251: `is not compatible with this Hugo version: Min X` imzasiyla dusen Hugo konteynerini X surumune uyan
+    imajda bir kez yeniden dener (hugo_retry.plan_retry kosullari). Yoksa False: kosu eskisi gibi biter."""
+    from backend.services import hugo_retry
+    try:
+        wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
+    except ValueError:
+        return False
+    svc = {"framework": stack_info.framework, "install_command": stack_info.install_command,
+           "run_command": stack_info.run_command, "port": request.port, "working_dir": wd}
+    run = active_runs[run_id]
+    plan = await asyncio.to_thread(hugo_retry.plan_retry, run, run.get("logs", []), svc, target_dir)
+    if plan is None:
+        return False
+    out, need = plan
+    if command_risk.gate([out["run_command"]], request.approved_risky):
+        run.pop(hugo_retry.RETRY_KEY, None)
+        return False
+    log(f"[RETRY] Hugo modülü en az {need} istiyor (Fix #251): site bir kez uygun Hugo imajında yeniden deneniyor.")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
+                                        framework=out["framework"], working_dir=".", install_command=None,
+                                        run_command=out["run_command"], port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 def _health_timeout(framework: str) -> float:
     """Seconds to wait for the port: containers compile/install inside the run step, so they get far longer."""
     if framework.endswith("_docker") or framework == "dockerfile":
@@ -1108,6 +1138,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             if len(enabled_services) <= 1 and await _try_container_retry(
                     run_id, request, target_dir, svc_work_dir, stack_info, log):
                 return  # Fix #225+: tek konteyner yeniden denemesi sonucu o cagrida yazildi
+            if len(enabled_services) <= 1 and await _try_hugo_version_retry(
+                    run_id, request, target_dir, svc_work_dir, stack_info, log):
+                return  # Fix #251: Hugo surum yeniden denemesi sonucu o cagrida yazildi
             active_runs[run_id]["status"] = StatusEnum.FAILED
             ProjectMetaManager.record_run_result(
                 repo_dir=target_dir,
