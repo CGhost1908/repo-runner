@@ -1042,6 +1042,12 @@ class NodeInspectMixin:
         if gen_run != info.get("run_command"):
             info = {**info, "run_command": gen_run,
                     "note": (info.get("note", "") + " Fix #218: .gitignore'daki üretilmemiş çıktı dizini için kod üretim betiği başlatmadan önce çalışır.").strip()}
+        # Fix #281: vite'in varsayilan acik yerel HTTPS eklentisi (mkcert/basic-ssl) projenin kendi ortam degiskeniyle kapatilir
+        from backend.services.node_https_optout import with_https_optout
+        https_run = with_https_optout(pkg_path.parent, info.get("run_command"))
+        if https_run != info.get("run_command"):
+            info = {**info, "run_command": https_run,
+                    "note": (info.get("note", "") + " Fix #281: vite yapılandırması yerel HTTPS eklentisini varsayılan açık tutuyor; projenin kendi ortam değişkeniyle düz HTTP verilir.").strip()}
         return info
 
     def _inspect_package_json_npm(self, pkg_path: Path, default_port: int) -> dict:
