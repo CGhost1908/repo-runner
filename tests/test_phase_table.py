@@ -220,6 +220,10 @@ def test_real_rules_cover_second_round_fixes():
     assert rules["#259"] == ("8fa379b", ["Hikarinagi/web"])
     assert rules["#260"] == ("c7895f3", ["vitejs/devtools"])
     assert rules["#261"] == ("9202a5a", ["oekazuma/svelte-meta-tags"])
+    assert rules["#262"] == ("56de32e", ["BlackShoreTech/gittok.dev"])
+    assert rules["#263"] == ("906ad17", ["xichan96/dinotty"])
+    assert rules["#264"] == ("1a0ecc2", ["ChurtLabs/FlintTrade"])
+    assert rules["#265"] == ("0a282e6", ["endoflife-date/endoflife.date"])
     # tek tek tekil: ayni Fix iki kez yok, ayni (Fix, repo) cifti tekrar etmiyor
     pairs = [(f, r.lower()) for f, _, repos in phase_table.RULES for r in repos]
     assert len(pairs) == len(set(pairs))

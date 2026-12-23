@@ -138,6 +138,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#259", "8fa379b", ["Hikarinagi/web"]),
     ("#260", "c7895f3", ["vitejs/devtools"]),
     ("#261", "9202a5a", ["oekazuma/svelte-meta-tags"]),
+    # #262-#265: docs/repo-trials/2026-12-23.md "Madde 9e" (betikteki literal port, rust-embed ön yüz paketi, var olan Flask modülü, eklenti çıktısı dizini).
+    ("#262", "56de32e", ["BlackShoreTech/gittok.dev"]),
+    ("#263", "906ad17", ["xichan96/dinotty"]),
+    ("#264", "1a0ecc2", ["ChurtLabs/FlintTrade"]),
+    ("#265", "0a282e6", ["endoflife-date/endoflife.date"]),
 ]
 
 
