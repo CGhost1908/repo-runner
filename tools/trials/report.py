@@ -132,6 +132,11 @@ def render(recs: list[dict]) -> str:
         "## Algılanan framework'e göre (son durum)",
         table(["Framework", "Repo", "Kapsam dışı", "Belirsiz", "Çalıştırıldı", "Başarılı", "Oran"],
               by_key(last, "framework")),
+        "## Zaman aşımı nedeni (son durum; Fix #211, eski kayıtlarda alan yok)",
+        table(["timeout_reason", "Repo"], [
+            [k, n] for k, n in Counter(
+                r.get("timeout_reason") or "yok (eski kayıt)" for r in last.values() if r.get("timed_out")
+            ).most_common()]),
         "## Yıldız aralığına göre",
         table(["Yıldız", "Repo", "Kapsam dışı", "Belirsiz", "Çalıştırıldı", "Başarılı", "Oran"],
               by_key(last, "stars_bin")),

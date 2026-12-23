@@ -453,10 +453,13 @@ async def _start_sidecars_if_needed(
     return sidecars.join_pod(cmd, target_dir, infra) if is_docker_app else cmd
 
 
+CONTAINER_HEALTH_TIMEOUT_S = 900.0  # single source: trial loop derives its hard cap from this (Fix #211)
+
+
 def _health_timeout(framework: str) -> float:
     """Seconds to wait for the port: containers compile/install inside the run step, so they get far longer."""
     if framework.endswith("_docker") or framework == "dockerfile":
-        return 900.0
+        return CONTAINER_HEALTH_TIMEOUT_S
     if framework in ("dotnet", "rust", "java_maven", "java_gradle", "nextjs"):
         return 90.0
     return 40.0

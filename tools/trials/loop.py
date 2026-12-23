@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.api.routes import CONTAINER_HEALTH_TIMEOUT_S  # noqa: E402
 from backend.services.scope import OUT_OF_SCOPE_REASONS  # noqa: E402
 from tools.trials.classify import classify_log  # noqa: E402
 
@@ -43,7 +44,10 @@ CACHE_ROOT = TRIAL_ROOT / "cache"
 LOG_DIR = HOME / "trial-logs"
 API_PORT = 7199
 DETECT_TIMEOUT_S = 420
-RUN_TIMEOUT_S = 720
+RUN_TIMEOUT_S = 720  # temel sinir
+PROGRESS_WINDOW_S = 60  # Fix #211: sinir dolunca son bu surede gunluge satir geldiyse sure bu kadar uzar
+# Kesin ust sinir: urunun konteyner saglik suresi (routes.py, tek kaynak); daha uzun beklemenin anlami yok.
+RUN_HARD_CAP_S = max(float(RUN_TIMEOUT_S), CONTAINER_HEALTH_TIMEOUT_S)
 POLL_S = 3
 MIN_FREE_RAM_GB = 1.0
 MIN_FREE_DISK_GB = 8
@@ -57,6 +61,58 @@ STATUS_STAGE = {"cloning": "detect", "analyzing": "detect", "installing": "insta
 # ---------------------------------------------------------------- saf yardimcilar (test edilir)
 
 HEAVY_DIR_NAMES = {"node_modules", "target", ".venv", "venv", ".next", ".nuxt", ".gradle", "vendor", "bin", "obj"}
+
+
+def timeout_step(elapsed: float, deadline: float, last_progress: float, extended: bool, *,
+                 window: float = PROGRESS_WINDOW_S, cap: float = RUN_HARD_CAP_S) -> tuple[str, float, Optional[str]]:
+    """Fix #211, saf karar: (eylem, yeni_son_sure, timeout_reason). Eylem 'wait' | 'extend' | 'cut'.
+
+    Sure dolmadiysa bekler. Dolduysa ve son `window` sn'de gunluk buyuduyse (last_progress = son buyume ani)
+    sureyi `window` kadar uzatir (cap'i asmadan). Ust sinira ulasildiysa 'cap', uzamadan kesildiyse 'base',
+    uzadiktan sonra gunluk sustuysa 'silent'.
+    """
+    if elapsed < deadline:
+        return "wait", deadline, None
+    if elapsed >= cap:
+        return "cut", deadline, "cap" if extended else "base"
+    if elapsed - last_progress <= window:
+        return "extend", min(deadline + window, cap), None
+    return "cut", deadline, "silent" if extended else "base"
+
+
+def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: float = RUN_TIMEOUT_S,
+                 poll: float = POLL_S, window: float = PROGRESS_WINDOW_S, cap: float = RUN_HARD_CAP_S
+                 ) -> tuple[dict, list[str], bool, Optional[str]]:
+    """Calisan uygulamanin durumunu bekler. get_status() -> dict (httpx hatasinda None). Doner:
+    (son durum, durum listesi, timed_out, timeout_reason)."""
+    t0 = clock()
+    statuses: list[str] = []
+    st: dict = {}
+    deadline = float(base)
+    extended = False
+    last_len = 0
+    last_progress = 0.0
+    while True:
+        elapsed = clock() - t0
+        action, deadline2, reason = timeout_step(elapsed, deadline, last_progress, extended, window=window, cap=cap)
+        if action == "extend":
+            deadline, extended = deadline2, True
+            continue
+        if action == "cut":
+            return st, statuses, True, reason
+        sleep(poll)
+        got = get_status()
+        if got is None:
+            continue
+        st = got
+        s = str(st.get("status") or "")
+        if not statuses or statuses[-1] != s:
+            statuses.append(s)
+        n = len(st.get("logs") or [])
+        if n > last_len:
+            last_len, last_progress = n, clock() - t0
+        if st.get("is_healthy") or s in ("failed", "stopped") or st.get("app_error") or st.get("health_timeout"):  # Fix #131, #138
+            return st, statuses, False, None
 
 
 def heavy_dirs(root: Path, depth: int = 2) -> list[Path]:
@@ -420,21 +476,13 @@ class Trial:
             rid = self.c.post("/run", json=body, timeout=60).json()["run_id"]
         except (httpx.HTTPError, KeyError, ValueError) as exc:
             return {**rec, "verdict": "error", "stage": "start", "class": "api_error", "detail": str(exc)[:300]}
-        statuses: list[str] = []
-        st: dict = {}
-        timed_out = True
-        while time.monotonic() - t0 < RUN_TIMEOUT_S:
-            time.sleep(POLL_S)
+        def get_status() -> Optional[dict]:
             try:
-                st = self.c.get(f"/status/{rid}", timeout=30).json()
+                return self.c.get(f"/status/{rid}", timeout=30).json()
             except (httpx.HTTPError, ValueError):
-                continue
-            s = str(st.get("status") or "")
-            if not statuses or statuses[-1] != s:
-                statuses.append(s)
-            if st.get("is_healthy") or s in ("failed", "stopped") or st.get("app_error") or st.get("health_timeout"):  # Fix #131, #138
-                timed_out = False
-                break
+                return None
+
+        st, statuses, timed_out, timeout_reason = wait_for_run(get_status)
         logs = [str(x) for x in st.get("logs") or []]
         try:
             self.c.post(f"/stop/{rid}", timeout=60)
@@ -447,9 +495,12 @@ class Trial:
         if st.get("is_healthy") and st.get("framework") != "generic_http":
             return {**rec, "verdict": "success", "is_desktop": bool(st.get("is_desktop"))}
         stage = stage_of(statuses, timed_out, logs)
-        return {**rec, "verdict": "fail", "stage": stage, "timed_out": timed_out,
-                "class": failure_class(logs, stage, timed_out),
-                "log_tail": [ln[:300] for ln in logs[-LOG_TAIL:]]}
+        out = {**rec, "verdict": "fail", "stage": stage, "timed_out": timed_out,
+               "class": failure_class(logs, stage, timed_out),
+               "log_tail": [ln[:300] for ln in logs[-LOG_TAIL:]]}
+        if timed_out and timeout_reason:
+            out["timeout_reason"] = timeout_reason  # Fix #211: base | silent | cap
+        return out
 
     def _save_log(self, rec: dict, logs: list[str]) -> None:
         name = rec["repo"].replace("/", "__") + f"__{rec['commit']}.log"
