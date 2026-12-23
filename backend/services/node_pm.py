@@ -327,10 +327,17 @@ def node_image_tag(pkg_dir: Path, major: int) -> str:
     return str(major)
 
 
+# Fix #247: Node 25'ten itibaren resmi node imajlari corepack ile gelmez ("sh: 1: corepack: not found").
+COREPACK_REMOVED_MAJOR = 25
+
+
 def _pnpm_prep(major: int) -> str:
     """Fix #104: official node:<major> images ship npm + yarn but not pnpm."""
-    # >=16: corepack enable | <=10: pnpm@5 | 11-13: pnpm@6 | 14-15: pnpm@7 (newest pnpm that runs on that Node)
-    if major >= 16:
+    # >=25: corepack kurulur sonra etkinlestirilir (Fix #247) | 16-24: corepack enable | <=10: pnpm@5 | 11-13: pnpm@6 |
+    # 14-15: pnpm@7 (newest pnpm that runs on that Node)
+    if major >= COREPACK_REMOVED_MAJOR:
+        prep = "npm i -g corepack && corepack enable && "
+    elif major >= 16:
         prep = "corepack enable && "
     elif major <= 10:
         prep = "npm i -g pnpm@5 && "
