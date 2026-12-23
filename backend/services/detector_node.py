@@ -96,7 +96,8 @@ def _script_tool(script: str) -> Optional[str]:
 
 _WATCH_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||;|&|\|)\s*")
 _WATCH_WRAPPERS = {"cross-env", "dotenv", "env", "npx", "pnpm", "exec", "yarn", "bunx", "dlx", "--"}
-_WATCH_ALWAYS = {"tsup", "tsdown", "unbuild"}  # derleyici/paketleyici; sunucu baslatmaz
+_WATCH_ALWAYS = {"tsup", "tsdown", "unbuild",  # derleyici/paketleyici; sunucu baslatmaz
+                 "node-sass", "sass", "sassc", "lessc", "stylus", "postcss", "tailwindcss"}  # Fix #243: CSS derleyicileri
 _WATCH_WITH_FLAG = {"tsc", "rollup", "esbuild", "swc", "babel", "vite-build"}
 _WATCH_PREP = {"rimraf", "rm", "del", "del-cli", "shx", "mkdirp", "cpy", "copyfiles", "cp", "echo", "clean"}
 _WATCH_SERVES = ("--onsuccess", "--on-success", "--serve", "--servedir")
@@ -128,6 +129,32 @@ def _is_watch_build_script(script: str) -> bool:
     (otusoa/lism-ui-vue, sveltekit-i18n/lib, vivliostyle/vivliostyle-cli). vite/next/nuxt dev gibi sunuculara dokunmaz."""
     kinds = [_watch_segment_kind(s) for s in _WATCH_SPLIT_RE.split(script or "") if s.strip()]
     return "watch" in kinds and "other" not in kinds
+
+
+_NOOP_TOOLS = {"echo", "true", "false", ":", "exit"}
+_SCRIPT_REF_RE = re.compile(r"^(?:npm\s+run|pnpm\s+run|pnpm|yarn\s+run|yarn)\s+([A-Za-z0-9:._-]+)(?:\s+--\s+.*)?$")
+
+
+def _is_non_server_script(script: str, scripts: dict, _depth: int = 0) -> bool:
+    """Fix #243: betik hicbir sunucu baslatmiyor mu? Yalniz echo/true/exit (`start = echo 'No start script'`), yalniz
+    derleyici/paketleyici/CSS-derleyici watch'u (Fix #195 + sass/less/postcss) ya da bunlardan birine `npm run X`
+    yonlendirmesi (jgthms/css-reference: start = `npm run develop -- --watch`, develop = node-sass)."""
+    body = (script or "").strip()
+    if not body:
+        return False
+    m = _SCRIPT_REF_RE.match(body)
+    if m and _depth < 3:
+        target = scripts.get(m.group(1))
+        return isinstance(target, str) and _is_non_server_script(target, scripts, _depth + 1)
+    segs = [x for x in _WATCH_SPLIT_RE.split(body) if x.strip()]
+    if segs and all(_watch_segment_tool(x) in _NOOP_TOOLS for x in segs):
+        return True
+    return _is_watch_build_script(body)
+
+
+def _watch_segment_tool(seg: str) -> str:
+    toks = [t for t in seg.split() if t and not ("=" in t and not t.startswith("-")) and t not in _WATCH_WRAPPERS]
+    return re.sub(r"\.(?:cmd|exe)$", "", toks[0].replace("\\", "/").rsplit("/", 1)[-1].lower()) if toks else ""
 
 
 _ORCHESTRATORS = ("turbo", "nx", "lerna", "concurrently", "npm-run-all", "run-p", "run-s")
@@ -875,8 +902,9 @@ class NodeInspectMixin:
         scripts = {k: v for k, v in raw_scripts.items() if isinstance(v, str)} if isinstance(raw_scripts, dict) else {}
         # Fix #195: sunucu baslatmayan derleyici watch betikleri (dev/start/serve) calistirma adayi sayilmaz;
         # gercek sunucu betigi kalmazsa komutsuz yola dusulur (kutuphane/CLI ise detector.py out_of_scope yapar).
+        all_scripts = dict(scripts)
         scripts = {k: v for k, v in scripts.items()
-                   if not (k in ("dev", "start", "serve") and _is_watch_build_script(v))}
+                   if not (k in ("dev", "start", "serve") and _is_non_server_script(v, all_scripts))}  # Fix #243
         pkg_dir = pkg_path.parent
         deps = {}
         if isinstance(data.get("dependencies"), dict):
