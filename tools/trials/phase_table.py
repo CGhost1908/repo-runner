@@ -183,6 +183,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#289", "7ed9f45", ["AlchemyCMS/alchemy_cms"]),
     # #290 (Madde 10j): Django runserver ayakta + `unapplied migration(s)` + `sqlite3 no such table` (HTTP 500) imzasi -> sunucu durdurulur, `manage.py migrate --noinput` bir kez, ayni komutla tek yeniden deneme (django_migrate_retry.py, routes.py). SQLite disi hatalar imzayi uretmez.
     ("#290", "d312aa8", ["juntagrico/juntagrico"]),
+    # #291 (Madde 10k): compose db servisi `pgvector/pgvector` (postgres imaji) hicbir INFRA_KEYWORD ile eslesmiyordu, db yan servisi baslatilmiyordu; artik postgres sayilir (port 5432, yerel trust varsayilani). Duz postgres/redis ve pgvector yonetim arayuzu imajlari ayni.
+    ("#291", "542b8f9", ["Abolfazlrwm/docubot"]),
+    # #292 (Madde 10k): yerel (docker disi) uygulamanin .env baglanti anahtari (POSTGRES_HOST, REDIS_URL, DATABASE_URL) host olarak baslatilan yan servis adini (`db`, `redis`) tasiyorsa komuta KEY=127.0.0.1 eklenir; yalniz tam servis adi eslesir, port ve kimlik bilgisi degismez, docker uygulamasi pod yolunu kullanir.
+    ("#292", "913c86b", ["Abolfazlrwm/docubot"]),
 ]
 
 
