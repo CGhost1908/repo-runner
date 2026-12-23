@@ -154,6 +154,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#271", "52c5a6a", ["ElixirTeSS/TeSS", "archtechx/tenancy"]),
     ("#272", "f9fc0d4", ["liaotxcn/Weave", "boxwise/boxtribute"]),
     ("#274", "551180a", ["statamic/statamic", "reviactyl/panel", "durable-workflow/waterline"]),
+    # #275-#278 (Madde 10b, devam): kök üye alt paket taraması; Gradle ProcessBuilder ile npm; (A || echo) && B zinciri; canlı süreçte logs/ dizini.
+    ("#275", "a1a5a9f", ["nuxt-hub/core"]),
+    ("#276", "b36c081", ["cezarykluczynski/stapi", "bassages/home-server"]),
+    ("#277", "bc03b34", ["nuxt-content/nuxt-llms", "filipsobol/sonda"]),
+    ("#278", "1203b18", ["kanishka-linux/reminiscence", "activist-org/activist"]),
 ]
 
 
