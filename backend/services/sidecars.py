@@ -98,6 +98,40 @@ def official_image(svc: dict, image_base: str) -> str:
     return image
 
 
+# Fix #235: compose environment values such as `${POSTGRES_USER}` or `${DB_PASSWORD:-secret}` used to be dropped, so the
+# database started with the image's default (trust) auth and the app, which reads the same names from the repo's
+# .env(.example), failed with `role "aredl" does not exist` / `Access denied`. They are now resolved the way compose
+# does: from the repo's own .env, else its .env.example/.sample/.template, else the `:-default`. Only repo files are
+# read (never the host environment), so no host secret can reach a container; unresolved values stay dropped.
+_VAR_FILES = (".env.template", ".env.sample", ".env.example", ".env")  # later wins
+_VAR_REF = re.compile(r"\$\{([A-Za-z_]\w*)(?::?-([^}$]*))?\}")
+
+
+def compose_variables(repo_dir: Path) -> dict[str, str]:
+    """KEY=VALUE pairs from the repo's env templates and .env next to the compose file (.env wins)."""
+    out: dict[str, str] = {}
+    for name in _VAR_FILES:
+        out.update({k: v for k, v in read_dotenv(repo_dir / name).items() if v != ""})
+    return out
+
+
+def resolve_vars(value: str, variables: dict[str, str]) -> Optional[str]:
+    """Substitute `${VAR}`/`${VAR:-default}`; None when a reference cannot be resolved (caller drops the entry)."""
+    failed = False
+
+    def sub(m: re.Match) -> str:
+        nonlocal failed
+        if m.group(1) in variables:
+            return variables[m.group(1)]
+        if m.group(2) is not None:
+            return m.group(2)
+        failed = True
+        return ""
+
+    out = _VAR_REF.sub(sub, str(value))
+    return None if failed or "${" in out else out
+
+
 def _is_infra_image(image_base: str) -> bool:
     """Return True if image_base names an infra service and not a management UI or exporter."""
     if not any(k in image_base for k in INFRA_KEYWORDS):
@@ -149,7 +183,8 @@ def infra_services(repo_dir: Path) -> list[dict]:
             env = [f"{k}={'' if v is None else v}" for k, v in env.items()]
         port_pairs = [pair for p in svc.get("ports") or [] if (pair := _port_pair(p))]
         cmd = svc.get("command")
-        env = [str(e) for e in env if "${" not in str(e)]  # unresolved ${VAR} would break docker run
+        variables = compose_variables(repo_dir)
+        env = [r for e in env if (r := resolve_vars(str(e), variables)) is not None]  # Fix #235; unresolved ${VAR} dropped
         auth_defaults = _default_auth_env(image_base, env)  # after the ${ filter: a dropped ${PASS} counts as unset
         out.append({
             "name": name,
