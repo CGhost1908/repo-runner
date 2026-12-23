@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from tools.trials.loop import root_statuses
+from tools.trials.loop import failed_services, root_statuses
 
 
 @pytest.fixture
@@ -69,3 +69,10 @@ def test_server_listening_only_on_ipv6_localhost():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_failed_services_lists_services_that_never_answered():
+    logs = ["[SUCCESS] Frontend (FRONTEND) is live at http://localhost:5173",
+            "[ERROR] Backend Service (DJANGO) (BACKEND) failed to respond on port :8308."]
+    assert failed_services(logs) == ["Backend Service (DJANGO) (BACKEND):8308"]
+    assert failed_services(logs[:1]) == []

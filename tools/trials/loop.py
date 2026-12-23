@@ -15,6 +15,7 @@ import argparse
 import ctypes
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -142,6 +143,14 @@ def root_statuses(st: dict, fallback_port: int) -> dict[str, Optional[int]]:
             except httpx.HTTPError:
                 continue
     return out
+
+
+_FAILED_SERVICE = re.compile(r"\[ERROR\] (.+?) failed to respond on port :(\d+)")
+
+
+def failed_services(logs: list[str]) -> list[str]:
+    """Cok servisli kosuda acilmayan servisler. Urun tek servis acilinca basari yazar; kismi basari ayirt edilsin."""
+    return [f"{m.group(1)}:{m.group(2)}" for ln in logs if (m := _FAILED_SERVICE.search(ln))]
 
 
 def heavy_dirs(root: Path, depth: int = 2) -> list[Path]:
@@ -532,6 +541,8 @@ class Trial:
         logs = [str(x) for x in st.get("logs") or []]
         if st.get("is_healthy"):
             rec["root_status"] = root_statuses(st, self.port)
+            if failed := failed_services(logs):
+                rec["failed_services"] = failed
         try:
             self.c.post(f"/stop/{rid}", timeout=60)
         except httpx.HTTPError:
