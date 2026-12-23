@@ -851,9 +851,12 @@ def _ruby_gem_library_reason(repo_dir: Path) -> Optional[str]:
     gemfile = read_text_any(repo_dir / "Gemfile") if (repo_dir / "Gemfile").is_file() else ""
     if not any(repo_dir.glob("*.gemspec")) or not re.search(r"^\s*gemspec\b", gemfile, re.MULTILINE):
         return None
-    if (repo_dir / "config.ru").exists() or (repo_dir / "bin" / "rails").exists() or _has_gem(gemfile, "rails"):
+    # Fix #241: bin/rails tek basina Rails uygulamasi kaniti degildir (gem'lerde Bundler binstub'i); uygulama icin
+    # config/application.rb de gerekir (Betterment/webvalve: gemspec + bin/rails, config/ yok).
+    rails_app = (repo_dir / "bin" / "rails").exists() and (repo_dir / "config" / "application.rb").exists()
+    if (repo_dir / "config.ru").exists() or rails_app or _has_gem(gemfile, "rails"):
         return None
-    return "library: Ruby gem (kökte .gemspec, Gemfile 'gemspec', kökte config.ru yok) — Fix #142"
+    return "library: Ruby gem (kökte .gemspec, Gemfile 'gemspec', kökte config.ru ve config/application.rb yok) — Fix #142/#241"
 
 
 # Fix #146: composer:2 imaji intl/zip/gd/bcmath gibi eklentileri icermez; capell, RAWeb, serveroshq/panel ve
@@ -2403,9 +2406,9 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         return None
 
     # Fix #240: EXPOSE'suz, sunucu komutsuz Dockerfile (yalniz test/derleme asamalari) kutuphane kararini engellemez
-    if plan and plan["framework"] in ("go", "rust", "ruby_rack") and not dockerfile_serves(repo_dir):
+    if plan and plan["framework"] in ("go", "rust", "ruby_rack", "ruby_rails") and not dockerfile_serves(repo_dir):
         lib_reason = {"go": _go_library_reason, "rust": _rust_library_reason,
-                      "ruby_rack": _ruby_gem_library_reason}[plan["framework"]](repo_dir)
+                      "ruby_rack": _ruby_gem_library_reason, "ruby_rails": _ruby_gem_library_reason}[plan["framework"]](repo_dir)
         if lib_reason:
             return StackInfo(
                 framework="library", is_standard=True, install_command=None, run_command=None,
