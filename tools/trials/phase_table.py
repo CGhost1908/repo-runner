@@ -99,6 +99,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#227", "d5523ad", ["kromatv/kroma"]),
     ("#228", "b30c081", ["next-moe/nextmoe-infra"]),
     ("#229", "f4b9c4f", ["pretalx/pretalx"]),
+    # #230-#233: docs/repo-trials/2026-12-23.md "Madde 6: adres/port ve sağlık" (yavaş ilk yanıt, Go literal portu, Rust bind env, loopback yönlendirme).
+    ("#230", "9a6c104", ["statamic/statamic", "reviactyl/panel", "liberusoftware/project-real-estate-laravel-php-filament"]),
+    ("#231", "5f9f12f", ["uozi-tech/cosy"]),
+    ("#232", "f083d4b", ["aiwatchdogsindia/aiwatchdogs.in"]),
+    ("#233", "876e01b", ["xichan96/dinotty", "MateoCerquetella/agentum"]),
 ]
 
 
