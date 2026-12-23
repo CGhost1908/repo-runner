@@ -1684,6 +1684,31 @@ def _laravel_prepare(repo_dir: Path) -> list[str]:
     return steps
 
 
+_LARAVEL_LOG_CHANNEL = re.compile(r"^LOG_CHANNEL=['\"]?([A-Za-z0-9_-]*)['\"]?\s*(?:#.*)?$", re.MULTILINE)
+_LARAVEL_FILE_CHANNELS = frozenset({"", "stack", "single", "daily"})  # channels that write storage/logs/*.log
+
+
+def laravel_log_env(repo_dir: Path) -> tuple[str, ...]:
+    """Fix #274: ("LOG_CHANNEL=stderr",) so a Laravel container shows its exception on stderr, else ().
+
+    statamic/statamic and reviactyl/panel answer HTTP 500 and the trial log had no cause: the stack trace went to
+    storage/logs/laravel.log inside the bind mount (LOG_CHANNEL=stack / daily in .env.example). A real environment
+    variable wins over .env, so the trace now lands in the container log. Only applied when the .env (or .env.example)
+    has no LOG_CHANNEL or a file-based one, and the project's own config/logging.php (if any) defines a `stderr` channel;
+    APP_DEBUG, APP_ENV and authentication are not touched."""
+    source = next((f for f in (repo_dir / ".env", repo_dir / ".env.example") if f.is_file()), None)
+    text = read_text_any(source) if source else ""
+    m = _LARAVEL_LOG_CHANNEL.search(text)
+    if m and m.group(1).lower() not in _LARAVEL_FILE_CHANNELS:
+        return ()
+    if re.search(r"^LOG_CHANNEL=", text, re.MULTILINE) and not m:
+        return ()  # unparsable value: leave it alone
+    logging_cfg = repo_dir / "config" / "logging.php"
+    if logging_cfg.is_file() and not re.search(r"""['"]stderr['"]\s*=>""", read_text_any(logging_cfg)):
+        return ()
+    return ("LOG_CHANNEL=stderr",)
+
+
 def _jekyll_theme(repo_dir: Path, gemfile: str) -> bool:
     """Fix #133: Jekyll temasi Jekyll'i Gemfile'da degil gemspec'te bildirir (ItsPatrq/minimal-music-project:
     Gemfile = 'gemspec' + jekyll-* eklentileri). _config.yml varken gemspec Jekyll'e bagimliysa ya da Gemfile
@@ -2683,6 +2708,12 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
             extra_env = tuple(extra_env) + cargo_env + RUST_LEAN_ENV
             extra_env = extra_env + _rust_low_mem_env(repo_dir)  # Fix #186
             found_markers = list(found_markers) + cargo_notes
+        if plan["framework"] == "php" and "artisan serve" in (plan.get("run") or ""):  # Fix #274
+            log_env = laravel_log_env(repo_dir)
+            if log_env:
+                extra_env = tuple(extra_env) + log_env
+                found_markers = list(found_markers) + [
+                    "Fix #274: Laravel konteynerinde LOG_CHANNEL=stderr verildi; HTTP 500 yığın izi konteyner günlüğüne düşer"]
         docker_pre = plan.get("docker_pre") or ""
         if plan["framework"] == "rust" and _rust_needs_libclang(repo_dir):  # Fix #192
             docker_pre = f"{docker_pre}; {RUST_LIBCLANG_PRELUDE}" if docker_pre else RUST_LIBCLANG_PRELUDE
