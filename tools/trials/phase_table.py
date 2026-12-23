@@ -122,6 +122,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#246", "9ff79e5", ["marcelo-earth/generative-manim"]),
     ("#247", "906d54f", ["iloveitaly/python-starter-template"]),
     ("#248", "518449b", ["sh1nj1/collavre"]),
+    # #249-#251: docs/repo-trials/2026-12-23.md "Madde 9b" (workspace alt paketi .env, Java derlemesinde npm/node, Hugo modül Min sürümü).
+    ("#249", "79e6e78", ["plotwist-app/plotwist"]),
+    ("#250", "9bcf3e1", ["cezarykluczynski/stapi"]),
+    ("#251", "875a024", ["zetxek/adrianmoreno.info"]),
 ]
 
 
