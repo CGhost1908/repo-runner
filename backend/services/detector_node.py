@@ -248,9 +248,27 @@ _WS_PKG_NAME = re.compile(r"^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z
 _SOURCE_EXT = (".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte")
 
 
-def _ws_build_cmd(pm: str, name: str) -> str:
-    return {"npm": f"npm run build -w {name}", "yarn": f"yarn workspace {name} run build",
-            "pnpm": f"pnpm --filter {name} run build"}[pm]
+def _ws_build_cmd(pm: str, name: str, script: str = "build") -> str:
+    return {"npm": f"npm run {script} -w {name}", "yarn": f"yarn workspace {name} run {script}",
+            "pnpm": f"pnpm --filter {name} run {script}"}[pm]
+
+
+def _ws_stub_script(pkg: Path) -> Optional[str]:
+    """Fix #215: Nuxt modul paketi (build = `nuxt-module-build build`) ayni zamanda `dev:prepare` icinde
+    `nuxt-module-build build --stub` calistiriyorsa 'dev:prepare' (gelistirme kancasi), yoksa None.
+
+    Tam `build` modulun .nuxt/tsconfig.json'una (mcp-toolkit) ve kaynak .ts dil dosyalarina (besidka) ihtiyac duyar;
+    `dev:prepare` ikisini de uretir (stub + prepare) ve repo kendi postinstall'inda da bunu calistirir.
+    """
+    scripts = _ws_json(pkg).get("scripts")
+    if not isinstance(scripts, dict):
+        return None
+    build, prep = scripts.get("build"), scripts.get("dev:prepare")
+    if not (isinstance(build, str) and isinstance(prep, str)):
+        return None
+    if re.search(r"\bnuxt-module-build\s+build\b(?!\s+--stub)", build) and re.search(r"\bnuxt-module-build\s+build\s+--stub\b", prep):
+        return "dev:prepare"
+    return None
 
 
 def _ws_json(pkg: Path) -> dict:
@@ -379,7 +397,7 @@ def _with_workspace_builds(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> O
         if need is None or (need and not _WS_PKG_NAME.match(name)):
             return run_cmd
         if need:
-            cmds.append(_ws_build_cmd(pm, name))
+            cmds.append(_ws_build_cmd(pm, name, _ws_stub_script(dep) or "build"))
     if not cmds:
         return run_cmd
     return f"{env.group(0) if env else ''}{' && '.join(cmds)} && {own}{rest}"
