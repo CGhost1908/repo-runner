@@ -187,6 +187,12 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#291", "542b8f9", ["Abolfazlrwm/docubot"]),
     # #292 (Madde 10k): yerel (docker disi) uygulamanin .env baglanti anahtari (POSTGRES_HOST, REDIS_URL, DATABASE_URL) host olarak baslatilan yan servis adini (`db`, `redis`) tasiyorsa komuta KEY=127.0.0.1 eklenir; yalniz tam servis adi eslesir, port ve kimlik bilgisi degismez, docker uygulamasi pod yolunu kullanir.
     ("#292", "913c86b", ["Abolfazlrwm/docubot"]),
+    # #293 (Madde 10l): Rust kaynagi bind adresini clap yerine `std::env::var("X_BIND|HOST|ADDR")` ile okuyup loopback varsayilanina dusuyorsa konteynere X=0.0.0.0, ana makine yayimi 127.0.0.1 (polyglot._rust_bind_env). dinotty token sarti (is_loopback + DINOTTY_TOKEN, exit 2) nedeniyle KAPSAM DISI: sir uydurulmaz, #233 socat yolu surer.
+    ("#293", "18bdced", ["xichan96/dinotty"]),
+    # #294 (Madde 10l): Ruby kaynakta varsayilansiz `ENV.fetch('APP_HOST')` (APP|SITE|WEB|BASE|PUBLIC|SERVER|DEFAULT + HOST|HOSTNAME|DOMAIN) ve .env* tanimsizsa konteynere X=localhost (local_host_env.py). API anahtari/parola/DB_HOST ve varsayilanli fetch dokunulmaz.
+    ("#294", "8dabde8", ["vol1ura/Sat_9am_5km"]),
+    # #295 (Madde 10l): config dosyasindaki go-sql-driver DSN `root:PASS@tcp(local:3306)/db` (mysql/database/db.dsn, configs/config.yaml dahil) MySQL yan servisinin root parolasini belirler; bos parola = MYSQL_ALLOW_EMPTY_PASSWORD (sidecars.config_root_login). Baska kullanici, uzak host/port compose parolasini korur. moneygun (Rails 8 coklu-DB) icin kod gerekmedi: #252 yolu yeterli, test b5f19e1.
+    ("#295", "46c019b", ["hhandhuan/ku-bbs"]),
 ]
 
 
