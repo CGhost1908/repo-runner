@@ -710,6 +710,19 @@ class EnvManager:
         return None
 
     @staticmethod
+    def _pnpm_relink_tokens(retry: list[str], first_output: str, retry_output: str) -> Optional[list[str]]:
+        """Fix #322: ilk pnpm kurulumu paketleri indirip ERR_PNPM_IGNORED_BUILDS ile bagsiz dustuyse ve bayrakli
+        yeniden deneme `Already up to date` deyip bittiyse `.bin` baglari eksik kalabilir (nestjs-zod, pnpm 12.30.1:
+        `vite: command not found`, trial-log c022281 satir 133-139). Tek `--force` ile yeniden baglanir; yoksa None."""
+        if not retry or retry[0].lower().removesuffix(".cmd") != "pnpm" or "--force" in retry:
+            return None
+        if "ERR_PNPM_IGNORED_BUILDS" not in first_output or not re.search(r"Packages:\s*\+\d+", first_output):
+            return None
+        if "Already up to date" not in retry_output:
+            return None
+        return list(retry) + ["--force"]
+
+    @staticmethod
     def _workspace_install_target(repo_dir: Path, tokens: list[str]) -> Optional[tuple[Path, list[str]]]:
         """Fix #164: yalniz sade `<pm> install` komutu ve kokten kopuk `workspace:` bagimliliklari icin (kok, yeni argv)."""
         if len(tokens) != 2 or tokens[1] not in ("install", "i"):
@@ -765,7 +778,20 @@ class EnvManager:
             if returncode > 0:
                 retry = self._node_install_retry_tokens(tokens, repo_dir, "\n".join(seen), log_cb)
                 if retry:  # Fix #161/#162: tek, sinirli yeniden deneme; baska durumda komut degismez
-                    returncode = self._run_pip_cmd(resolve_node_cmd(retry), repo_dir, log_cb, run_id=run_id)
+                    seen_retry: list[str] = []
+
+                    def _tee_retry(line: str):
+                        seen_retry.append(line)
+                        if log_cb:
+                            log_cb(line)
+
+                    returncode = self._run_pip_cmd(resolve_node_cmd(retry), repo_dir, _tee_retry, run_id=run_id)
+                    force = self._pnpm_relink_tokens(retry, "\n".join(seen), "\n".join(seen_retry)) if returncode == 0 else None
+                    if force:  # Fix #322
+                        if log_cb:
+                            log_cb("[RETRY] pnpm ilk kurulum baglari tamamlamadan dustu, yeniden deneme 'Already up to date' dedi: "
+                                   "`--force` ile bir kez yeniden baglaniyor (repo dosyalarina yazilmaz).")
+                        returncode = self._run_pip_cmd(resolve_node_cmd(force), repo_dir, log_cb, run_id=run_id)
             return returncode == 0
 
         # Handle .NET SDK commands (dotnet restore / dotnet build)
