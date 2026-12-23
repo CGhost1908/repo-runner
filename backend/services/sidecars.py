@@ -416,6 +416,47 @@ def start_pod(
     return names + [pod]
 
 
+# Fix #237: the compose file names the connection settings its own app service uses (pagecord: DATABASE_USERNAME=postgres,
+# DATABASE_PASSWORD=password, REDIS_URL=redis://redis:6379/0). Run outside compose, the app fell back to its defaults
+# (pagecord: role "root") and could not log in to the sidecar. Only connection-looking keys of services that are built
+# from the repo (`build:`) are forwarded, with literal or resolvable values; hosts are compose service names, which the
+# pod resolves (--add-host) to 127.0.0.1.
+_CONN_KEY = re.compile(
+    r"^(?:DATABASE|DB|POSTGRES|PG|MYSQL|MARIADB|REDIS|MEMCACHE|MEMCACHED)[A-Z0-9_]*$|(?:DATABASE|REDIS|CACHE)_URL$")
+
+
+def compose_app_env(repo_dir: Path) -> dict[str, str]:
+    """Connection env of the compose app services (first definition of a key wins); {} when there is none."""
+    compose = next((repo_dir / f for f in COMPOSE_FILES if (repo_dir / f).exists()), None)
+    if not compose:
+        return {}
+    try:
+        data = yaml.safe_load(compose.read_text(encoding="utf-8", errors="ignore")) or {}
+    except yaml.YAMLError:
+        return {}
+    services = data.get("services") if isinstance(data, dict) else None
+    if not isinstance(services, dict):
+        return {}
+    variables = compose_variables(repo_dir)
+    out: dict[str, str] = {}
+    for svc in services.values():
+        if not isinstance(svc, dict) or "build" not in svc:
+            continue
+        env = svc.get("environment") or {}
+        if isinstance(env, list):
+            env = dict(str(e).split("=", 1) if "=" in str(e) else (str(e), None) for e in env)
+        if not isinstance(env, dict):
+            continue
+        for key, val in env.items():
+            key = str(key)
+            if key in out or val is None or not _CONN_KEY.search(key):
+                continue
+            resolved = resolve_vars(str(val), variables)
+            if resolved:
+                out[key] = resolved
+    return out
+
+
 def join_pod(cmd: list[str], repo_dir: Path, services: list[dict]) -> list[str]:
     """Rewrite a `docker run` app command to share the pod network (its -p mappings move to the pod)."""
     out, skip = [], False
@@ -427,7 +468,9 @@ def join_pod(cmd: list[str], repo_dir: Path, services: list[dict]) -> list[str]:
             skip = True
             continue
         out.append(tok)
-    return out[:2] + ["--network", f"container:{pod_name(repo_dir)}"] + out[2:]
+    given = {t.split("=", 1)[0] for i, t in enumerate(out) if i and out[i - 1] == "-e"}  # never override an explicit -e
+    env_args = [a for k, v in compose_app_env(repo_dir).items() if k not in given for a in ("-e", f"{k}={v}")]  # Fix #237
+    return out[:2] + ["--network", f"container:{pod_name(repo_dir)}"] + env_args + out[2:]
 
 
 def published_ports(cmd: list[str]) -> list[tuple[int, int]]:
