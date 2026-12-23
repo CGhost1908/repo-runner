@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services.node_pm import posix_script_env, resolve_node_cmd, with_corepack_shims
-from backend.services import port_guard, sidecars
+from backend.services import loopback_forward, port_guard, sidecars
 
 logger = logging.getLogger(__name__)
 
@@ -409,8 +409,14 @@ class ProcessRunner:
                 f"Güvenlik: .cmd kabuğuna giden argümanda izin verilmeyen karakter ({chars}). Komut çalıştırılmadı."
             )
 
+        actual_cmd = loopback_forward.loopback_publish(actual_cmd)  # Fix #233: yayimlanan port yalniz 127.0.0.1'e
         name = self._docker_container_name(actual_cmd)
+        forwarder = None
         if name:
+            cports = loopback_forward.container_ports(actual_cmd)
+            if cports and "--network" not in actual_cmd:  # pod'a katilan uygulamada yayim pod'dadir; kapsam disi
+                forwarder = loopback_forward.LoopbackForwarder(
+                    name, cports, lambda fwd, rid=run_id: self.track_containers(rid, [fwd]), log_cb)
             # Killing the docker CLI leaves the container running: track it, and clear a stale one first
             self._remove_container(name)
             self.track_containers(run_id, [name])
@@ -434,6 +440,8 @@ class ProcessRunner:
         if log_cb and process.stdout:
             def _stream_output():
                 for line in iter(process.stdout.readline, ""):
+                    if forwarder is not None:
+                        forwarder.feed(line)
                     found = https_ports_from_log_line(line)
                     if found:
                         self._https_ports.setdefault(run_id, set()).update(found)
