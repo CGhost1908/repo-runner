@@ -54,6 +54,19 @@ def container_ports(cmd: list[str]) -> list[int]:
     return ports
 
 
+def publish_pairs(cmd: list[str]) -> list[tuple[int, int]]:
+    """Komuttaki tcp yayimlari (ana makine portu, konteyner portu); `docker run` degilse bos."""
+    pairs: list[tuple[int, int]] = []
+    if len(cmd) < 3 or cmd[0] != "docker" or cmd[1] != "run":
+        return pairs
+    for i, tok in enumerate(cmd[:-1]):
+        if tok in ("-p", "--publish"):
+            m = _PUBLISH_RE.fullmatch(cmd[i + 1])
+            if m and (m.group("proto") or "tcp").lower() == "tcp":
+                pairs.append((int(m.group("host")), int(m.group("cont"))))
+    return pairs
+
+
 def forward_command(app: str, listen_port: int, target_port: int) -> list[str]:
     """Konteynerin eth0 adresinde <listen_port>'u dinleyip 127.0.0.1:<target_port>'a ileten yan konteyner komutu."""
     script = (

@@ -448,12 +448,15 @@ class ProcessRunner:
         self._started[run_id] = (Path(cwd), time.time() - 1.0)
 
         self._https_ports.pop(run_id, None)
+        # Fix #308: `-p H:C` yayiminda uygulamanin log'da https bildirdigi konteyner portu C ise ana makine portu H de https sayilir
+        host_of = {c: h for h, c in loopback_forward.publish_pairs(actual_cmd)}
         if log_cb and process.stdout:
             def _stream_output():
                 for line in iter(process.stdout.readline, ""):
                     if forwarder is not None:
                         forwarder.feed(line)
                     found = https_ports_from_log_line(line)
+                    found = found | {host_of[p] for p in found if p in host_of}
                     if found:
                         self._https_ports.setdefault(run_id, set()).update(found)
                     log_cb(line.rstrip())
