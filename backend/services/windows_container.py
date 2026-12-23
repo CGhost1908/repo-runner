@@ -57,6 +57,13 @@ def _posix_tool(text: str) -> str:
     return ""
 
 
+# Fix #228: betigin kendisi Windows kabugunu reddeder (MINGW/MSYS/Git Bash/WSL uyarisi) ya da bash/sh yok.
+_POSIX_GUARD = re.compile(
+    r"running under (?:MINGW|MSYS|CYGWIN)|\b(?:MINGW|MSYS)\w*_NT\b|needs? WSL2?\b|requires? WSL2?\b|"
+    r"(?:Git Bash|MSYS)[^\n]{0,40}(?:not supported|unsupported|cannot continue)|"
+    r"'(?:bash|sh)(?:\.exe)?' is not recognized as an internal or external command", re.IGNORECASE)
+
+
 def _is_windows() -> bool:
     return os.name == "nt"
 
@@ -66,6 +73,8 @@ def windows_signature(lines) -> Signature | None:
     text = "\n".join(str(x) for x in list(lines or [])[-TAIL_LINES:])
     if _PNPM_STORE.search(text):
         return Signature("pnpm_store", "#225")
+    if _POSIX_GUARD.search(text):
+        return Signature("posix_guard", "#228")
     if tool := _posix_tool(text):
         return Signature("posix_tool", "#227", tool)
     if _CMD_RESOLUTION.search(text):
