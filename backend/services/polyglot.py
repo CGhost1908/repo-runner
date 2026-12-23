@@ -1500,6 +1500,54 @@ def _java_image(repo_dir: Path, tool: str) -> str:
     return f"gradle:jdk{_jdk_tag(version)}" if version else "gradle:8-jdk21"
 
 
+# Fix #250: Gradle/Maven derlemesi kendi icinden `npm`/`node` calistiriyorsa (stapi: `:server:npmBuild` Exec gorevi)
+# JDK imajinda Node yoktur ("Cannot run program npm"). Sinyal kesin olmali: Gradle'da commandLine/executable/args
+# satirinda tirnakli npm|npx|node; Maven'da exec-maven-plugin <executable> ya da antrun <exec executable>.
+# Node'u kendi indiren eklentiler (node-gradle, frontend-maven-plugin) varsa sinyal sayilmaz. Yalniz Docker yolunda,
+# derlemeden once konteyner icinde apt ile nodejs+npm kurulur; ana makineye dokunulmaz.
+_GRADLE_NODE_CALL = re.compile(
+    r"""\b(?:commandLine|executable|args)\b[^\n]*['"](?:npm|npx|node)(?:\.cmd)?['"]""")
+_GRADLE_NODE_PLUGIN = re.compile(r"com\.github\.node-gradle|com\.moowork\.node|nodeVersion|nodeDownload")
+_MAVEN_NODE_CALL = re.compile(
+    r"""<executable>\s*(?:npm|npx|node)(?:\.cmd)?\s*</executable>|<exec\s[^>]*executable\s*=\s*["'](?:npm|npx|node)(?:\.cmd)?["']""")
+JAVA_NODE_PRELUDE = ("(apt-get update && apt-get install -y --no-install-recommends nodejs npm"
+                     " || echo 'UYARI: nodejs/npm kurulamadi, derlemeye devam ediliyor')")
+JAVA_NODE_NOTE = "Fix #250: Java derlemesi npm/node çağırıyor; konteynerde nodejs ve npm kurulur"
+
+
+def _java_build_calls_node(repo_dir: Path) -> Optional[str]:
+    """Java derlemesi dosyalarinda kesin npm/node cagrisi varsa dosya yolu (goreli), yoksa None."""
+    scanned = 0
+    for path in iter_repo_files(repo_dir, _JAVA_BUILD_FILES, max_files=_JAVA_MAX_FILES * 25):
+        is_pom = path.name == "pom.xml"
+        if path.suffix == ".xml" and not is_pom:
+            continue
+        if path.suffix == ".kts" and not path.name.endswith(".gradle.kts"):
+            continue
+        scanned += 1
+        if scanned > _JAVA_MAX_FILES:
+            break
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        if is_pom:
+            if _MAVEN_NODE_CALL.search(text) and "frontend-maven-plugin" not in text:
+                return path.relative_to(repo_dir).as_posix()
+            continue
+        if _GRADLE_NODE_PLUGIN.search(text):
+            continue
+        code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("//"))
+        if _GRADLE_NODE_CALL.search(code):
+            return path.relative_to(repo_dir).as_posix()
+    return None
+
+
+def _java_node_extras(repo_dir: Path) -> dict:
+    """Fix #250: kesin npm/node sinyali varsa {docker_pre, note}; yoksa bos (plan eskisiyle birebir ayni)."""
+    src = _java_build_calls_node(repo_dir)
+    if not src:
+        return {}
+    return {"docker_pre": JAVA_NODE_PRELUDE, "note": f"{JAVA_NODE_NOTE} ({src})"}
+
+
 _BUNDLED_WITH = re.compile(r"^BUNDLED WITH\s*\n\s+(\d+)\.(\d+)\.(\d+)", re.MULTILINE)
 
 
@@ -1951,7 +1999,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         run = f"{mvn} -q spring-boot:run -Dspring-boot.run.arguments=--server.port={port}" if spring \
             else f"{mvn} -q exec:java"
         return dict(framework="java_maven", tool="mvn", image=_java_image(repo_dir, "maven"),
-                    install=f"{mvn} -q -DskipTests package", run=run)
+                    install=f"{mvn} -q -DskipTests package", run=run, **_java_node_extras(repo_dir))
     if has("build.gradle") or has("build.gradle.kts"):
         if "com.android" in read("build.gradle") + read("build.gradle.kts") or has("app/src/main/AndroidManifest.xml"):
             return None  # Android app/library: needs an emulator, nothing to serve
@@ -1960,7 +2008,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             else f"{gradle} run"
         return dict(framework="java_gradle", tool="gradle" if gradle == "gradle" else "java",
                     image=_java_image(repo_dir, "gradle" if gradle == "gradle" else "gradlew"),
-                    install=f"{gradle} build -x test", run=run)
+                    install=f"{gradle} build -x test", run=run, **_java_node_extras(repo_dir))
     if has("Gemfile"):
         gemfile = read("Gemfile")
         if _has_gem(gemfile, "jekyll", "github-pages") or _jekyll_theme(repo_dir, gemfile):
