@@ -35,7 +35,9 @@ def _extract_script_port(script: str) -> Optional[int]:
 
 
 _NX_SERVE_SCRIPT_RE = re.compile(r"^(?:npx\s+|pnpx\s+)?nx\s+serve(?P<rest>(?:\s+.*)?)$")
-_NX_RUN_SCRIPT_RE = re.compile(r"^(?:PORT=\S+\s+)?(?:npm run ([\w:.-]+)|npm (start))\s*$")
+# Fix #286: an optional trailing `-- <flags>` is allowed (Angular-based Nx workspaces get `npm start -- --host 0.0.0.0
+# --port N` from the is_angular branch, so #269 never matched analogjs/analog).
+_NX_RUN_SCRIPT_RE = re.compile(r"^(?:PORT=\S+\s+)?(?:npm run ([\w:.-]+)|npm (start))(?:\s+--(?:\s.*)?)?\s*$")
 
 
 def _nx_project_port(pkg_dir: Path, scripts: dict, run_cmd: Optional[str]) -> Optional[int]:
