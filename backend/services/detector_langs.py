@@ -468,6 +468,11 @@ class LanguageAnalyzeMixin:
             elif flask_entry is None and not req_name:
                 pass  # Fix #127: bagimlilik yalniz pyproject'ten geldi ve giris dosyasi yok -> hayalet app.py uretilmez
             else:
+                if flask_entry is None:  # Fix #264: hayalet app.py yerine diskte var olan tek ve kesin Flask modulu
+                    from backend.services.flask_target import NOTE as _FLASK_NOTE, existing_flask_target
+                    flask_entry = existing_flask_target(repo_dir)
+                    if flask_entry:
+                        found_markers.append(_FLASK_NOTE)
                 flask_entry = flask_entry or "app.py"
                 run_cmd = f"flask --app {flask_entry} run --host=0.0.0.0 --port={port}"
                 script_cmd = _flask_script_launch(repo_dir, flask_entry, port)
