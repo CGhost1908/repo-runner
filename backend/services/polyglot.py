@@ -2468,6 +2468,28 @@ def _gradle_library_reason(repo_dir: Path) -> Optional[str]:
             "`gradlew run` çalıştırılacak sunucu yok — Fix #242")
 
 
+_PHP_APP_ENTRIES = ("artisan", "public/index.php", "index.php", "public_html/index.php", "web/index.php", "bin/console")
+
+
+def _php_library_reason(repo_dir: Path) -> Optional[str]:
+    """Fix #257: composer.json'da `type` yok (varsayilan `library`) ve uygulama girisi de yok (artisan, public/index.php,
+    kok index.php, web/index.php, bin/console) -> Composer paketi/eklentisi: `php -S` ile servis edilecek bir sey yoktur
+    (jeffersongoncalves/filament-matomo: Filament eklentisi, tests/ + src/ + resources/). `type: project` ya da herhangi
+    bir acik tur yazilmissa, ya da bir giris dosyasi varsa karar degismez."""
+    f = repo_dir / "composer.json"
+    if not f.is_file():
+        return None
+    try:
+        data = json.loads(read_text_any(f))
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or "type" in data:
+        return None
+    if any((repo_dir / e).is_file() for e in _PHP_APP_ENTRIES):
+        return None
+    return "library: Composer paketi (composer.json'da type yok, artisan/public/index.php/index.php giriş noktası yok) — Fix #257"
+
+
 def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: list) -> Optional[StackInfo]:
     plan = _plan(repo_dir, port)
     has_dockerfile = (repo_dir / "Dockerfile").exists()
@@ -2486,10 +2508,10 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         return None
 
     # Fix #240: EXPOSE'suz, sunucu komutsuz Dockerfile (yalniz test/derleme asamalari) kutuphane kararini engellemez
-    if plan and plan["framework"] in ("go", "rust", "ruby_rack", "ruby_rails", "java_gradle") and not dockerfile_serves(repo_dir):
+    if plan and plan["framework"] in ("go", "rust", "ruby_rack", "ruby_rails", "java_gradle", "php") and not dockerfile_serves(repo_dir):
         lib_reason = {"go": _go_library_reason, "rust": _rust_library_reason,
                       "ruby_rack": _ruby_gem_library_reason, "ruby_rails": _ruby_gem_library_reason,
-                      "java_gradle": _gradle_library_reason}[plan["framework"]](repo_dir)
+                      "java_gradle": _gradle_library_reason, "php": _php_library_reason}[plan["framework"]](repo_dir)
         if lib_reason:
             return StackInfo(
                 framework="library", is_standard=True, install_command=None, run_command=None,
