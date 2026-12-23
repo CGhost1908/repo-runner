@@ -89,17 +89,54 @@ def prepare_script(pkg_dir: Path) -> Optional[str]:
     return chosen
 
 
+# --- Fix #309: kok tsconfig `extends` henuz uretilmemis `.nuxt/tsconfig.json`a isaret ediyor (#253'un genislemesi) ------
+# Imza (itpropro/nuxt-oidc-auth): `tsconfig.json` -> `"extends": ["./.nuxt/tsconfig.json", ...]`; `.nuxt/` surume girmez ve
+# playground kendi adini degil `../src/module` yolunu yukler (#253 sinyali yok). Vite/esbuild her `.ts` donusumunde
+# `[TSCONFIG_ERROR] Failed to load tsconfig '.nuxt/tsconfig.json': Tsconfig not found` ile 500 verir. Kokun
+# `dev:prepare` betigi (nuxt-module-build + nuxi prepare) o dosyayi uretir; `prepare` yalniz icinde `nuxi prepare` /
+# `nuxt-module-build prepare` / `nuxt prepare` geciyorsa aday olur (yasam dongusu betigi oldugundan kurulum zaten
+# calistirdiysa asagidaki yasam dongusu denetimi komutu degistirmez).
+_GENERATED_TSCONFIG = re.compile(r"(?:^|/)\.nuxt/tsconfig(?:\.[\w-]+)?\.json$")
+_PREPARE_BODY = re.compile(r"(?<![\w-])(?:nuxi|nuxt)\s+prepare\b|nuxt-module-build\s+prepare\b")
+
+
+def _tsconfig_extends(pkg_dir: Path) -> list[str]:
+    text = re.sub(r"(?m)^\s*//[^\n]*$", "", _read(pkg_dir / "tsconfig.json"))
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return []
+    ext = data.get("extends") if isinstance(data, dict) else None
+    return [e for e in ([ext] if isinstance(ext, str) else ext if isinstance(ext, list) else []) if isinstance(e, str)]
+
+
+def tsconfig_prepare_script(pkg_dir: Path) -> Optional[str]:
+    """Kok tsconfig var olmayan `.nuxt/tsconfig*.json`a extend ediyorsa calisacak hazirlik betigi (dev:prepare > prepare); yoksa None."""
+    missing = [e for e in _tsconfig_extends(pkg_dir)
+               if _GENERATED_TSCONFIG.search(e.replace("\\", "/")) and not (pkg_dir / e).is_file()]
+    scripts = _pkg(pkg_dir).get("scripts")
+    if not missing or not isinstance(scripts, dict):
+        return None
+    if isinstance(scripts.get("dev:prepare"), str) and scripts["dev:prepare"].strip():
+        return "dev:prepare"
+    body = scripts.get("prepare")
+    return "prepare" if isinstance(body, str) and _PREPARE_BODY.search(body) else None
+
+
 def with_self_import_prepare(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> Optional[str]:
-    """Fix #253: hazirlik betigini komutun basina ekler; belirsizse komut ayni kalir."""
+    """Fix #253 (+#309): hazirlik betigini komutun basina ekler; belirsizse komut ayni kalir."""
     from backend.services.detector_node import _ENV_PREFIX_RE, _PM_RUN_RE
     if not run_cmd or pm not in _PM_OK:
         return run_cmd
     pkg_dir = pkg_path.parent
     script = prepare_script(pkg_dir)
+    via_tsconfig = script is None
+    if via_tsconfig:
+        script = tsconfig_prepare_script(pkg_dir)
     if script is None or script in run_cmd.replace("&&", " ").split():
         return run_cmd
     try:
-        if (pkg_dir / "dist").is_dir() and any((pkg_dir / "dist").iterdir()):
+        if not via_tsconfig and (pkg_dir / "dist").is_dir() and any((pkg_dir / "dist").iterdir()):
             return run_cmd
     except OSError:
         return run_cmd

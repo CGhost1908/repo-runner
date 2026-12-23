@@ -1025,7 +1025,7 @@ class NodeInspectMixin:
         self_run = with_self_import_prepare(pkg_path, pm, info.get("run_command"))
         if self_run != info.get("run_command"):
             info = {**info, "run_command": self_run,
-                    "note": (info.get("note", "") + " Fix #253: oyun alanı paketin kendi adını içe aktarıyor; başlatmadan önce kökün hazırlık betiği çalışır.").strip()}
+                    "note": (info.get("note", "") + " Fix #253/#309: oyun alanı paketin kendi adını içe aktarıyor ya da kök tsconfig üretilmemiş .nuxt/tsconfig.json'a extend ediyor; başlatmadan önce kökün hazırlık betiği çalışır.").strip()}
         # Fix #261: ornek/oyun alani derlenmemis KARDES workspace paketini iceri aktariyorsa kardesin betigi (prepack > build > package)
         from backend.services.node_selfimport import with_sibling_import_prepare
         sib_run = with_sibling_import_prepare(pkg_path, pm, info.get("run_command"))
