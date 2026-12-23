@@ -1524,6 +1524,30 @@ def _rails_sqlite_prepare(repo_dir: Path) -> bool:
     return m is None or int(m.group(1)) >= 6  # db:prepare Rails 6.0 ile geldi
 
 
+_SERVER_DB_ADAPTERS = {"postgresql", "postgis", "mysql2", "trilogy", "mysql"}
+
+
+def _rails_server_db_prepare(repo_dir: Path) -> bool:
+    """Fix #238: sunucu tabanli (PostgreSQL/MySQL) Rails >= 6 uygulamasinda, deposunun compose dosyasi yan servis
+    kuruyorsa sunucudan once db:prepare. osem (NoDatabaseError osem_development), OD2 (database "development" does
+    not exist) ve TeSS (CheckPending: bekleyen goc) sunucu ayakta, veritabani bos oldugu icin her istege 500 verdi.
+    Yan servis yoksa (veritabani zaten erisilemez) ya da ERB ile secilen adaptorde dokunulmaz."""
+    from backend.services import sidecars
+    db = repo_dir / "config" / "database.yml"
+    if not db.is_file() or not sidecars.infra_services(repo_dir):
+        return False
+    adapters = {a.strip("'\"") for a in _DB_ADAPTER.findall(read_text_any(db))}
+    if not adapters & _SERVER_DB_ADAPTERS:
+        return False
+    lock = repo_dir / "Gemfile.lock"
+    m = _LOCK_RAILS.search(read_text_any(lock)) if lock.is_file() else None
+    return m is None or int(m.group(1)) >= 6
+
+
+# db:prepare basarisiz olursa sunucu yine baslar: davranis onceki haliyle (hicbir sey hazirlanmamis) ayni kalir
+RAILS_SERVER_DB_PREPARE = "(bundle exec rails db:prepare || echo 'UYARI: db:prepare basarisiz, sunucu yine de baslatiliyor')"
+
+
 def _jekyll_theme(repo_dir: Path, gemfile: str) -> bool:
     """Fix #133: Jekyll temasi Jekyll'i Gemfile'da degil gemspec'te bildirir (ItsPatrq/minimal-music-project:
     Gemfile = 'gemspec' + jekyll-* eklentileri). _config.yml varken gemspec Jekyll'e bagimliysa ya da Gemfile
@@ -1919,6 +1943,8 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         run = f"bundle exec rails server -b 0.0.0.0 -p {port}" if rails else _rack_run(repo_dir, gemfile, port)
         if rails and _rails_sqlite_prepare(repo_dir):  # Fix #130
             run = f"bundle exec rails db:prepare && {run}"
+        elif rails and _rails_server_db_prepare(repo_dir):  # Fix #238
+            run = f"{RAILS_SERVER_DB_PREPARE} && {run}"
         apt = _ruby_apt_packages(repo_dir, gemfile)
         js_build = _rails_js_build_cmd(repo_dir, gemfile) if rails else None
         if js_build:  # Fix #219
