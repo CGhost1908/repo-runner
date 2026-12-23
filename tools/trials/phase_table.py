@@ -243,6 +243,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#319", "6dc073e", ["ehabterra/apispec"]),
     # #320 (Madde 10x): bildirilen Hugo surumu (netlify 0.100.2) yayimlanmamissa kaldirilan-ozellik (google_analytics_async) yeniden denemesi 0.124.1'e
     ("#320", "c022281", ["coredns/coredns.io"]),
+    # #321 (Madde 10x): docker.sock bulunamadi imzasi needs_docker_socket sinifi (olcum duzeltmesi)
+    ("#321", "2e1185a", ["hrishikeshdkakkad/fluidbox"]),
 ]
 
 
