@@ -78,6 +78,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#207", "0211c36", ["OpenDominion/OpenDominion", "RetroAchievements/RAWeb"]),
     ("#209", "baf6da4", ["jgthms/css-reference", "jgthms/html-reference"]),
     ("#210", "02166f5", ["RetroAchievements/RAWeb", "liberusoftware/project-real-estate-laravel-php-filament"]),
+    # #214-#215: docs/repo-trials/2026-12-23.md "Madde 3a: eksik üretilmiş dosya" (Prisma istemcisi; Nuxt modül hazırlığı).
+    ("#214", "1272bf3", ["palavido-dev/gratis-gis", "Nerimity/nerimity-server"]),
+    ("#215", "c5b4e5f", ["nuxt-modules/mcp-toolkit", "besidka/besidka"]),
 ]
 
 
