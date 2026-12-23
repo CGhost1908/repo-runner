@@ -225,6 +225,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#310", "913ce2b", ["coredns/coredns.io", "bit-orbit/the-secret-bit", "GuerillaStudio/now-playing"]),
     # #311 (Madde 10r): konteynerdeki .NET servisleri ayni ProjectReference'i (cozumlenmis ortak proje) paylasiyorsa ayni bagli klasorde esanli derleme yarisi; her servis once SIRAYLA konteynerde `dotnet build`, sonra `dotnet run --no-build` (dotnet_docker.shares_project_reference). Ortak referanssiz/tek servisli komutlar ayni.
     ("#311", "5016c54", ["erwinkramer/bank-api"]),
+    # #312 (Madde 10s): package.json mongoose/mongodb + yerel mongodb://localhost|127.0.0.1 adresi ya da MONGO*_URI/URL anahtari var, uzak MongoDB adresi yok, compose mongo kurmuyorsa pod'a atilabilir `mongo:6` yan servisi (yapilandirma kullanicisi gecici sunucuda yaratilir, port yalniz 127.0.0.1). Sinyalsiz/compose mongolu/uzak adresli projeler ayni.
+    ("#312", "de65ca8", ["OpenUserJS/OpenUserJS.org"]),
 ]
 
 
