@@ -111,6 +111,12 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#237", "28405ec", ["lylo/pagecord"]),
     ("#238", "3275526", ["openSUSE/osem", "OregonDigital/OD2", "ElixirTeSS/TeSS"]),
     ("#239", "3aa0b49", ["OpenDominion/OpenDominion"]),
+    # #240-#244: docs/repo-trials/2026-12-23.md "Madde 8: sunucusu olmayanlar" (Dockerfile'sız sunucu sinyali, gemspec, Gradle eklentisi, echo/CSS-derleyici betiği, alt paket).
+    ("#240", "d544b17", ["crazy-max/echo-ipfilter", "vivliostyle/vivliostyle-cli"]),
+    ("#241", "dc61d48", ["Betterment/webvalve"]),
+    ("#242", "6863493", ["joke/spring-factory"]),
+    ("#243", "4e3223a", ["jgthms/css-reference", "jgthms/html-reference", "una-ui/una-ui"]),
+    ("#244", "e70c014", ["una-ui/una-ui", "vivliostyle/vivliostyle-cli"]),
 ]
 
 
