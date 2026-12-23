@@ -157,6 +157,69 @@ def _project_dependencies(data: dict) -> tuple[Optional[list[str]], str]:
     return clean, ""
 
 
+_PIPFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_PIPFILE_SPEC = re.compile(r"[<>=!~][A-Za-z0-9.*+!<>=~, -]*")
+_PIPFILE_UNSAFE_KEYS = ("git", "path", "file", "editable", "ref", "index", "subdirectory", "hg", "svn", "bzr", "url")
+
+
+def _pipfile_line(name, value, lock: bool) -> Optional[str]:
+    """Pipfile / Pipfile.lock bir girdisini pip gereksinim satirina cevir; guvenle cevrilemezse None."""
+    if not isinstance(name, str) or not _PIPFILE_NAME.fullmatch(name):
+        return None
+    spec, extras, markers = "", [], ""
+    if isinstance(value, str):
+        spec = "" if value.strip() in ("", "*") else value.strip()
+    elif isinstance(value, dict):
+        if any(k in value for k in _PIPFILE_UNSAFE_KEYS if k != "index") or value.get("index", "pypi") != "pypi":
+            return None  # git/yol/ozel indeks: guvenle cevrilemez (varsayilan `pypi` indeksi serbest)
+        version = value.get("version", "*")
+        if not isinstance(version, str):
+            return None
+        spec = "" if version.strip() in ("", "*") else version.strip()
+        extras = value.get("extras") or []
+        if not isinstance(extras, list) or any(not isinstance(x, str) or not _PIPFILE_NAME.fullmatch(x) for x in extras):
+            return None
+        markers = value.get("markers") or ""
+        if not isinstance(markers, str) or any(c in markers for c in "\r\n#"):
+            return None
+    else:
+        return None
+    if spec and not _PIPFILE_SPEC.fullmatch(spec):
+        return None
+    if spec and spec[0] not in "<>=!~":
+        return None
+    line = name + (f"[{','.join(extras)}]" if extras else "") + spec
+    return f"{line} ; {markers.strip()}" if markers.strip() else line
+
+
+def _pipfile_dependencies(repo_dir: Path) -> tuple[Optional[list[str]], str, str]:
+    """Fix #245: Pipfile.lock `default` bolumu (yoksa Pipfile `[packages]`) -> pip gereksinim satirlari (statik).
+    dev-packages alinmaz. Cikti (satirlar, neden, kaynak); git/yol/ozel indeks girdisi varsa ya da hicbir girdi
+    yoksa satirlar None."""
+    lock, pipfile = repo_dir / "Pipfile.lock", repo_dir / "Pipfile"
+    section, use_lock = None, False
+    try:
+        if lock.is_file():
+            default = json.loads(lock.read_text(encoding="utf-8")).get("default")
+            if isinstance(default, dict) and default:
+                section, use_lock = default, True
+        if section is None and pipfile.is_file():
+            packages = tomllib.loads(pipfile.read_text(encoding="utf-8")).get("packages")
+            if isinstance(packages, dict) and packages:
+                section = packages
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError):
+        return None, "Pipfile/Pipfile.lock okunamadı", ""
+    if not section:
+        return None, "Pipfile'da [packages] yok", ""
+    lines = []
+    for name, value in section.items():
+        line = _pipfile_line(name, value, use_lock)
+        if line is None:
+            return None, f"Pipfile girdisi güvenle çevrilemedi ({name})", ""
+        lines.append(line)
+    return lines, "", "Pipfile.lock" if use_lock else "Pipfile"
+
+
 _ENV_ENTRY_SCRIPTS = ("dev", "start", "serve", "preview", "start:dev", "start:prod", "prestart", "predev", "build")
 _ENV_FILE_SAFE = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_./-]*$")
 _ENV_TEMPLATES = (".env.example", ".env.sample", ".env.template")
@@ -745,13 +808,19 @@ class EnvManager:
         if not used:
             deps, reason = _project_dependencies(data)
             if not deps:
+                deps, pipfile_reason, source = _pipfile_dependencies(repo_dir)  # Fix #245
+                if deps:
+                    used = source
+                elif (repo_dir / "Pipfile").is_file():
+                    reason = f"{reason}; {pipfile_reason}"
+            if not deps:
                 if log_cb:
                     log_cb(f"[ENV] Fix #152: paket olmayan proje ({why}) ama bağımlılıklar çevrilemedi ({reason}); "
                            "`pip install .` komutu aynen çalışıyor.")
                 return None
             req_path.parent.mkdir(parents=True, exist_ok=True)
             req_path.write_text("\n".join(deps) + "\n", encoding="utf-8")
-            used = "[project].dependencies"
+            used = used or "[project].dependencies"
         if log_cb:
             log_cb(f"[ENV] Fix #152: paket olmayan proje ({why}); proje derlenmiyor, bağımlılıklar kuruluyor ({used}).")
         cmd = [str(python_bin), "-m", "pip", "install", "--progress-bar", "off", "-r", str(req_path)] + extras
