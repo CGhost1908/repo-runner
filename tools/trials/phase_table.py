@@ -93,6 +93,12 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#222", "2f7b955", ["seuros/jsonrpc-rails"]),
     ("#223", "f60754f", ["avenvail/avenvail"]),
     ("#224", "410b4f2", ["iloveitaly/python-starter-template"]),
+    # #225-#229: docs/repo-trials/2026-12-23.md "Madde 5: Windows'a özgü hatalar" (günlük imzası -> tek konteyner denemesi).
+    ("#225", "50989fe", ["analogjs/analog", "opennavo/OpenNavo"]),
+    ("#226", "c6f19cb", ["openwaka/openwaka", "cloudcmd/deepword"]),
+    ("#227", "d5523ad", ["kromatv/kroma"]),
+    ("#228", "b30c081", ["next-moe/nextmoe-infra"]),
+    ("#229", "f4b9c4f", ["pretalx/pretalx"]),
 ]
 
 
