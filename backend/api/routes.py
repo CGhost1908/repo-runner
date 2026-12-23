@@ -617,6 +617,15 @@ def _health_timeout(framework: str) -> float:
     return 40.0
 
 
+def _single_service_health_timeout(base: float, svc_framework: str) -> float:
+    """Fix #258: tek servis konteyner komutuysa (Windows yeniden denemesi dahil) kurulum konteynerin icinde surer;
+    istek tek serviste algilanan yerel catiyi (node: 40 sn) birakir, bekleme servisin kendi cati ile belirlenir.
+    Konteyner olmayan servislerde `base` aynen doner."""
+    if svc_framework.endswith("_docker") or svc_framework == "dockerfile":
+        return max(base, CONTAINER_HEALTH_TIMEOUT_S)
+    return base
+
+
 async def _health_with_port_discovery(
     port: int, run_id: str, timeout: float, log: Callable[[str], None]
 ) -> tuple[bool, int]:
@@ -1064,8 +1073,10 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
 
         # Single-service adjustments if 1 service was passed in request.services
         svc_work_dir = target_dir
+        single_svc_fw = ""
         if len(enabled_services) == 1:
             only_svc = enabled_services[0]
+            single_svc_fw = str(only_svc.framework or "")
             stack_info.install_command = only_svc.install_command
             stack_info.run_command = only_svc.run_command
             request.port = only_svc.port
@@ -1188,6 +1199,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         # Uygulama gerçekten ayağa kalktı mı? Hedef porta HTTP isteği atarak test ediyoruz
         log("--> Performing port health check...")
         hc_timeout = _health_timeout(stack_info.framework)
+        hc_timeout = _single_service_health_timeout(hc_timeout, single_svc_fw)
         healthy, live_port = await _health_with_port_discovery(request.port, run_id, hc_timeout, log)
         if healthy and live_port != request.port:
             request.port = live_port
