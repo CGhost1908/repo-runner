@@ -86,6 +86,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#217", "376328e", ["roshan-raj/Alumni-Connect"]),
     ("#218", "00d4f53", ["Nerimity/nerimity-server"]),
     ("#219", "a533845", ["sh1nj1/collavre"]),
+    # #220-#221: docs/repo-trials/2026-12-23.md "Madde 4a: Hugo ve JDK sürümü" (resmi Hugo imajı; JDK pom taraması).
+    ("#220", "f4eb706", ["rladies/rladiesguide"]),
+    ("#221", "0fcccf3", ["geoserver/geoserver-cloud"]),
 ]
 
 
