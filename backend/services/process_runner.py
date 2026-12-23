@@ -138,6 +138,17 @@ class ProcessRunner:
         self._containers.setdefault(run_id, [])
         self._containers[run_id] = [n for n in self._containers[run_id] if n not in names] + list(names)
 
+    def release_previous(self, run_id: str) -> bool:
+        """Fix #304: stop a still-registered previous attempt of this exact run key (its process and tracked containers).
+
+        `start()` does this itself, but a retry starts its sidecar pod BEFORE `start()`; the old attempt's cleanup then
+        removed the freshly created pod (`No such container: rr_pod_<name>`). Callers that bring up a pod first call
+        this so the cleanup happens before, not after, the pod exists. No previous attempt -> False, nothing changes."""
+        if run_id not in self._processes:
+            return False
+        self.stop(run_id)
+        return True
+
     @staticmethod
     def _docker_container_name(cmd: list[str]) -> Optional[str]:
         """`docker ... --name X` / `--name=X` -> X; eksik/bos deger ya da docker disi komut -> None (Fix #102)."""

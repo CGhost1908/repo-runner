@@ -450,6 +450,8 @@ async def _start_sidecars_if_needed(
         return cmd
     is_docker_app = bool(cmd) and cmd[0] == "docker"
     app_ports = sidecars.published_ports(cmd) if is_docker_app else []
+    # Fix #304: a retry reuses the run key; clean the previous attempt BEFORE the pod exists, not inside process_runner.start()
+    await asyncio.to_thread(process_runner.release_previous, run_key)
     names = await asyncio.to_thread(sidecars.start_pod, target_dir, infra, app_ports, log)
     process_runner.track_containers(run_key, names)
     if is_docker_app:
