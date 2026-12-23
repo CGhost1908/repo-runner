@@ -293,12 +293,49 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             return any(re.search(rf"[\"'\s]{d}\b", deps) for d in cls.PY_WEB_DEPS)
         return True
 
+    # Fix #303: kok paketi bir web uygulama catisi + dev/start betigi tasiyorsa alt klasordeki manifest.json
+    # (PWA/dagitim varligi, test yardimcisi) eklenti kaniti degildir; eklenti araci varsa bu kural devreye girmez.
+    WEB_APP_FRAMEWORK_DEPS = frozenset((
+        "@sveltejs/kit", "vite", "nuxt", "astro", "@remix-run/dev", "@remix-run/react", "@remix-run/node",
+        "@react-router/dev",
+    ))
+    EXT_TOOLING_DEPS = frozenset((
+        "@crxjs/vite-plugin", "vite-plugin-web-extension", "@samrum/vite-plugin-web-extension", "wxt", "plasmo",
+        "webextension-polyfill", "@types/chrome", "@types/webextension-polyfill", "web-ext", "crx",
+    ))
+
+    @classmethod
+    def _root_is_web_app(cls, repo_dir: Path) -> bool:
+        pkg = repo_dir / "package.json"
+        if not pkg.is_file():
+            return False
+        try:
+            data = json.loads(read_text_any(pkg))
+        except (ValueError, OSError):
+            return False
+        if not isinstance(data, dict):
+            return False
+        names: set = set()
+        for section in ("dependencies", "devDependencies"):
+            deps = data.get(section)
+            if isinstance(deps, dict):
+                names.update(k.lower() for k in deps)
+        if not (names & cls.WEB_APP_FRAMEWORK_DEPS) or (names & cls.EXT_TOOLING_DEPS):
+            return False
+        scripts = data.get("scripts")
+        return isinstance(scripts, dict) and any(
+            isinstance(scripts.get(k), str) and scripts[k].strip() for k in ("dev", "start")
+        )
+
     @classmethod
     def _browser_extension_signal(cls, repo_dir: Path, info: StackInfo) -> Optional[str]:
         """Chrome/Firefox extension manifest (MV2/MV3) with no web server framework."""
         if cls._has_web_server(repo_dir, info):
             return None
+        web_app = cls._root_is_web_app(repo_dir)
         for sub in cls.EXT_MANIFEST_DIRS:
+            if sub and web_app:
+                continue
             cand = (repo_dir / sub / "manifest.json") if sub else (repo_dir / "manifest.json")
             if not cand.is_file():
                 continue
