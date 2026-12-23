@@ -2888,6 +2888,13 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
                 extra_env = tuple(extra_env) + cache_env
                 found_markers = list(found_markers) + [
                     "Fix #285: CACHE_STORE=database ama `cache` tablosunu kuran migration yok; migrate ve sunucu CACHE_STORE=array ile çalışır"]
+        if plan["framework"] in ("ruby_rails", "ruby_rack"):  # Fix #294
+            from backend.services.local_host_env import local_host_env
+            host_env = local_host_env(repo_dir)
+            if host_env:
+                extra_env = tuple(extra_env) + host_env
+                found_markers = list(found_markers) + [
+                    "Fix #294: kaynak ENV.fetch ile gizli olmayan host anahtarı istiyor ve tanımsız; " + ", ".join(host_env) + " verildi"]
         docker_pre = plan.get("docker_pre") or ""
         if plan["framework"] == "rust" and _rust_needs_libclang(repo_dir):  # Fix #192
             docker_pre = f"{docker_pre}; {RUST_LIBCLANG_PRELUDE}" if docker_pre else RUST_LIBCLANG_PRELUDE
