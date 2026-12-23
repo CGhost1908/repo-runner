@@ -149,6 +149,39 @@ def _subcmd_rank(args: list) -> int:
     return 1
 
 
+# Fix #314: README "Run without arguments, `bin` starts the server. The subcommands ... exit" diyorsa, ornek satirlari yalniz
+# yonetim alt komutlaridir (`bin invite list`); ilk satir secilince tek-seferlik komut calisip sunucu baslamiyordu.
+_BARE_STARTS_SERVER = re.compile(
+    r"\b(?:run|started|launched?|invoked?)\s+without\s+(?:any\s+)?(?:arguments|args|subcommands?)\b"
+    r"(?P<span>[^.\n]{0,160}?\b(?:starts?|runs?|launch(?:es)?|serves?)\b[^.\n]{0,40}\bserver\b)", re.IGNORECASE)
+
+
+def _norm_bin(name: str) -> str:
+    return name.replace("_", "-").lower()
+
+
+def readme_bare_starts_server(repo_dir: Path, binary_names: list) -> bool:
+    """True when README prose (outside code fences) says running one of binary_names without arguments starts the server."""
+    readme = next((Path(repo_dir) / n for n in ("README.md", "README", "readme.md", "README.txt")
+                   if (Path(repo_dir) / n).is_file()), None)
+    if not readme or not binary_names:
+        return False
+    names = {_norm_bin(n) for n in binary_names}
+    in_fence = False
+    for raw in readme.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if _FENCE.match(raw):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m = _BARE_STARTS_SERVER.search(raw)
+        if m:
+            words = set(re.findall(r"[A-Za-z0-9_.\-/]+", m.group("span")))
+            if any(_norm_bin(w.rsplit("/", 1)[-1]) in names for w in words):
+                return True
+    return False
+
+
 def readme_cli_args(repo_dir: Path, binary_names: list, port: Optional[int] = None) -> str:
     """Arguments of the best safe README example line starting with one of binary_names, else ''."""
     return readme_cli_plan(repo_dir, binary_names, port)[0]
@@ -167,6 +200,8 @@ def readme_cli_plan(repo_dir: Path, binary_names: list, port: Optional[int] = No
         note = _INIT_STEP_NOTE.format(init_cmd)
     else:
         args = min(candidates, key=_subcmd_rank)  # min is stable: first of the best rank wins
+    if _subcmd_rank(args) == 1 and args and not args[0].startswith("-") and readme_bare_starts_server(repo_dir, binary_names):
+        return "", None  # Fix #314: sunucu argumansiz baslar, ornek satirlari yonetim alt komutlari
     if _subcmd_rank(args) == 2:
         return "", _SETUP_ONLY_NOTE.format(args[0])
     if port is not None:
