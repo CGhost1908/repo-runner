@@ -56,6 +56,14 @@ def shell_refusal_message(chars: list[str]) -> str:
 # yerine bu sureden sonra saglik kontrolu biter. 502/503/504 baslangic/vekil durumlari oldugundan sayilmaz.
 SERVER_ERROR_GRACE_S = 120.0
 
+# Fix #230: `php artisan serve` (tek is parcacikli) ilk isteklerde 2-90 sn'de yanit verir (statamic ~2-3 sn, reviactyl/panel
+# 2-17 sn, project-real-estate 25-90 sn; run log'unda istek basina sure satirlari). Istek basina 0.5 sn zaman asimi her
+# istegi iptal edip kuyruga yenisini ekliyordu ve hic yanit alinamiyordu. Baglanti kuruldu ama yanit gelmediyse (ReadTimeout:
+# surec ayakta, port acik) istek basina sure bu basamaklarla ve kalan toplam sureyle sinirli olarak uzatilir. Baglanti
+# hatalarinda ve yanit veren projelerde sure 0.5 sn kalir; kabul olcutu (2xx-4xx) ve toplam sure degismez.
+BASE_REQUEST_TIMEOUT_S = 0.5
+SLOW_REQUEST_TIMEOUT_STEPS = (2.0, 8.0, 30.0)
+
 # Fix #172: yalniz https sunan gelistirme sunuculari (vite `server.https`, `Local: https://localhost:8301/`) http
 # sagligina yanit vermez; uygulamanin KENDI log satirinda bildirdigi yerel https adresi bu kume ile saglik
 # kontrolune iletilir. Port yalniz bu kesin log satirindan gelir, tahmin edilmez.
@@ -490,6 +498,14 @@ class ProcessRunner:
     def get_process(self, run_id: str) -> Optional[subprocess.Popen]:
         return self._processes.get(run_id)
 
+    @staticmethod
+    def _request_timeout(slow_steps: int, total: float, elapsed: float) -> float:
+        """Fix #230: istek basina sure; ReadTimeout gorulmediyse 0.5 sn, sonra basamakli ve kalan toplam sureyle sinirli."""
+        if slow_steps <= 0:
+            return BASE_REQUEST_TIMEOUT_S
+        step = SLOW_REQUEST_TIMEOUT_STEPS[min(slow_steps, len(SLOW_REQUEST_TIMEOUT_STEPS)) - 1]
+        return max(BASE_REQUEST_TIMEOUT_S, min(step, total - elapsed))
+
     async def check_health(self, port: int, timeout_seconds: float = 5.0, run_id: Optional[str] = None) -> bool:
         urls = [f"http://127.0.0.1:{port}", f"http://localhost:{port}"]
         # Fix #172: uygulama bu portu https olarak bildirdiyse (log satiri) yerel https adresleri de denenir;
@@ -506,6 +522,7 @@ class ProcessRunner:
         await asyncio.sleep(0.4)
 
         first_500: Optional[float] = None  # Fix #131: kesintisiz HTTP 500 serisinin baslangici
+        slow_steps = 0  # Fix #230: kac kez ReadTimeout goruldu (baglanti acik, yanit yok)
         last_status: Optional[int] = None
         if run_id:
             self._server_errors.pop(run_id, None)
@@ -516,7 +533,7 @@ class ProcessRunner:
                         return False
                 for url in urls:
                     try:
-                        res = await client.get(url, timeout=0.5)
+                        res = await client.get(url, timeout=self._request_timeout(slow_steps, timeout_seconds, loop.time() - start_time))
                         last_status = res.status_code
                         if 200 <= res.status_code < 500:
                             if run_id and run_id in self._processes:
@@ -529,6 +546,9 @@ class ProcessRunner:
                                 break
                         else:
                             first_500 = None
+                    except httpx.ReadTimeout:
+                        slow_steps = min(slow_steps + 1, len(SLOW_REQUEST_TIMEOUT_STEPS))  # Fix #230
+                        break  # ayni anda ikinci adrese istek yigilmaz (tek is parcacikli sunucu)
                     except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError):
                         pass
                 for url in https_urls:
