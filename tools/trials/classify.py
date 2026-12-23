@@ -56,6 +56,9 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
                               r"|Missing (required )?(env|environment)|API[_ ]?KEY[^\n]*(not|missing|required|undefined)"
                               r"|ValidationError[^\n]*\n?[^\n]*Field required|must be (set|provided)|Invalid `?(supabase|firebase)"
                               r"|key must be \d+ bytes|secret_key_base|RAILS_MASTER_KEY|MissingKeyError"),
+    # Madde 9e: kosucunun kendi son durum satiri ("sunucu ayakta ama HTTP 500") ilk baslangic satirlarindaki
+    # "Server running on [http://0.0.0.0:N]" ile eslesmesin diye listens_elsewhere'den once gelir.
+    ("server_error_5xx", r"ayakta ama isteklere HTTP 500|answers HTTP 500: application error"),
     ("listens_elsewhere", r"(listening|Listening|running|Running|started|Started|serving|Serving|bound)[^\n]{0,60}"
                           r"(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::\]):\d+|Local:\s+https?://\S+:\d+"),
     ("port_in_use", r"EADDRINUSE|address already in use|Only one usage of each socket address"),
@@ -63,7 +66,6 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
     ("build_failed", r"error TS\d+|Build failed|compilation failed|error\[E\d+\]|BUILD FAILURE|Failed to compile"
                      r"|SyntaxError|go: build|undefined: |npm ERR! code ELIFECYCLE"),
     ("install_failed", r"npm ERR!|ERR_PNPM|error An unexpected error occurred|Bundler::|composer[^\n]*(error|failed)"),
-    ("server_error_5xx", r"ayakta ama isteklere HTTP 500|answers HTTP 500: application error"),
 ]]
 
 # Fix #170: "start" asamasinda PATTERNS'in hicbiri eslesmediyse bu alt kurallar sirayla denenir (ozelden genele).
