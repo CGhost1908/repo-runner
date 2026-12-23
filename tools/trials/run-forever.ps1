@@ -14,7 +14,7 @@ if (-not $owned) {
 }
 while (-not (Test-Path $stop)) {
     Add-Content $log "$(Get-Date -Format s) dongu basliyor"
-    & uv run --frozen python -m tools.trials.loop --workers 3 @args *>> (Join-Path $env:USERPROFILE ".repo-runner\trial-logs\loop.out")
+    & uv run --frozen python -m tools.trials.loop --workers 2 @args *>> (Join-Path $env:USERPROFILE ".repo-runner\trial-logs\loop.out")
     Add-Content $log "$(Get-Date -Format s) dongu bitti (exit $LASTEXITCODE)"
     if (Test-Path $stop) { break }
     Start-Sleep -Seconds 30
