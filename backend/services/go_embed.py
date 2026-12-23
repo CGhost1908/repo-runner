@@ -18,7 +18,8 @@ _EMBED_TOKEN = re.compile(r'"([^"\\]*)"|`([^`]*)`|(\S+)')
 _GLOB_CHARS = re.compile(r"[*?\[]")
 # Kabuk komutuna konacak adlar: tek tirnak/cift tirnak/dolar/ters egik cizgi/satir sonu yok (_containerize " -> ' cevirir)
 _SAFE_PATH = re.compile(r"^[\w.@%+=:,/ *?\[\]\-]+$")
-_MAX_FILES = 300
+# Fix #216: 300 gercek bir main paketi kapanisini kesiyordu (482 dosya, ~0.6 sn); sinir yalniz kaçak tarama icin
+_MAX_FILES = 3000
 _MAX_PKGS = 100
 _MAX_BYTES = 300_000
 _MAX_TARGETS = 8
