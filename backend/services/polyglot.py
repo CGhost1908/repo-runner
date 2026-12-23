@@ -163,6 +163,51 @@ def _go_runtime_image(repo_dir: Path) -> str:
     return "golang:1"
 
 
+# Fix #283: build-log signature of Go runtime internals that the newest toolchain no longer exposes (any module, not only sonic).
+GO_RUNTIME_RETRY_KEY = "go_runtime_retry"
+_GO_RUNTIME_SIGNATURE = re.compile(
+    r"undefined:\s*(?:GoMapIterator\b|runtime\.\w+)"
+    r"|invalid reference to runtime\.\w+"
+    r"|go:linkname[^\n]*undefined:|undefined:[^\n]*go:linkname")
+_GO_DEFAULT_IMAGE = re.compile(r"(?<![\w./-])golang:1(?=\s)")
+
+
+def go_runtime_signature(lines) -> Optional[str]:
+    """First build-log line carrying a Go runtime-internals signature (None when absent)."""
+    for line in lines or ():
+        if _GO_RUNTIME_SIGNATURE.search(str(line)):
+            return str(line).strip()[:200]
+    return None
+
+
+def docker_manifest_exists(image: str) -> bool:
+    """Read-only tag check (`docker manifest inspect`); any failure counts as 'tag missing'."""
+    try:
+        r = subprocess.run(["docker", "manifest", "inspect", image], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+def plan_go_runtime_retry(run: dict, lines, svc: dict, repo_dir: Path, manifest_exists=None) -> Optional[tuple[dict, str]]:
+    """Fix #283: build failed with a Go runtime-internals signature -> ONE retry on `golang:1.X` (go.mod `go 1.X`).
+
+    Returns (new service, image) and sets `run[GO_RUNTIME_RETRY_KEY]`; otherwise None and nothing changes (no signature,
+    no go.mod version, tag missing, already retried, or the command does not use the default `golang:1` image)."""
+    cmd = svc.get("run_command") or ""
+    if run.get(GO_RUNTIME_RETRY_KEY) or not _GO_DEFAULT_IMAGE.search(cmd) or not go_runtime_signature(lines):
+        return None
+    gomod = repo_dir / "go.mod"
+    m = _GO_DIRECTIVE.search(read_text_any(gomod)[:200_000]) if gomod.is_file() else None
+    if not m:
+        return None
+    image = f"golang:{m.group(1)}"
+    if not (manifest_exists or docker_manifest_exists)(image):
+        return None
+    run[GO_RUNTIME_RETRY_KEY] = image
+    return {**svc, "install_command": svc.get("install_command"), "run_command": _GO_DEFAULT_IMAGE.sub(image, cmd, count=1)}, image
+
+
 def _go_target_listen_port(repo_dir: Path, target: str) -> Optional[int]:
     """`go run <target>` paketindeki tek sabit dinleme portu (yoksa ya da birden cok farkliysa None)."""
     pkg_dir = (repo_dir / target).resolve()
