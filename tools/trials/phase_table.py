@@ -117,9 +117,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#242", "6863493", ["joke/spring-factory"]),
     ("#243", "4e3223a", ["jgthms/css-reference", "jgthms/html-reference", "una-ui/una-ui"]),
     ("#244", "e70c014", ["una-ui/una-ui", "vivliostyle/vivliostyle-cli"]),
-    # #245-#246: docs/repo-trials/2026-12-23.md "Madde 9a: gruplanmamış repolar" (Pipfile bağımlılığı, amaca özgü requirements dosyası).
+    # #245-#247: docs/repo-trials/2026-12-23.md "Madde 9a: gruplanmamış repolar" (Pipfile bağımlılığı, amaca özgü requirements dosyası, Node >= 25 corepack).
     ("#245", "04311b7", ["rodlukas/UP-admin"]),
     ("#246", "9ff79e5", ["marcelo-earth/generative-manim"]),
+    ("#247", "906d54f", ["iloveitaly/python-starter-template"]),
 ]
 
 
