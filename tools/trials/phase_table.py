@@ -173,6 +173,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#284", "6146ff3", ["go-eagle/eagle", "uozi-tech/cosy"]),
     # #285 (Madde 10h): CACHE_STORE=database ama `cache` tablosunu kuran migration yok -> migrate ve sunucu CACHE_STORE=array ile calisir (polyglot.laravel_cache_env); #267 devredeydi, migrate permission_tables adiminda dustu.
     ("#285", "9eb82bb", ["liberusoftware/project-real-estate-laravel-php-filament"]),
+    # #286 (Madde 10i): Angular dalinin `npm start -- --host .. --port N` komutu #269 Nx serve portu kuralini kaciriyordu; ek bayrakli komut da Nx varsayilan projenin serve portunu alir. Basarili regresyon reposu yok (kuyrukta Angular/Nx basarili kayit bulunmuyor).
+    ("#286", "655d72c", ["analogjs/analog"]),
+    # #287 (Madde 10i): `config file not found` panigi + config/ kokunde dosya yok + tek config/{local,dev,development} dizini + kaynak APP_ENV okuyor -> tek yeniden deneme -e APP_ENV=<dizin> (polyglot.plan_go_app_env_retry).
+    ("#287", "51e2514", ["go-eagle/eagle", "ciliverse/cilikube"]),
 ]
 
 
