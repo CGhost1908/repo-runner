@@ -851,6 +851,12 @@ class NodeInspectMixin:
         if prisma_run != info.get("run_command"):
             info = {**info, "run_command": prisma_run,
                     "note": (info.get("note", "") + " Fix #214: Prisma istemcisi üretilmemiş; başlatmadan önce 'prisma generate' çalışır.").strip()}
+        # Fix #218: .gitignore'daki uretilmemis cikti dizinine yazan kod uretim betigi (proto:gen vb.)
+        from backend.services.node_codegen import with_codegen_script
+        gen_run = with_codegen_script(pkg_path, pm, info.get("run_command"))
+        if gen_run != info.get("run_command"):
+            info = {**info, "run_command": gen_run,
+                    "note": (info.get("note", "") + " Fix #218: .gitignore'daki üretilmemiş çıktı dizini için kod üretim betiği başlatmadan önce çalışır.").strip()}
         return info
 
     def _inspect_package_json_npm(self, pkg_path: Path, default_port: int) -> dict:
