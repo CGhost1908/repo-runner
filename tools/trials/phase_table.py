@@ -159,6 +159,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#276", "b36c081", ["cezarykluczynski/stapi", "bassages/home-server"]),
     ("#277", "bc03b34", ["nuxt-content/nuxt-llms", "filipsobol/sonda"]),
     ("#278", "1203b18", ["kanishka-linux/reminiscence", "activist-org/activist"]),
+    # #279 (Madde 10c): web-application-type=none Spring Boot uygulamasında dinleme portu application.properties literali (Maven'da başarılı repo yok; Gradle başarılısı yalnız dokunulmadığını doğrular). #271, #272, #274 10b'de yazılmıştı.
+    ("#279", "211bde0", ["entur/anshar", "bassages/home-server"]),
 ]
 
 
