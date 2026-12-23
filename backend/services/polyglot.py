@@ -1567,6 +1567,42 @@ def _java_node_extras(repo_dir: Path) -> dict:
     return {"docker_pre": JAVA_NODE_PRELUDE, "note": f"{JAVA_NODE_NOTE} ({src})"}
 
 
+_SPRING_NO_WEB = re.compile(r"^\s*spring\.main\.web-application-type\s*[=:]\s*none\s*$", re.MULTILINE | re.IGNORECASE)
+_SPRING_PORT_PROP = re.compile(r"^\s*([A-Za-z][\w.-]*\.port)\s*[=:]\s*(\d{4,5})\s*$", re.MULTILINE)
+_SPRING_PORT_SKIP = ("server.", "management.", "spring.", "debug", "jmx", "proxy", "ssl", "mail", "smtp", "redis", "kafka",
+                     "datasource", "hazelcast", "jdbc", "mongo", "rabbit", "ldap", "database")
+
+
+def _spring_headless_listen_port(repo_dir: Path) -> Optional[int]:
+    """Fix #279: Spring Boot web-application-type=none + application.properties'te TEK ozel `<anahtar>.port` literali.
+
+    entur/anshar: `spring.main.web-application-type=none`, `anshar.incoming.port = 8012`; Camel/Jetty `0.0.0.0:8012`
+    uzerinde dinler, `--server.port` yok sayilir (log: "Started oejs.ServerConnector ... {0.0.0.0:8012}"), saglik
+    kontrolu bos istenen portu bekleyip `listens_elsewhere` olur. Dinleme portu o literaldir (health_port). Web
+    olmayan modda degilse, birden cok aday varsa ya da anahtar veritabani/onbellek/yonetim gibi gorunuyorsa None."""
+    f = repo_dir / "src" / "main" / "resources" / "application.properties"
+    if not f.is_file():
+        return None
+    text = read_text_any(f)
+    if not _SPRING_NO_WEB.search(text):
+        return None
+    ports: set[int] = set()
+    for key, val in _SPRING_PORT_PROP.findall(text):
+        k = key.lower()
+        if any(k.startswith(x) or x in k for x in _SPRING_PORT_SKIP):
+            continue
+        if 1024 <= int(val) <= 65535:
+            ports.add(int(val))
+    return next(iter(ports)) if len(ports) == 1 else None
+
+
+def _spring_headless_extras(repo_dir: Path) -> dict:
+    port = _spring_headless_listen_port(repo_dir)
+    if not port:
+        return {}
+    return {"health_port": port, "health_note": f"Fix #279: web-application-type=none; uygulama application.properties'teki sabit :{port} portunda dinler"}
+
+
 _BUNDLED_WITH = re.compile(r"^BUNDLED WITH\s*\n\s+(\d+)\.(\d+)\.(\d+)", re.MULTILINE)
 
 
@@ -2151,7 +2187,8 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         run = f"{mvn} -q spring-boot:run -Dspring-boot.run.arguments=--server.port={port}" if spring \
             else f"{mvn} -q exec:java"
         return dict(framework="java_maven", tool="mvn", image=_java_image(repo_dir, "maven"),
-                    install=f"{mvn} -q -DskipTests package", run=run, **_java_node_extras(repo_dir))
+                    install=f"{mvn} -q -DskipTests package", run=run, **(_spring_headless_extras(repo_dir) if spring else {}),
+                    **_java_node_extras(repo_dir))
     if has("build.gradle") or has("build.gradle.kts"):
         if "com.android" in read("build.gradle") + read("build.gradle.kts") or has("app/src/main/AndroidManifest.xml"):
             return None  # Android app/library: needs an emulator, nothing to serve
