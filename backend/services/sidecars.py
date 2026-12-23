@@ -155,6 +155,19 @@ def _is_infra_image(image_base: str) -> bool:
     return True
 
 
+# Fix #271: a compose service gated behind a test-only profile (`profiles: [test]`) is not part of the normal stack:
+# `docker compose up` skips it. It was still started as a sidecar (ElixirTeSS/TeSS: `test-db`, a second postgres on the
+# same in-pod port 5432 with the role `tess-test`) and its credentials leaked into the app env (DB_USER=tess-test), so
+# the app logged in to the real db as a role that does not exist there -> HTTP 500.
+_TEST_PROFILES = frozenset({"test", "tests", "testing", "ci", "e2e", "spec"})
+
+
+def is_test_only_profile(svc: dict) -> bool:
+    """True when every compose profile of the service is a test profile (services without profiles never match)."""
+    profiles = svc.get("profiles")
+    return isinstance(profiles, list) and bool(profiles) and all(str(p).lower() in _TEST_PROFILES for p in profiles)
+
+
 def _compose_services(repo_dir: Path) -> list[tuple[str, dict, str]]:
     """Return (service_name, service_dict, image_base) from the first compose file, or [] on missing/invalid YAML."""
     compose = next((repo_dir / f for f in COMPOSE_FILES if (repo_dir / f).exists()), None)
@@ -170,7 +183,7 @@ def _compose_services(repo_dir: Path) -> list[tuple[str, dict, str]]:
     return [
         (str(name), svc, _image_base(svc["image"]))
         for name, svc in services.items()
-        if isinstance(svc, dict) and isinstance(svc.get("image"), str)
+        if isinstance(svc, dict) and isinstance(svc.get("image"), str) and not is_test_only_profile(svc)  # Fix #271
     ]
 
 
@@ -444,7 +457,7 @@ def compose_app_env(repo_dir: Path) -> dict[str, str]:
     variables = compose_variables(repo_dir)
     out: dict[str, str] = {}
     for svc in services.values():
-        if not isinstance(svc, dict) or "build" not in svc:
+        if not isinstance(svc, dict) or "build" not in svc or is_test_only_profile(svc):  # Fix #271
             continue
         env = svc.get("environment") or {}
         if isinstance(env, list):
