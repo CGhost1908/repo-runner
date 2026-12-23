@@ -1,4 +1,5 @@
 """Dongu, basari kaydina kok adresin HTTP yanit kodunu yazar: urun 404'u de "ayakta" sayar, olcum bunu ayirabilmeli."""
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -47,3 +48,24 @@ def test_falls_back_to_requested_port(server):
 
 def test_closed_port_is_none(server):
     assert root_statuses({"port": 1}, 1) == {"1": None}
+
+
+def test_server_listening_only_on_ipv6_localhost():
+    class V6Server(HTTPServer):
+        address_family = socket.AF_INET6
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    srv = V6Server(("::1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert root_statuses({"port": srv.server_port}, 1) == {str(srv.server_port): 200}
+    finally:
+        srv.shutdown()
+        srv.server_close()

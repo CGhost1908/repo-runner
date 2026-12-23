@@ -133,10 +133,11 @@ def root_statuses(st: dict, fallback_port: int) -> dict[str, Optional[int]]:
     out: dict[str, Optional[int]] = {}
     for port in ports:
         out[str(port)] = None
-        for scheme in ("http", "https"):
+        # Node gelistirme sunuculari yalniz ::1 dinleyebilir; urunun saglik denetimi de localhost'u dener
+        for base in ("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost"):
             try:
                 # Yalniz yerel adres: kendinden imzali sertifika dogrulanmaz
-                out[str(port)] = httpx.get(f"{scheme}://127.0.0.1:{port}/", timeout=10, verify=False).status_code
+                out[str(port)] = httpx.get(f"{base}:{port}/", timeout=10, verify=False).status_code
                 break
             except httpx.HTTPError:
                 continue
