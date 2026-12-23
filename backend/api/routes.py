@@ -452,7 +452,12 @@ async def _start_sidecars_if_needed(
     app_ports = sidecars.published_ports(cmd) if is_docker_app else []
     names = await asyncio.to_thread(sidecars.start_pod, target_dir, infra, app_ports, log)
     process_runner.track_containers(run_key, names)
-    return sidecars.join_pod(cmd, target_dir, infra) if is_docker_app else cmd
+    if is_docker_app:
+        return sidecars.join_pod(cmd, target_dir, infra)
+    native = sidecars.native_host_env(svc_dir, infra) or sidecars.native_host_env(target_dir, infra)  # Fix #292
+    if native:
+        log("[SIDECAR] yerel uygulama: yan servis adı 127.0.0.1'e çevrildi: " + ", ".join(native))
+    return [f"{k}={v}" for k, v in native.items()] + cmd
 
 
 CONTAINER_HEALTH_TIMEOUT_S = 900.0  # single source: trial loop derives its hard cap from this (Fix #211)

@@ -600,6 +600,32 @@ def compose_app_env(repo_dir: Path) -> dict[str, str]:
     return out
 
 
+# Fix #292: a natively-run app (no docker) reads its .env: `POSTGRES_HOST=db`, `REDIS_URL=redis://redis:6379/0`. Those are
+# compose service names; only containers in the pod resolve them (--add-host), a host process gets `getaddrinfo failed`
+# (Abolfazlrwm/docubot). For connection-looking keys whose host is exactly a started sidecar's service name, the host
+# becomes 127.0.0.1 (the pod publishes the port there). Ports, users and passwords stay as the repo states them; keys
+# whose host is anything else (localhost, a remote name) are not touched.
+def native_host_env(app_dir: Path, services: list[dict]) -> dict[str, str]:
+    """{KEY: value with the sidecar service name replaced by 127.0.0.1} from the app's .env (template when absent)."""
+    names = {str(s["name"]) for s in services}
+    if not names:
+        return {}
+    env = read_dotenv(app_dir / ".env") or next(
+        (e for t in (".env.example", ".env.sample", ".env.template") if (e := read_dotenv(app_dir / t))), {})
+    out: dict[str, str] = {}
+    for key, val in env.items():
+        if not _CONN_KEY.search(key):
+            continue
+        text = str(val).strip().strip("\"'")
+        if text in names:
+            out[key] = LOOPBACK
+            continue
+        m = re.fullmatch(r"([A-Za-z][\w+.-]*://(?:[^@/]*@)?)([^:/?#@]+)(.*)", text)
+        if m and m.group(2) in names:
+            out[key] = f"{m.group(1)}{LOOPBACK}{m.group(3)}"
+    return out
+
+
 def join_pod(cmd: list[str], repo_dir: Path, services: list[dict]) -> list[str]:
     """Rewrite a `docker run` app command to share the pod network (its -p mappings move to the pod)."""
     out, skip = [], False
