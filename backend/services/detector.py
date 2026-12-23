@@ -722,7 +722,8 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                     "working_dir": svc_dir,
                     "install_command": pkg_info["install_command"],
                     "run_command": run_cmd,
-                    "port": port,
+                    # Fix #262: betikteki sabit port (vite --port N, next dev -p N, PORT=N) servis portudur
+                    "port": pkg_info.get("port") or port,
                     "enabled": True
                 }
                 if pkg_info.get("note"):
