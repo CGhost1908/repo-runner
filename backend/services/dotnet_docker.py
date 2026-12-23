@@ -35,6 +35,7 @@ _RUN = re.compile(r'^dotnet run --project "([^"]+)"')
 # Surum metni konteyner komutuna girer: yalniz bu desenle dogrulanir
 _VERSION = re.compile(r"(\d{1,3})\.(\d{1,3})\.(\d{1,5})(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?")
 _BUILD_PROPS = ("directory.build.props", "directory.build.targets")
+_PROJECT_REF = re.compile(r'<ProjectReference\b[^>]*?\bInclude\s*=\s*"([^"]+)"', re.IGNORECASE)
 
 
 @lru_cache(maxsize=1)
@@ -185,6 +186,30 @@ def _sdk_image(major: int, version: Optional[str], have_majors: tuple, have_vers
     return SDK_IMAGE.format(major=major)  # onizleme: sabitlenecek kararli etiket yok
 
 
+def _project_closure(repo_dir: Path, project: Path) -> set[Path]:
+    """Proje + dolayli/dolaysiz ProjectReference hedefleri (cozumlenmis, repo icinde, var olan dosyalar)."""
+    root = repo_dir.resolve()
+    seen: set[Path] = set()
+    todo = [project.resolve()]
+    while todo and len(seen) < 200:
+        cur = todo.pop()
+        if cur in seen or not cur.is_file() or (cur != root and root not in cur.parents):
+            continue
+        seen.add(cur)
+        for ref in _PROJECT_REF.findall(read_text_any(cur)):
+            todo.append((cur.parent / ref.replace("\\", "/")).resolve())
+    return seen
+
+
+def shares_project_reference(repo_dir: Path, projects: list[str]) -> bool:
+    """Fix #311: en az iki servis projesi ayni projeyi (kendileri dahil) ProjectReference zincirinde paylasiyor mu."""
+    owners: dict[Path, int] = {}
+    for rel in dict.fromkeys(projects):
+        for f in _project_closure(repo_dir, repo_dir / rel):
+            owners[f] = owners.get(f, 0) + 1
+    return any(n >= 2 for n in owners.values())
+
+
 def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
     if info.framework != "dotnet" or not shutil.which("docker"):
         return info
@@ -208,6 +233,10 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
         return info
     from backend.services.polyglot import _containerize
     top = max(p[4] for p in plans if p[3] and p[4] is not None)
+    # Fix #311: ortak ProjectReference'i olan servisler ayni bagli klasorde esanli `dotnet run` ile ortak projeyi
+    # birlikte derler (yaris: "Could not load file or assembly"). Ortak durumda her servis once SIRAYLA
+    # (kurulum adimi) kendi `dotnet build`ini yapar, calistirma `--no-build` olur. Aksi halde komutlar eskisi gibi.
+    shared = shares_project_reference(repo_dir, [p[2] for p in plans if p[2]])
     services, images = [], []
     for svc, port, project, image, _need in plans:
         if project is None:  # Fix #223: dotnet olmayan servis aynen kalir
@@ -216,7 +245,12 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
         image = image or SDK_IMAGE.format(major=top)  # baska servis konteynerde: hepsi ayni modda calisir
         images.append(image)
         cmd = f"dotnet run --project {project} --urls http://0.0.0.0:{port}"
-        services.append({**svc, "framework": "dotnet_docker", "install_command": None,
+        install = None
+        if shared:
+            cmd = f"dotnet run --no-build --project {project} --urls http://0.0.0.0:{port}"
+            install = _containerize(repo_dir, port, image, None, f"dotnet build {project}",
+                                    extra_env=DOTNET_CONTAINER_ENV, app_port=port)
+        services.append({**svc, "framework": "dotnet_docker", "install_command": install,
                          "run_command": _containerize(repo_dir, port, image, None, cmd, extra_env=DOTNET_CONTAINER_ENV,
                                                       app_port=port)})
     if not services:
