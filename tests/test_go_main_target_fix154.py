@@ -190,11 +190,20 @@ def test_dep_repo_without_go_mod_keeps_legacy_dot(tmp_path):
     assert polyglot._go_main_target(tmp_path) == "./_example"
 
 
-def test_dockerfile_repo_is_not_made_library(tmp_path, monkeypatch):
-    # crazy-max/echo-ipfilter: Dockerfile var; `test_go_library_fix118.test_dockerfile_repo_is_left_alone` ile uyumlu
+def test_test_only_dockerfile_repo_is_library(tmp_path, monkeypatch):
+    # crazy-max/echo-ipfilter: Dockerfile yalniz test/lint asamali (EXPOSE ve sunucu komutu yok) -> Fix #240 ile
+    # kutuphane (Fix #154'un onceki "Dockerfile'a dokunma" karari yalniz sunucu sinyalli Dockerfile icin gecerli)
     _w(tmp_path, "go.mod", "module github.com/crazy-max/echo-ipfilter/v2\n")
     _w(tmp_path, "ipfilter.go", "package ipfilter\n")
     _w(tmp_path, "Dockerfile", "FROM golang:1.22 AS test\nRUN go test ./...\n")
+    info = _analyze(tmp_path, monkeypatch)
+    assert info is not None and info.framework == "library" and not info.run_command
+
+
+def test_serving_dockerfile_repo_is_not_made_library(tmp_path, monkeypatch):
+    _w(tmp_path, "go.mod", "module github.com/x/y\n")
+    _w(tmp_path, "ipfilter.go", "package ipfilter\n")
+    _w(tmp_path, "Dockerfile", "FROM golang:1.22\nEXPOSE 8080\n")
     info = _analyze(tmp_path, monkeypatch)
     assert info is None or info.framework != "library"
 

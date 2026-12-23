@@ -1,5 +1,6 @@
 """Detector sonucu ve dosya yardimcilari: mixin modulleri dongusel import olmadan kullanir."""
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, Optional, List
@@ -161,3 +162,31 @@ def find_python_service_dir(repo_dir: Path) -> Optional[str]:
                 continue  # Fix #86
             return sub
     return None
+
+
+_DOCKER_SERVER_CMD_RE = re.compile(
+    r"(?:serve|server|start|listen|http|uvicorn|gunicorn|hypercorn|nginx|httpd|apache|php-fpm|caddy|puma|unicorn|rails"
+    r"|npm|yarn|pnpm|node|deno|bun|java|dotnet|streamlit|flask|django|gradio|python|ruby|php)", re.I)
+
+
+def dockerfile_serves(repo_dir: Path) -> bool:
+    """Fix #240: Dockerfile bir sunucu sinyali tasiyor mu? EXPOSE varsa ya da son CMD/ENTRYPOINT sunucu/calistirici
+    sozcugu iceriyorsa True. EXPOSE'suz ve CMD'siz (yalniz test/lint/derleme asamali) ya da ENTRYPOINT'i tek basina bir
+    CLI ikilisi olan Dockerfile False: boyle Dockerfile kutuphane/CLI kararini engellemez (crazy-max/echo-ipfilter,
+    vivliostyle/vivliostyle-cli). Dockerfile yoksa False."""
+    df = repo_dir / "Dockerfile"
+    if not df.is_file():
+        return False
+    try:
+        text = read_text_any(df)[:100_000]
+    except OSError:
+        return True  # okunamayan Dockerfile eskisi gibi sunucu sayilir
+    last = ""
+    for line in text.replace("\\\n", " ").splitlines():
+        st = line.strip()
+        if re.match(r"^EXPOSE\b", st, re.I):
+            return True
+        m = re.match(r"^(?:CMD|ENTRYPOINT)\s+(.+)$", st, re.I)
+        if m:
+            last = m.group(1)
+    return bool(last and _DOCKER_SERVER_CMD_RE.search(last))

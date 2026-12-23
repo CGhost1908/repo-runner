@@ -9,7 +9,7 @@ from typing import Optional, List
 
 from backend.services.stack_info import (  # noqa: F401
     PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, iter_repo_files,
-    read_text_any, fix86_root_note,
+    read_text_any, fix86_root_note, dockerfile_serves,
 )
 from backend.services.detector_gae import gae_signal
 from backend.services.detector_native import native_signal
@@ -727,7 +727,7 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             # Fix #158: package.json'da calistirilabilir betik/giris yok -> komut uydurulmaz
             no_cmd_note = pkg_info.get("note") or "Fix #158: çalıştırma komutu üretilmedi."
             lib = self._node_library_marker(repo_dir, app_pkg or package_json)
-            if lib and not has_dockerfile:  # Dockerfile varsa Dockerfile yolu korunur
+            if lib and not dockerfile_serves(repo_dir):  # Fix #240: sunucu sinyalli Dockerfile yolu korunur
                 return StackInfo(framework=lib[0], is_standard=True, install_command=None, run_command=None,
                                  has_dockerfile=has_dockerfile, detected_files=found_markers + [lib[1], no_cmd_note],
                                  services=[], env_vars=detected_env_vars, ai_requirements=detected_ai_reqs)

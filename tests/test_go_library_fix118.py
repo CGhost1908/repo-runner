@@ -36,7 +36,7 @@ def test_cmd_server_is_not_library(tmp_path):
 def test_dockerfile_repo_is_left_alone(tmp_path):
     _w(tmp_path, "go.mod", "module github.com/x/lib\n")
     _w(tmp_path, "lib.go", "package lib\n")
-    _w(tmp_path, "Dockerfile", "FROM golang:1\n")
+    _w(tmp_path, "Dockerfile", "FROM golang:1\nEXPOSE 8000\n")  # Fix #240: yalniz sunucu sinyalli Dockerfile korunur
     info = polyglot.analyze_polyglot(tmp_path, 8000, [], [])
     assert info is None or info.framework != "library"
 

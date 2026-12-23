@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from backend.services.detector import StackInfo
-from backend.services.stack_info import REPO_SKIP_DIRS, iter_repo_files, read_text_any
+from backend.services.stack_info import REPO_SKIP_DIRS, dockerfile_serves, iter_repo_files, read_text_any
 
 SOURCE_EXTS = {".go", ".rs", ".java", ".kt", ".rb", ".php", ".ts", ".js", ".py", ".yml", ".yaml", ".toml", ".properties", ".env"}
 SKIP_DIRS = REPO_SKIP_DIRS | {"test"}
@@ -2402,13 +2402,14 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
     if plan is None and (not has_dockerfile or prebuilt):
         return None
 
-    if plan and plan["framework"] in ("go", "rust", "ruby_rack") and not has_dockerfile:
+    # Fix #240: EXPOSE'suz, sunucu komutsuz Dockerfile (yalniz test/derleme asamalari) kutuphane kararini engellemez
+    if plan and plan["framework"] in ("go", "rust", "ruby_rack") and not dockerfile_serves(repo_dir):
         lib_reason = {"go": _go_library_reason, "rust": _rust_library_reason,
                       "ruby_rack": _ruby_gem_library_reason}[plan["framework"]](repo_dir)
         if lib_reason:
             return StackInfo(
                 framework="library", is_standard=True, install_command=None, run_command=None,
-                has_dockerfile=False, detected_files=list(found_markers) + [lib_reason],
+                has_dockerfile=has_dockerfile, detected_files=list(found_markers) + [lib_reason],
                 services=[], env_vars=env_vars,
             )
 
