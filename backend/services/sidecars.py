@@ -132,6 +132,17 @@ def resolve_vars(value: str, variables: dict[str, str]) -> Optional[str]:
     return None if failed or "${" in out else out
 
 
+# Fix #236: a compose database without a `ports:` entry (kuroshiro: only the app container talks to it) used to get no
+# readiness wait and, for a natively run app, no published port, so the app got ECONNREFUSED 127.0.0.1:5432. The
+# service's well-known container port is used instead (the image decides the port, no repo-specific value).
+_DEFAULT_PORTS = (("postgis", 5432), ("postgres", 5432), ("mariadb", 3306), ("mysql", 3306), ("valkey", 6379),
+                  ("keydb", 6379), ("redis", 6379), ("memcached", 11211))
+
+
+def default_port(image_base: str) -> Optional[int]:
+    return next((port for key, port in _DEFAULT_PORTS if key in image_base), None)
+
+
 def _is_infra_image(image_base: str) -> bool:
     """Return True if image_base names an infra service and not a management UI or exporter."""
     if not any(k in image_base for k in INFRA_KEYWORDS):
@@ -182,6 +193,8 @@ def infra_services(repo_dir: Path) -> list[dict]:
         if isinstance(env, dict):
             env = [f"{k}={'' if v is None else v}" for k, v in env.items()]
         port_pairs = [pair for p in svc.get("ports") or [] if (pair := _port_pair(p))]
+        if not port_pairs and (dp := default_port(image_base)):  # Fix #236
+            port_pairs = [(dp, dp)]
         cmd = svc.get("command")
         variables = compose_variables(repo_dir)
         env = [r for e in env if (r := resolve_vars(str(e), variables)) is not None]  # Fix #235; unresolved ${VAR} dropped
