@@ -229,6 +229,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#312", "de65ca8", ["OpenUserJS/OpenUserJS.org"]),
     # #313 (Madde 10t): yarn v1 kurulumu `The engine "node" is incompatible with this module` ile dusunce (alt bagimliligin engines araligi yerel Node'a uymuyor) bir kez `--ignore-engines` ile yeniden denenir; repo dosyalarina yazilmaz, npm/pnpm ayni.
     ("#313", "902fef5", ["exa-studio/ApiVault"]),
+    # #314 (Madde 10u): README "Run without arguments, `bin` starts the server" diyorsa ornek satirlari yalniz yonetim alt komutlariysa arguman eklenmez (`invite list` secilmiyordu); `cargo run -p X` ile ayni `-p X --bin B` derlenir (ikinci tam derleme yok). Sinyalsiz/tek kutulu projeler ayni.
+    ("#314", "aff98ce", ["rim-platform/rim-server"]),
 ]
 
 
