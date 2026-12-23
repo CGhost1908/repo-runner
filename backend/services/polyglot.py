@@ -1566,17 +1566,20 @@ def _java_version(repo_dir: Path) -> Optional[int]:
     """
     found: list[int] = []
     poms: list[str] = []
-    scanned = 0
     # Fix #221: sinir yalniz GERCEK build dosyalarini sayar (pom.xml, *.gradle, *.gradle.kts). Eskiden her .xml sayiliyordu:
     # geoserver-cloud'da geoserver_submodule/ altindaki ~2000 xml 400 siniri src/pom.xml'den once tuketiyordu.
-    for path in iter_repo_files(repo_dir, _JAVA_BUILD_FILES, max_files=_JAVA_MAX_FILES * 25):
-        if path.suffix == ".xml" and path.name != "pom.xml":
-            continue
-        if path.suffix == ".kts" and not path.name.endswith(".gradle.kts"):
-            continue
-        scanned += 1
-        if scanned > _JAVA_MAX_FILES:
-            break
+    build_files = [
+        path
+        for path in iter_repo_files(repo_dir, _JAVA_BUILD_FILES, max_files=_JAVA_MAX_FILES * 25)
+        if not (path.suffix == ".xml" and path.name != "pom.xml")
+        and not (path.suffix == ".kts" and not path.name.endswith(".gradle.kts"))
+    ]
+    if len(build_files) > _JAVA_MAX_FILES:
+        # Fix #298: sinir asiliyorsa kokten en yakin dosyalar once taranir (kararli siralama, dizin sirasi korunur).
+        # Alfabetik gezinti derin bir alt modulun yuzlerce pom.xml'ini kok pom.xml'den once tuketiyordu.
+        build_files.sort(key=lambda p: len(p.relative_to(repo_dir).parts))
+        build_files = build_files[:_JAVA_MAX_FILES]
+    for path in build_files:
         text = path.read_text(encoding="utf-8", errors="ignore")
         for pattern in _JAVA_PINS:
             found += [int(m) for m in pattern.findall(text) if 5 <= int(m) <= 40]
