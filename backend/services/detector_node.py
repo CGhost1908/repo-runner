@@ -349,6 +349,37 @@ def _ws_root(pkg_dir: Path) -> Optional[Path]:
     return None
 
 
+_REDIRECT_SCRIPT_RE = re.compile(
+    r"^(?:pnpm\s+(?:--filter|-F)[ =]\S+|yarn\s+workspace\s+\S+|npm\s+--workspace[ =]\S+|npm\s+-w\s+\S+)\s+(?:run\s+)?([\w:.-]+)\s*$")
+
+
+def _redirect_target_build(ws_root: Path, pm: str, root_scripts: dict, start_script: str, target: Path) -> Optional[str]:
+    """Fix #217: kok betik `<pm> --filter <paket> <betik>` ile bir uye pakete yonleniyorsa, o betigin ilk adimi olarak
+    calistirdigi `node <dosya>` giris dosyasi uye pakette yoksa ve uyenin 'build' betigi varsa uyenin derleme komutu.
+    Yonlendirme/giris dosyasi/build betigi kesin degilse (pre<betik>, ad dogrulanamiyor, dosya var) None."""
+    final = _follow_root_script(root_scripts, start_script)
+    m = _REDIRECT_SCRIPT_RE.match(_ENV_PREFIX_RE.sub("", final.strip()))
+    if not m:
+        return None
+    script = m.group(1)
+    t_scripts, _ = _run_scripts(target)
+    name = _pkg_name(target)
+    if not name or not _WS_PKG_NAME.match(name) or script == "build":
+        return None
+    if not isinstance(t_scripts.get("build"), str) or not t_scripts["build"].strip():
+        return None
+    entry = _node_entry_file(t_scripts, script)
+    if not entry:
+        return None
+    try:
+        file = (target.parent / entry).resolve()
+        if not file.is_relative_to(target.parent.resolve()) or file.exists():
+            return None
+    except (OSError, ValueError):
+        return None
+    return _ws_build_cmd(pm, name, "build")
+
+
 def _with_workspace_builds(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> Optional[str]:
     """Fix #160: calistirilan paketin yerel workspace bagimliliklarindan girisi diskte olmayanlar (build betigi varsa)
     bagimlilik sirasiyla, ad ad derlenir; komutun basina eklenir. Cozulemeyen/guvensiz durumda komut ayni kalir."""
@@ -398,6 +429,10 @@ def _with_workspace_builds(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> O
             return run_cmd
         if need:
             cmds.append(_ws_build_cmd(pm, name, _ws_stub_script(dep) or "build"))
+    if target != pkg_path:  # Fix #217: kok betigin yonlendirdigi hedef paket kendi derlenmemis giris dosyasini calistiriyor
+        own_build = _redirect_target_build(ws_root, pm, scripts, m.group(1), target)
+        if own_build:
+            cmds.append(own_build)
     if not cmds:
         return run_cmd
     return f"{env.group(0) if env else ''}{' && '.join(cmds)} && {own}{rest}"
