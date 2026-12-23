@@ -2439,6 +2439,9 @@ _RUST_BIND_ENV = re.compile(
 _RUST_BIND_NAME = re.compile(r"(?:^|_)(?:HOST|BIND|ADDR|ADDRESS|LISTEN)(?:$|_)")
 _RUST_BIND_NOT = re.compile(r"(?:^|_)(?:DB|DATABASE|REDIS|SMTP|MAIL|PG|POSTGRES|MYSQL|UPSTREAM|PROXY)(?:$|_)")
 _RUST_TOKEN_GATE = re.compile(r"is_loopback\s*\(")
+# Fix #293: clap yerine `std::env::var("X_BIND")` okuyup yakininda loopback varsayilanina dusen kod (dinotty resolve_bind)
+_RUST_ENV_VAR = re.compile(r'\benv::var(?:_os)?\(\s*"([A-Z][A-Z0-9_]{2,40})"\s*\)')
+_RUST_LOOPBACK_DEFAULT = re.compile(r'LOCALHOST|"127\.0\.0\.1"|"localhost"|Ipv4Addr::new\(\s*127\s*,')
 
 
 def _rust_bind_env(repo_dir: Path) -> Optional[str]:
@@ -2450,6 +2453,8 @@ def _rust_bind_env(repo_dir: Path) -> Optional[str]:
         except OSError:
             continue
         found = {m.group(1) or m.group(2) for m in _RUST_BIND_ENV.finditer(text)}
+        found |= {m.group(1) for m in _RUST_ENV_VAR.finditer(text)  # Fix #293
+                  if _RUST_LOOPBACK_DEFAULT.search(text[max(0, m.start() - 500):m.end() + 500])}
         found = {n for n in found if _RUST_BIND_NAME.search(n) and not _RUST_BIND_NOT.search(n)}
         if not found:
             continue
