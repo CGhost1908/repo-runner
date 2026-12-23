@@ -674,7 +674,8 @@ class Loop:
             if len(running) < self.workers:
                 if not self.gates({name for name, _ in running.values()}):
                     if running:
-                        self._collect(wait(running, return_when=FIRST_COMPLETED).done, running, free_ports)
+                        # Suresiz beklenmez: bellek/disk acilinca bos isci hemen yeni deneme alir
+                        self._collect(wait(running, timeout=30, return_when=FIRST_COMPLETED).done, running, free_ports)
                     else:
                         time.sleep(30)
                     continue
