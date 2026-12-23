@@ -676,7 +676,9 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             from backend.services.detector_node import workspace_app_package
             app_pkg = workspace_app_package(repo_dir)  # Fix #121: kokte calistirma betigi yok -> monorepo uygulama paketi
             alt_kind = None
-            if app_pkg is None and self._node_library_marker(repo_dir, package_json):
+            from backend.services.detector_node import root_has_interactive_picker
+            picker = app_pkg is None and root_has_interactive_picker(repo_dir)  # Fix #260
+            if app_pkg is None and (picker or self._node_library_marker(repo_dir, package_json)):
                 # Fix #244: kok kutuphane/CLI; kendi web sunucusu olan TEK playground/example/docs alt paketi once calisir
                 from backend.services.detector_node import alt_subpackage_server
                 alt = alt_subpackage_server(repo_dir)
@@ -687,7 +689,10 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             if app_pkg:
                 app_note = (f"Fix #121/#137: kök package.json'da dev/start/serve yok ya da CLI paketine yönleniyor; "
                             f"monorepo uygulama paketi '{svc_dir}' seçildi.")
-                if alt_kind:
+                if alt_kind and picker:
+                    app_note = (f"Fix #244/#260 (alt paket): kök dev betiği etkileşimli seçici; seçici yerine kendi web sunucusu "
+                                f"olan {alt_kind} alt paketi '{svc_dir}' seçildi (öncelik playground > example > docs; eşitlikte yol sırası).")
+                elif alt_kind:
                     app_note = (f"Fix #244 (alt paket): kök kütüphane/CLI; kendi web sunucusu olan {alt_kind} alt paketi "
                                 f"'{svc_dir}' seçildi (öncelik playground > example > docs).")
                 # Fix #158: paketin kendi notu (ornegin yerel arac notu) ezilmez

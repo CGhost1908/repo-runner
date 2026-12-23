@@ -527,7 +527,37 @@ _SUBPKG_KINDS = (("playground", ("playground", "playgrounds")),
 _RECURSIVE_RUN_RE = re.compile(r"(?:\s|^)(?:-r|--recursive|-ws|--workspaces|--parallel)(?:\s|$)")
 
 
-def _root_has_no_server_script(root_scripts: dict) -> bool:
+_PICKER_RUNNERS = frozenset({"tsx", "ts-node", "node", "bun", "esno", "jiti", "vite-node", "deno"})
+_PICKER_FILE_RE = re.compile(r"(?:^|\s)((?!-)[\w./-]+\.[cm]?[jt]s)(?=\s|$)")
+_PICKER_LIB_RE = re.compile(
+    r"""(?:from\s+|require\(\s*|import\s*\(\s*|import\s+)['"](?:prompts|@clack/prompts|@inquirer/[\w-]+|inquirer|enquirer)['"]""")
+
+
+def _is_interactive_picker_script(repo_dir: Path, body: str) -> bool:
+    """Fix #260: betik, repo icindeki bir calistirici dosyayi (tsx/node/bun ... <dosya>) calistiriyor ve o dosya etkilesimli
+    secici kutuphanesi (prompts, @clack/prompts, @inquirer/*, inquirer, enquirer) iceri aktariyor mu? Dosya okunamiyorsa False."""
+    seg = re.split(r"&&|\|\||;", body or "")[0].strip()
+    if _script_tool(seg) not in _PICKER_RUNNERS:
+        return False
+    m = _PICKER_FILE_RE.search(seg)
+    if not m or ".." in m.group(1).split("/"):
+        return False
+    try:
+        f = (repo_dir / m.group(1)).resolve()
+        if not f.is_relative_to(repo_dir.resolve()) or not f.is_file() or f.stat().st_size > 300_000:
+            return False
+        return bool(_PICKER_LIB_RE.search(read_text_any(f)))
+    except (OSError, ValueError):
+        return False
+
+
+def root_has_interactive_picker(repo_dir: Path) -> bool:
+    """Fix #260: kokteki dev/start/serve betiklerinden biri etkilesimli secici (TTY ister, secim yapilmazsa 0 ile cikar)."""
+    root_scripts, _ = _run_scripts(repo_dir / "package.json")
+    return any(_is_interactive_picker_script(repo_dir, _follow_root_script(root_scripts, k)) for k in _RUN_SCRIPTS)
+
+
+def _root_has_no_server_script(root_scripts: dict, repo_dir: Optional[Path] = None) -> bool:
     """Fix #244: kokteki dev/start/serve betiklerinin hicbiri tek bir sunucu baslatmiyor (yok, echo/derleyici watch'u ya da
     tum workspace'e `-r`/`--workspaces` ile yayilan calistirici)."""
     for key in _RUN_SCRIPTS:
@@ -536,6 +566,8 @@ def _root_has_no_server_script(root_scripts: dict) -> bool:
             continue
         if _is_non_server_script(body, root_scripts) or _RECURSIVE_RUN_RE.search(body):
             continue
+        if repo_dir is not None and _is_interactive_picker_script(repo_dir, _follow_root_script(root_scripts, key)):
+            continue  # Fix #260: etkilesimli secici sunucu sayilmaz
         return False
     return True
 
@@ -563,8 +595,9 @@ def alt_subpackage_server(repo_dir: Path) -> Optional[tuple[Path, str]]:
     (vite/next/nuxt/nuxi/astro/docusaurus dev|start) olan playground, example ya da docs paketi. Oncelik playground >
     example > docs; secilen turde birden cok aday varsa belirsiz sayilir (None). Donus: (package.json, tur)."""
     root_scripts, _ = _run_scripts(repo_dir / "package.json")
-    if not _root_has_no_server_script(root_scripts):
+    if not _root_has_no_server_script(root_scripts, repo_dir):
         return None
+    picker = root_has_interactive_picker(repo_dir)
     cands: list[Path] = list(_workspace_package_jsons(repo_dir))
     for pat in ("playground*/package.json", "playground*/*/package.json", "example*/*/package.json",
                 "demo*/*/package.json", "docs/package.json", "doc/package.json"):
@@ -583,7 +616,11 @@ def alt_subpackage_server(repo_dir: Path) -> Optional[tuple[Path, str]]:
     for kind, _names in _SUBPKG_KINDS:
         found = by_kind.get(kind)
         if found:
-            return (found[0], kind) if len(found) == 1 else None
+            if len(found) == 1:
+                return found[0], kind
+            if picker:  # Fix #260: secici yerine esit adaylar arasindan deterministik (yol sirasi) ilk paket
+                return sorted(found, key=lambda p: (len(p.relative_to(repo_dir).parts), p.relative_to(repo_dir).as_posix()))[0], kind
+            return None
     return None
 
 
