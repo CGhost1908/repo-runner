@@ -10,6 +10,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import shutil
 import subprocess
 from collections import Counter
@@ -1678,12 +1679,74 @@ def _java_build_calls_node(repo_dir: Path) -> Optional[str]:
     return None
 
 
+# Fix #306: Gradle/Maven dosyasinda ACIKCA adi gecen (`workingDir './src/main/web'`, `<dir>web</dir>`) npm alt dizini
+# node_modules'suz ve package.json'da kurulum betigi (`install*`) ya da lockfile varsa, derlemeden once orada `npm ci`
+# (lockfile yoksa `npm install`) calisir; aksi halde `npm run build-prod` bagimlilik araci bulamaz (exit 127, stapi).
+_GRADLE_QUOTED_PATH = re.compile(r"""['"](?:\./)?([\w.@-]+(?:/[\w.@-]+)*)/?['"]""")
+_MAVEN_DIR_REF = re.compile(
+    r"""<(?:dir|workingDirectory|directory)>\s*([\w./@-]+?)\s*</(?:dir|workingDirectory|directory)>"""
+    r"""|\b(?:dir|workingDirectory)\s*=\s*["']([\w./@-]+?)["']""")
+_NPM_LOCKFILES = ("package-lock.json", "npm-shrinkwrap.json")
+_JAVA_NPM_DIRS_MAX = 3
+
+
+def _java_npm_install_dirs(repo_dir: Path) -> list[tuple[str, str]]:
+    """[(repo-goreli dizin, `npm ci` | `npm install`)]: yalniz build dosyasinda adi gecen, bagimliligi kurulmamis dizinler."""
+    root = repo_dir.resolve()
+    found: dict[str, str] = {}
+    scanned = 0
+    for path in iter_repo_files(repo_dir, _JAVA_BUILD_FILES, max_files=_JAVA_MAX_FILES * 25):
+        is_pom = path.name == "pom.xml"
+        if (path.suffix == ".xml" and not is_pom) or (path.suffix == ".kts" and not path.name.endswith(".gradle.kts")):
+            continue
+        scanned += 1
+        if scanned > _JAVA_MAX_FILES:
+            break
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("//"))
+        refs = [m.group(1) or m.group(2) for m in _MAVEN_DIR_REF.finditer(code)] if is_pom \
+            else _GRADLE_QUOTED_PATH.findall(code)
+        for ref in refs:
+            ref = ref.removeprefix("./")
+            if not ref or any(part in ("", ".", "..", "node_modules") or part.startswith(".") for part in ref.split("/")):
+                continue
+            for base in (path.parent, repo_dir):
+                cand = (base / ref).resolve()
+                try:
+                    rel = cand.relative_to(root).as_posix()
+                except ValueError:
+                    continue
+                pkg = cand / "package.json"
+                if not rel or rel == "." or not pkg.is_file():
+                    continue
+                if (cand / "node_modules").exists() or rel in found:
+                    break
+                try:
+                    scripts = (json.loads(read_text_any(pkg)) or {}).get("scripts")
+                except (OSError, ValueError, AttributeError):
+                    scripts = None
+                has_install = isinstance(scripts, dict) and any(str(k).startswith("install") for k in scripts)
+                has_lock = any((cand / lock).is_file() for lock in _NPM_LOCKFILES)
+                if has_install or has_lock:
+                    found[rel] = "npm ci" if has_lock else "npm install"
+                break
+    return sorted(found.items())[:_JAVA_NPM_DIRS_MAX]
+
+
 def _java_node_extras(repo_dir: Path) -> dict:
     """Fix #250: kesin npm/node sinyali varsa {docker_pre, note}; yoksa bos (plan eskisiyle birebir ayni)."""
     src = _java_build_calls_node(repo_dir)
     if not src:
         return {}
-    return {"docker_pre": JAVA_NODE_PRELUDE, "note": f"{JAVA_NODE_NOTE} ({src})"}
+    pre, note = JAVA_NODE_PRELUDE, f"{JAVA_NODE_NOTE} ({src})"
+    dirs = _java_npm_install_dirs(repo_dir)  # Fix #306
+    if dirs:
+        installs = "; ".join(
+            f"(cd {shlex.quote(rel)} && {cmd} || echo 'UYARI: {cmd} basarisiz ({rel}), derlemeye devam ediliyor')"
+            for rel, cmd in dirs)
+        pre = f"{pre}; {installs}"
+        note += "; Fix #306: derlemeden önce " + ", ".join(f"{rel}: {cmd}" for rel, cmd in dirs)
+    return {"docker_pre": pre, "note": note}
 
 
 _SPRING_NO_WEB = re.compile(r"^\s*spring\.main\.web-application-type\s*[=:]\s*none\s*$", re.MULTILINE | re.IGNORECASE)
