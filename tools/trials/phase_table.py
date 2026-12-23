@@ -223,6 +223,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#309", "a22fa43", ["itpropro/nuxt-oidc-auth"]),
     # #310 (Madde 10q): Hugo gunlugunde bilinen kaldirilmis/sonradan eklenmis ozellik imzasi (`no such template "_internal/google_analytics_async.html"` -> 0.124.1, `can't evaluate field Locale in type *langs.Language` -> 0.158.0; tek sabit tablo hugo_removed_feature.SIGNATURE_VERSIONS) varsa, bildirilmis surum yoksa, ozelligin surumunun imajinda tek yeniden deneme.
     ("#310", "913ce2b", ["coredns/coredns.io", "bit-orbit/the-secret-bit", "GuerillaStudio/now-playing"]),
+    # #311 (Madde 10r): konteynerdeki .NET servisleri ayni ProjectReference'i (cozumlenmis ortak proje) paylasiyorsa ayni bagli klasorde esanli derleme yarisi; her servis once SIRAYLA konteynerde `dotnet build`, sonra `dotnet run --no-build` (dotnet_docker.shares_project_reference). Ortak referanssiz/tek servisli komutlar ayni.
+    ("#311", "5016c54", ["erwinkramer/bank-api"]),
 ]
 
 
