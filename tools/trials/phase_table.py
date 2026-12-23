@@ -201,6 +201,12 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#298", "25f9ca8", ["geoserver/geoserver-cloud"]),
     # #299 (Madde 10m): sabitlenmemis pip yedeginde dagitima bagli paketler (python-apt, dbus-python, distro-info, pygobject...) atlanir; Ubuntu `pip freeze` requirements.txt'si derlemede takiliyordu.
     ("#299", "6c868ad", ["exa-studio/ApiVault"]),
+    # #300 (Madde 10n): README'de yalniz bilgi bayragi (`bin --version`, -V, --help, -h) alt komut sayilmaz, tek-seferlik cagridir; ilk satir diye secilip exit 0 ile sunucu baslamiyordu (readme_args._subcmd_rank).
+    ("#300", "f361ee3", ["rim-platform/rim-server"]),
+    # #301 (Madde 10n): Cargo.lock'ta prost-build var ve protoc getiren crate yoksa Docker onlugu protobuf-compiler + libprotobuf-dev kurar (polyglot._rust_needs_protoc); kok neden `Could not find protoc` build script hatasi.
+    ("#301", "5b8c3e0", ["qarax/qarax"]),
+    # #302 (Madde 10n): Django ayarlari PostgreSQL motorunu sabit yazmis, HOST loopback, USER/PASSWORD/NAME sabit varsayilanli ve compose postgres yoksa ayni degerlerle postgres yan servisi (django_pg_sidecar, sidecars.infra_services).
+    ("#302", "24ed164", ["openstax/openstax-cms"]),
 ]
 
 
