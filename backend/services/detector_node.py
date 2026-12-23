@@ -34,6 +34,48 @@ def _extract_script_port(script: str) -> Optional[int]:
     return None
 
 
+_NX_SERVE_SCRIPT_RE = re.compile(r"^(?:npx\s+|pnpx\s+)?nx\s+serve(?P<rest>(?:\s+.*)?)$")
+_NX_RUN_SCRIPT_RE = re.compile(r"^(?:PORT=\S+\s+)?(?:npm run ([\w:.-]+)|npm (start))\s*$")
+
+
+def _nx_project_port(pkg_dir: Path, scripts: dict, run_cmd: Optional[str]) -> Optional[int]:
+    """Fix #269: `nx serve` (no project, no --port flag) listens on targets.serve.options.port of the Nx default project.
+
+    analogjs/analog: start/dev = 'nx serve', nx.json defaultProject = analog-app, apps/analog-app/project.json
+    serve.options.port = 43000 -> health/port target was the detector's default. nx.json defaultProject (or the one
+    and only project.json with a serve target) must carry an integer port in 1024..65535; anything ambiguous -> None."""
+    m = _NX_RUN_SCRIPT_RE.match((run_cmd or "").strip())
+    body = scripts.get((m.group(1) or "start") if m else "")
+    nx = _NX_SERVE_SCRIPT_RE.match(body.strip()) if isinstance(body, str) else None
+    if not nx or re.search(r"(?:^|\s)(?:--port|-p)\b|PORT=", nx.group("rest") or ""):
+        return None
+    positional = [t for t in (nx.group("rest") or "").split() if not t.startswith("-")]
+    if positional:
+        return None  # an explicit project name: resolution is not attempted
+    try:
+        nx_json = json.loads((pkg_dir / "nx.json").read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(nx_json, dict):
+        return None
+    found: list[tuple[str, int]] = []  # (project name, serve port) for every project.json with a serve target
+    for pj in sorted(pkg_dir.glob("*/*/project.json"))[:300]:
+        if "node_modules" in pj.parts:
+            continue
+        try:
+            proj = json.loads(pj.read_text(encoding="utf-8", errors="ignore"))
+            serve = proj["targets"]["serve"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        opts = serve.get("options") if isinstance(serve, dict) else None
+        port = opts.get("port") if isinstance(opts, dict) else None
+        ok = isinstance(port, int) and not isinstance(port, bool) and 1024 <= port <= 65535
+        found.append((str(proj.get("name") or pj.parent.name), port if ok else 0))
+    default = nx_json.get("defaultProject")
+    pick = [f for f in found if f[0] == default] if isinstance(default, str) and default else (found if len(found) == 1 else [])
+    return pick[0][1] or None if len(pick) == 1 else None
+
+
 _JS_WRAPPER_RE = re.compile(r"(?:^|\s|/|\\)(?:concurrently|npm-run-all|run-p|run-s|turbo|nx)(?:\s|$)")
 _NON_DEV_SUBCMD_RE = re.compile(r"\b(?:build|preview|check|lint|test|typecheck|format)\b")
 _ELECTRON_DEPS = frozenset(("electron", "electron-vite", "electron-forge", "@electron-forge/cli"))
@@ -1078,6 +1120,12 @@ class NodeInspectMixin:
 
         def finish(base: dict, run_cmd: Optional[str], port: Optional[int], note: str = "") -> dict:
             out = {**base, "run_command": run_cmd, "port": port}
+            nx_port = _nx_project_port(pkg_dir, scripts, run_cmd)  # Fix #269
+            if nx_port and nx_port != port:
+                out["port"] = nx_port
+                if run_cmd and run_cmd.startswith(f"PORT={port} "):
+                    out["run_command"] = f"PORT={nx_port} " + run_cmd[len(f"PORT={port} "):]
+                out["note"] = note or f"Fix #269: nx serve dinleme portu project.json serve.options.port = {nx_port}"
             if note:
                 out["note"] = note
             return out
