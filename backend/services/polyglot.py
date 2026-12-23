@@ -145,6 +145,24 @@ _GO_LISTEN_LITERAL = re.compile(
 )
 
 
+# Fix #268: modules that read Go runtime internals (linkname / runtime structs) and stop compiling on a newer toolchain.
+_GO_RUNTIME_BOUND = re.compile(r"^\s*(?:require\s+)?github\.com/bytedance/sonic(?:/loader)?\s+v", re.MULTILINE)
+_GO_DIRECTIVE = re.compile(r"^go\s+(1\.\d+)(?:\.\d+)?\s*(?://.*)?$", re.MULTILINE)
+
+
+def _go_runtime_image(repo_dir: Path) -> str:
+    """Fix #268: `golang:1.X` when go.mod says `go 1.X` AND a runtime-bound module (bytedance/sonic) is required;
+    every other Go project keeps `golang:1` (go-eagle/eagle: sonic v1.14.1 vs latest Go -> `undefined: GoMapIterator`)."""
+    gomod = repo_dir / "go.mod"
+    if not gomod.is_file():
+        return "golang:1"
+    text = read_text_any(gomod)[:200_000]
+    m = _GO_DIRECTIVE.search(text)
+    if m and _GO_RUNTIME_BOUND.search(text):
+        return f"golang:{m.group(1)}"
+    return "golang:1"
+
+
 def _go_target_listen_port(repo_dir: Path, target: str) -> Optional[int]:
     """`go run <target>` paketindeki tek sabit dinleme portu (yoksa ya da birden cok farkliysa None)."""
     pkg_dir = (repo_dir / target).resolve()
@@ -2049,7 +2067,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         embed = go_embed_plan(repo_dir)  # Fix #157: eslesmeyen //go:embed hedefi (docker_pre/docker_only/note)
         if embed.get("note"):
             notes.append(embed["note"])
-        plan = dict(framework="go", tool="go", image="golang:1", install=install,
+        plan = dict(framework="go", tool="go", image=_go_runtime_image(repo_dir), install=install,
                     run=f"{_go_run_prefix(repo_dir, '')} {_go_main_target(repo_dir)}" + (f" {extra}" if extra else ""),
                     readme_note=readme_note, **_health(extra))
         if embed:
