@@ -221,6 +221,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#308", "10d330d", ["Shmakov/Honeypot"]),
     # #309 (Madde 10p): kok tsconfig var olmayan `.nuxt/tsconfig*.json`a extend ediyorsa `dev:prepare` (ya da icinde nuxi/nuxt prepare olan `prepare`) dev'den once calisir (#253 genislemesi, node_selfimport.tsconfig_prepare_script); kok neden TSCONFIG_ERROR 500.
     ("#309", "a22fa43", ["itpropro/nuxt-oidc-auth"]),
+    # #310 (Madde 10q): Hugo gunlugunde bilinen kaldirilmis/sonradan eklenmis ozellik imzasi (`no such template "_internal/google_analytics_async.html"` -> 0.124.1, `can't evaluate field Locale in type *langs.Language` -> 0.158.0; tek sabit tablo hugo_removed_feature.SIGNATURE_VERSIONS) varsa, bildirilmis surum yoksa, ozelligin surumunun imajinda tek yeniden deneme.
+    ("#310", "913ce2b", ["coredns/coredns.io", "bit-orbit/the-secret-bit", "GuerillaStudio/now-playing"]),
 ]
 
 
