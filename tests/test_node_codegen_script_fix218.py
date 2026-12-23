@@ -79,3 +79,7 @@ def test_gitignore_matcher():
     assert node_codegen._gitignored("a/b", "a\n")
     assert not node_codegen._gitignored("a/b", "c\n")
     assert not node_codegen._gitignored("a/b", "a\n!a/b\n")
+
+
+def test_keep_file_negation_does_not_make_it_uncertain():
+    assert node_codegen._gitignored("app/assets/builds", "/app/assets/builds/*\n!/app/assets/builds/.keep\n")

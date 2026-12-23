@@ -71,6 +71,8 @@ def _gitignored(rel: str, text: str) -> bool:
         if not line or line.startswith("#"):
             continue
         if line.startswith("!"):
+            if line.rsplit("/", 1)[-1] in ("!.keep", ".keep", ".gitkeep", "!.gitkeep"):
+                continue  # Rails/Node'un bos dizin isaretcisi: dizin icerigi yine dislanir
             return False
         pat = line.lstrip("/").rstrip("/")
         if pat.endswith("/*"):

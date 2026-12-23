@@ -1479,6 +1479,32 @@ def _ruby_apt_packages(repo_dir: Path, gemfile: str) -> list:
     return sorted(pkgs)
 
 
+def _rails_js_build_cmd(repo_dir: Path, gemfile: str) -> Optional[str]:
+    """Fix #219: jsbundling-rails + package.json 'build' betigi + .gitignore'daki bos `app/assets/builds` -> sunucudan once
+    JS paketleri kurulur ve derlenir (sh1nj1/collavre: Propshaft::MissingAssetError 'collavre_history.js').
+
+    Yalniz kesin sinyalde: Gemfile'da `jsbundling-rails` bildirilmis, kok package.json'da bos olmayan `build` betigi var,
+    `app/assets/builds` .gitignore ile dislaniyor ve diskte dosya icermiyor (.keep haric). Aksi halde None (komut ayni).
+    Cikti: konteyner icinde calisan, hatada uyari yazip devam eden kabuk parcasi (Node `_ruby_apt_packages` disinda
+    `RAILS_JS_APT` ile kurulur)."""
+    from backend.services.node_codegen import _dir_has_files, _gitignored, _read, _scripts
+    if not _gem_declared(repo_dir, gemfile, "jsbundling-rails") or not (repo_dir / "package.json").is_file():
+        return None
+    build = _scripts(repo_dir).get("build")
+    if not isinstance(build, str) or not build.strip():
+        return None
+    rel = "app/assets/builds"
+    if not _gitignored(rel, _read(repo_dir / ".gitignore")) or _dir_has_files(repo_dir / rel):
+        return None
+    install = "npm ci" if (repo_dir / "package-lock.json").is_file() else "npm install"
+    if (repo_dir / "yarn.lock").is_file() or (repo_dir / "pnpm-lock.yaml").is_file():
+        return None  # npm disi yonetici: belirsiz, komut ayni kalir
+    return f"({install} && npm run build || echo WARNING: JS build failed)"
+
+
+RAILS_JS_APT = ["nodejs", "npm"]
+
+
 def _jekyll_needs_webrick(repo_dir: Path, gemfile: str, image: str) -> bool:
     """Fix #149: Ruby >= 3'te webrick varsayilan gem degildir; Jekyll < 4.3 onu bagimlilik olarak getirmez
     (Mabbs/mabbs.github.io: 'cannot load such file -- webrick'). Kilitte jekyll surumu varsa ona bakilir; kilit
@@ -1779,10 +1805,15 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         run = f"bundle exec rails server -b 0.0.0.0 -p {port}" if rails else _rack_run(repo_dir, gemfile, port)
         if rails and _rails_sqlite_prepare(repo_dir):  # Fix #130
             run = f"bundle exec rails db:prepare && {run}"
+        apt = _ruby_apt_packages(repo_dir, gemfile)
+        js_build = _rails_js_build_cmd(repo_dir, gemfile) if rails else None
+        if js_build:  # Fix #219
+            run = f"{js_build} && {run}"
+            apt = sorted(set(apt) | set(RAILS_JS_APT))
         image = _ruby_image(repo_dir)
         return dict(framework="ruby_rails" if rails else "ruby_rack", tool="bundle", image=image,
                     install=_bundle_install(repo_dir, image), run=run,
-                    docker_pre=_ruby_docker_prelude(_ruby_apt_packages(repo_dir, gemfile), False))  # Fix #149
+                    docker_pre=_ruby_docker_prelude(apt, False))  # Fix #149
     sinatra_rb = next((f.name for f in sorted(repo_dir.glob("*.rb"))
                        if re.search(r"require\s+['\"]sinatra", f.read_text(encoding="utf-8", errors="ignore"))), None)
     if sinatra_rb or has("config.ru"):
