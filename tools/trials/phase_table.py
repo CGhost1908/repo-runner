@@ -143,6 +143,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#263", "906ad17", ["xichan96/dinotty"]),
     ("#264", "1a0ecc2", ["ChurtLabs/FlintTrade"]),
     ("#265", "0a282e6", ["endoflife-date/endoflife.date"]),
+    # #266: Madde 9e (e), gitignore'lu wrangler yapılandırması şablondan kopyalanır (kurulumdan önce).
+    ("#266", "3a6d12d", ["foxlau/react-router-better-auth"]),
 ]
 
 
