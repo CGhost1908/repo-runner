@@ -73,7 +73,15 @@ def _gitignored(rel: str, text: str) -> bool:
         if line.startswith("!"):
             if line.rsplit("/", 1)[-1] in ("!.keep", ".keep", ".gitkeep", "!.gitkeep"):
                 continue  # Rails/Node'un bos dizin isaretcisi: dizin icerigi yine dislanir
-            return False
+            # Fix #248: yalniz rel'i (ya da altini/ustunu) yeniden dahil edebilen olumsuzlama belirsizlik yaratir; ilgisiz
+            # olanlar (`!/.env.test`, `!/tmp/pids/`: Rails varsayilan .gitignore'u) karari bozmaz.
+            neg = line[1:].strip().lstrip("/").rstrip("/")
+            if neg.endswith("/*"):
+                neg = neg[:-2]
+            if (not neg or rel == neg or rel.startswith(neg + "/") or neg.startswith(rel + "/")
+                    or (any(c in neg for c in "*?[") and fnmatch.fnmatchcase(rel, neg))):
+                return False
+            continue
         pat = line.lstrip("/").rstrip("/")
         if pat.endswith("/*"):
             pat = pat[:-2]
