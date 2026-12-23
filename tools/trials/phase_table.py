@@ -165,6 +165,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#280", "7b6f3a9", ["kromatv/kroma", "openwaka/openwaka", "pretalx/pretalx"]),
     # #281 (Madde 10e): vite'in varsayilan acik yerel HTTPS eklentisi (mkcert/basic-ssl) projenin kendi kapatma degiskeniyle kapatilir; foxlau vite'li ama kapatma yolu yok (komut ayni).
     ("#281", "21d0416", ["BlackShoreTech/gittok.dev", "foxlau/react-router-better-auth"]),
+    # #282 (Madde 10f): kokte compose yok, tek kok disi dev compose (deploy/docker altinda) db servisi tanimliyorsa sidecar kurulur, DATABASE_URL host/portu yeniden yazilir; hrishikeshdkakkad/fluidbox canli dongude denenecek.
+    ("#282", "7118be7", ["hrishikeshdkakkad/fluidbox", "steponeerror/ip-radar"]),
+    # #283 (Madde 10f): derleme gunlugunde Go runtime ic yapisi imzasi varsa go.mod surumune uyan golang:1.X ile tek yeniden deneme (polyglot.py; routes.py baglantisi yok, bkz. gunluk).
+    ("#283", "8d68745", ["go-eagle/eagle", "uozi-tech/cosy"]),
 ]
 
 
