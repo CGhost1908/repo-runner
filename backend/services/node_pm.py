@@ -456,7 +456,11 @@ def _workspace_patterns(root: Path) -> list[str]:
 def _package_dirs(root: Path) -> list[Path]:
     dirs, seen = [root], {root.resolve()}
     for pat in _workspace_patterns(root):
-        for cand in sorted(root.glob(pat.rstrip("/"))):
+        try:
+            cands = sorted(root.glob(pat.rstrip("/")))
+        except (ValueError, NotImplementedError):  # "./" gecerli uye (kok, zaten listede); pathlib deseni reddeder
+            continue
+        for cand in cands:
             if len(dirs) >= _WS_SCAN_LIMIT:
                 return dirs
             if cand.is_dir() and "node_modules" not in cand.parts and cand.resolve() not in seen:
