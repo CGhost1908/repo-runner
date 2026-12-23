@@ -1244,7 +1244,34 @@ def _ruby_image(repo_dir: Path) -> str:
                       read_text_any(df), re.MULTILINE | re.IGNORECASE)
         if m and _ver_tuple(m.group(1)) >= floor:
             return f"ruby:{m.group(1)}"
+    gem_floor = _gemspec_ruby_floor(repo_dir)  # Fix #222
+    if gem_floor and gem_floor > _ver_tuple(RUBY_DEFAULT_IMAGE.split(":")[1]):
+        return f"ruby:{gem_floor[0]}.{gem_floor[1]}"
     return RUBY_DEFAULT_IMAGE
+
+
+# Fix #222: gemspec `required_ruby_version = ">= 4.0"` (tek kisit, alt sinir) varsayilan imajdan yeniyse o imaj.
+# seuros/jsonrpc-rails: "Because every version of jsonrpc-rails depends on Ruby >= 4.0 ... current Ruby version is
+# = 3.3.14". Ust sinirli, cok kisitli, `~>` ya da degiskenli metinler okunmaz (varsayilan kalir). Bilinen en yeni
+# yayin 4.0'dir (`docker manifest inspect ruby:4.0` mevcut); ondan yenisi icin etiket uydurulmaz.
+_GEMSPEC_RUBY = re.compile(r"""required_ruby_version\s*=\s*(['"])\s*>=\s*(\d+)\.(\d+)(?:\.\d+)?\s*\1\s*$""",
+                           re.MULTILINE)
+_RUBY_NEWEST_KNOWN = (4, 0)
+
+
+def _gemspec_ruby_floor(repo_dir: Path) -> Optional[tuple]:
+    """(major, minor) alt siniri; yalniz kokteki tek *.gemspec ve Gemfile'daki `gemspec` yonergesi varsa, yoksa None."""
+    gemfile = repo_dir / "Gemfile"
+    specs = sorted(repo_dir.glob("*.gemspec"))
+    if len(specs) != 1 or not gemfile.is_file():
+        return None
+    if not re.search(r"^\s*gemspec\b", read_text_any(gemfile), re.MULTILINE):
+        return None
+    found = _GEMSPEC_RUBY.findall(read_text_any(specs[0]))
+    if len(found) != 1:
+        return None
+    floor = (int(found[0][1]), int(found[0][2]))
+    return floor if floor <= _RUBY_NEWEST_KNOWN else None
 
 
 # Bundler surumu -> calistigi en dusuk Ruby (rubygems.org bundler gemspec required_ruby_version)
