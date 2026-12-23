@@ -47,10 +47,16 @@ def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> Optional[tuple[di
         return None
     version, kind, why = found
     lo, hi, _ = polyglot._hugo_requirement(repo_dir)
-    if lo is not None or hi is not None:
-        return None  # bildirilmis surum onceliklidir
-    running = hugo_retry._running_version(svc["run_command"])
     target = polyglot._hugo_ver(version)
+    if lo is not None or hi is not None:
+        # bildirilmis surum onceliklidir. Fix #320: ama bildirilen surumun imaji hic yayimlanmamissa (hugomods < 0.111,
+        # resmi imaj < 0.135) kosu varsayilan (en yeni) imajda yapilmistir; "kaldirildi" imzasinda bildirilen surum
+        # ozelligi hala iceriyorsa (<= son surum) en yakin yayimli eski imaja gecilir.
+        declared = hi or lo
+        if not (kind == "removed" and not (polyglot._hugo_tag(declared) or polyglot._hugo_ghcr_tag(declared))
+                and polyglot._hugo_ver(declared) <= target):
+            return None
+    running = hugo_retry._running_version(svc["run_command"])
     if (kind == "removed" and running <= target) or (kind == "added" and running >= target):
         return None  # kosan imaj ozelligi zaten dogru tarafta; yeniden deneme anlamsiz
     image = polyglot._hugo_tag(version) or polyglot._hugo_ghcr_tag(version)

@@ -71,7 +71,7 @@ def test_declared_version_has_priority(site):
 
 
 def test_hugo_toml_min_declared_version_has_priority(site):
-    (site / "hugo.toml").write_text("[module.hugoVersion]\nmin = '0.100.0'\n", encoding="utf-8")
+    (site / "hugo.toml").write_text("[module.hugoVersion]\nmin = '0.120.0'\n", encoding="utf-8")
     assert hugo_removed_feature.plan_retry({}, [GA_ASYNC], _svc(site), site) is None
 
 
