@@ -211,6 +211,7 @@ def infra_services(repo_dir: Path) -> list[dict]:
         cmd = svc.get("command")
         variables = compose_variables(repo_dir)
         env = [r for e in env if (r := resolve_vars(str(e), variables)) is not None]  # Fix #235; unresolved ${VAR} dropped
+        env = _follow_config_root_password(repo_dir, image_base, env, compose_app_env(repo_dir))  # Fix #272
         auth_defaults = _default_auth_env(image_base, env)  # after the ${ filter: a dropped ${PASS} counts as unset
         out.append({
             "name": name,
@@ -225,6 +226,61 @@ def infra_services(repo_dir: Path) -> list[dict]:
         from backend.services import rails_pg_sidecar
         if pg := rails_pg_sidecar.service(repo_dir):
             out.append(pg)
+    return out
+
+
+# Fix #272: some apps read their database login from a config FILE that wins over environment variables (liaotxcn/Weave:
+# config/config.yaml, created from the example by Fix #129, says root / "123456" @ localhost; config.go applies the file
+# AFTER os.Getenv, so the compose DB_USERNAME/DB_PASSWORD forwarded by Fix #237 were ignored) while the compose mysql
+# sidecar has another root password -> "Access denied for user 'root'@'::1'". When that file names the MySQL/MariaDB root
+# account on the local host, the sidecar's root password follows the file (local, loopback-only pod; nothing is invented:
+# the value is the one the repo's own config states). Skipped when the compose app service itself logs in as root.
+_CONFIG_FILES = ("config/config.yaml", "config/config.yml", "config.yaml", "config.yml")
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", ""})
+
+
+def config_root_login(repo_dir: Path) -> Optional[tuple[str, Optional[str]]]:
+    """(password, database name) when the app config file `database:` section logs in to local MySQL as root, else None."""
+    for rel in _CONFIG_FILES:
+        f = repo_dir / rel
+        if not f.is_file():
+            continue
+        try:
+            data = yaml.safe_load(f.read_text(encoding="utf-8", errors="ignore"))
+        except (yaml.YAMLError, OSError):
+            continue
+        db = data.get("database") if isinstance(data, dict) else None
+        if not isinstance(db, dict):
+            continue
+        host = str(db.get("host") or "").strip().lower()
+        pw = db.get("password")
+        port = db.get("port")
+        if (str(db.get("username") or db.get("user") or "") != "root" or host not in _LOCAL_HOSTS
+                or str(db.get("driver") or "mysql").lower() not in ("mysql", "mariadb")
+                or str(port or 3306) != "3306" or not isinstance(pw, (str, int)) or not str(pw).strip()):
+            continue
+        name = db.get("dbname") or db.get("database") or db.get("name")
+        return str(pw), (str(name) if isinstance(name, str) and re.fullmatch(r"\w+", name) else None)
+    return None
+
+
+def _follow_config_root_password(repo_dir: Path, image_base: str, env: list[str], app_env: dict[str, str]) -> list[str]:
+    """MySQL/MariaDB sidecar env with the root password of the app's config file (see Fix #272); else `env` unchanged."""
+    if "mariadb" in image_base:
+        root_key, drop = "MARIADB_ROOT_PASSWORD", _MARIADB_AUTH_KEYS + _MYSQL_AUTH_KEYS
+    elif "mysql" in image_base:
+        root_key, drop = "MYSQL_ROOT_PASSWORD", _MYSQL_AUTH_KEYS
+    else:
+        return env
+    login = config_root_login(repo_dir)
+    if login is None or any(app_env.get(k) == "root" for k in ("DB_USER", "DB_USERNAME", "DATABASE_USERNAME", "MYSQL_USER")):
+        return env
+    password, dbname = login
+    out = [e for e in env if str(e).split("=", 1)[0].strip() not in drop]
+    out.append(f"{root_key}={password}")
+    prefix = root_key.split("_")[0]
+    if dbname and not any(str(e).startswith(f"{prefix}_DATABASE=") for e in out):
+        out.append(f"{prefix}_DATABASE={dbname}")
     return out
 
 
