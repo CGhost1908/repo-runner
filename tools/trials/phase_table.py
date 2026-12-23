@@ -163,6 +163,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#279", "211bde0", ["entur/anshar", "bassages/home-server"]),
     # #280 (Madde 10d): dongu siniri konteyner baslangicindan itibaren urunun saglik butcesinden hesaplanir (tools/trials/loop.py, urun degil; dongu yeniden baslayinca etkin).
     ("#280", "7b6f3a9", ["kromatv/kroma", "openwaka/openwaka", "pretalx/pretalx"]),
+    # #281 (Madde 10e): vite'in varsayilan acik yerel HTTPS eklentisi (mkcert/basic-ssl) projenin kendi kapatma degiskeniyle kapatilir; foxlau vite'li ama kapatma yolu yok (komut ayni).
+    ("#281", "21d0416", ["BlackShoreTech/gittok.dev", "foxlau/react-router-better-auth"]),
 ]
 
 
