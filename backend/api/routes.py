@@ -456,6 +456,38 @@ async def _start_sidecars_if_needed(
 CONTAINER_HEALTH_TIMEOUT_S = 900.0  # single source: trial loop derives its hard cap from this (Fix #211)
 
 
+async def _try_container_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                               stack_info, log) -> bool:
+    """Fix #225+: Windows'a ozgu imzayla dusen tek servisli kosuyu AYNI komutla resmi Linux imajinda bir kez dener.
+
+    Yalniz Windows + Docker + bu kosuda henuz denenmemis + taninan imza + riskli komut kapisindan gecen komut varsa True
+    doner (yeniden deneme calistirildi, sonuc o cagrida yazildi). Aksi halde False: yerel yol eskisi gibi biter."""
+    from backend.services import windows_container
+    try:
+        wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
+    except ValueError:
+        return False
+    svc = {"framework": stack_info.framework, "install_command": stack_info.install_command,
+           "run_command": stack_info.run_command, "port": request.port, "working_dir": wd}
+    run = active_runs[run_id]
+    plan = await asyncio.to_thread(windows_container.plan_retry, run, run.get("logs", []), svc, target_dir)
+    if plan is None:
+        return False
+    out, sig = plan
+    if command_risk.gate([out["run_command"]], request.approved_risky):
+        run.pop(windows_container.RETRY_KEY, None)
+        return False
+    log(f"[RETRY] Windows imzasi ({sig.family}, Fix {sig.fix}): ayni komut resmi Linux imajinda bir kez yeniden deneniyor.")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
+                                        framework=out["framework"], working_dir=".", install_command=None,
+                                        run_command=out["run_command"], port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 def _health_timeout(framework: str) -> float:
     """Seconds to wait for the port: containers compile/install inside the run step, so they get far longer."""
     if framework.endswith("_docker") or framework == "dockerfile":
@@ -963,6 +995,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 _env_hint = pick_install_hint(active_runs[run_id]["logs"][-40:])
                 if _env_hint:
                     log(f"[HINT] {_env_hint}")
+                if len(enabled_services) <= 1 and await _try_container_retry(
+                        run_id, request, target_dir, svc_work_dir, stack_info, log):
+                    return
                 active_runs[run_id]["status"] = StatusEnum.FAILED
                 ProjectMetaManager.record_run_result(
                     repo_dir=target_dir,
@@ -1063,13 +1098,16 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         if healthy:
             _record_success()
         elif proc.poll() is not None and proc.returncode != 0:
-            active_runs[run_id]["status"] = StatusEnum.FAILED
             log(f"[ERROR] Application process exited unexpectedly (Exit code: {proc.returncode}).")
             # Precedence disk (Fix #84) -> OOM (Fix #53) -> usage (Fix #34): exactly one hint is logged.
             from backend.services.oom_classify import pick_exit_hint
             _hint = pick_exit_hint(active_runs[run_id]["logs"][-40:], proc.returncode)
             if _hint:
                 log(f"[HINT] {_hint}")
+            if len(enabled_services) <= 1 and await _try_container_retry(
+                    run_id, request, target_dir, svc_work_dir, stack_info, log):
+                return  # Fix #225+: tek konteyner yeniden denemesi sonucu o cagrida yazildi
+            active_runs[run_id]["status"] = StatusEnum.FAILED
             ProjectMetaManager.record_run_result(
                 repo_dir=target_dir,
                 status="FAILED",

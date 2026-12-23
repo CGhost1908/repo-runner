@@ -342,8 +342,11 @@ def _pnpm_prep(major: int) -> str:
     return prep
 
 
-def containerize_node_service(svc: dict, repo_dir: Path, major: int) -> dict:
-    """Run install + dev server inside node:<major>; node_modules is rebuilt once for Linux (marker file)."""
+def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = "") -> dict:
+    """Run install + dev server inside node:<major>; node_modules is rebuilt once for Linux (marker file).
+
+    Fix #225+: `pre` is an optional, caller-built shell prefix (`...; ` style, tool installs inside the container).
+    """
     import re
     if not svc.get("run_command"):  # Fix #158: komut yoksa 'npm start' uydurulmaz, konteyner komutu uretilmez
         return dict(svc)
@@ -369,7 +372,7 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int) -> dict:
         install = (f"(if {install} > {log} 2>&1; then cat {log}; else cat {log}; "
                    f"grep -q ERR_PNPM_IGNORED_BUILDS {log} && echo WARN pnpm derleme betiklerini engelledi: {flag} ile "
                    f"bir kez yeniden deneniyor && {install} {flag}; fi)")
-    script = (f"{prep}[ -f node_modules/.rr_linux ] || (rm -rf node_modules && {install} && touch node_modules/.rr_linux)"
+    script = (f"{pre}{prep}[ -f node_modules/.rr_linux ] || (rm -rf node_modules && {install} && touch node_modules/.rr_linux)"
               f" && {run}")
     name = "rr_" + re.sub(r"[^a-z0-9]", "", f"{repo_dir.name}{wd}".lower())[:30] + f"_{port}"
     mount = repo_dir.resolve().as_posix()

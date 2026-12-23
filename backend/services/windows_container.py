@@ -1,0 +1,110 @@
+"""Fix #225+: Windows'a ozgu hatada AYNI kurulum/calistirma komutu ekosistemin resmi Linux imajinda bir kez denenir.
+
+Yol (b): yerel deneme basarisiz olduktan sonra, calisma gunlugundeki imzaya gore TEK ve sinirli konteyner yeniden
+denemesi. Repo sinyaliyle algilama (a) secilmedi: imzalarin cogu (pnpm deposu, `spawn pnpm`, `lsof`, `npm` yok)
+depoda gorunmez, yalniz calisinca gorunur. Ust sinir 1: `run[RETRY_KEY]` ilk planda yazilir, ikinci cagri None doner.
+
+Yalniz Windows'ta (`os.name == "nt"`) ve Docker varken calisir; baska her yerde ve imza yoksa `plan_retry` None doner
+ve yerel yol birebir eskisi gibi kalir. Sistem programi kurulmaz; arac kurulumu yalniz konteynerin icinde (apt-get).
+Repoya ozel deger yoktur; ailelerin hepsi genel bir desenle taninir.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+RETRY_KEY = "container_retry"
+TAIL_LINES = 150
+
+# Konteynerin icinde kurulabilen araclar -> apt paketleri (yalniz konteyner icinde; yerel sistem degismez).
+APT_PACKAGES = {
+    "lsof": "lsof", "fuser": "psmisc", "netstat": "net-tools", "ss": "iproute2", "rsync": "rsync",
+    "zip": "zip", "unzip": "unzip", "make": "make", "msgfmt": "gettext", "npm": "nodejs npm", "npx": "nodejs npm",
+    "node": "nodejs",
+}
+_PM = ("pnpm", "npm", "yarn", "npx", "bun")
+
+
+@dataclass(frozen=True)
+class Signature:
+    family: str   # "pnpm_store" | ...
+    fix: str      # "#225" | ...
+    tool: str = ""  # imzadan okunan arac adi (yalniz izin listesindeki degerler)
+
+
+_PNPM_STORE = re.compile(r"ERR_PNPM_ENOENT[^\n]*[A-Za-z]:\\")
+
+
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
+def windows_signature(lines) -> Signature | None:
+    """Calisma gunlugunun son satirlarindan Windows'a ozgu imzayi okur; yoksa None. Saf ve deterministik."""
+    text = "\n".join(str(x) for x in list(lines or [])[-TAIL_LINES:])
+    if _PNPM_STORE.search(text):
+        return Signature("pnpm_store", "#225")
+    return None
+
+
+def _strip_env(cmd: str) -> str:
+    return re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+", "", (cmd or "").strip())
+
+
+def _first(cmd: str | None) -> str:
+    parts = _strip_env(cmd or "").split()
+    return parts[0].lower() if parts else ""
+
+
+def _is_node_service(svc: dict) -> bool:
+    return _first(svc.get("install_command")) in _PM or _first(svc.get("run_command")) in _PM
+
+
+def _apt_prefix(tool: str, extra: tuple = ()) -> str:
+    pkgs = " ".join(dict.fromkeys([*([APT_PACKAGES[tool]] if tool in APT_PACKAGES else []), *extra]))
+    if not pkgs:
+        return ""
+    return (f"(apt-get update && apt-get install -y --no-install-recommends {pkgs} || "
+            f"echo 'UYARI: apt ile arac kurulamadi, devam ediliyor'); ")
+
+
+def _node_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
+    from backend.services import node_pm
+    wd = node_pm._container_workdir(svc.get("working_dir"))
+    pkg_dir = (repo_dir / wd).resolve() if wd else repo_dir.resolve()
+    major = node_pm.declared_node_major(pkg_dir) or node_pm.native_node_major()
+    if major is None or not node_pm.docker_node_tag_exists(node_pm.node_image_tag(pkg_dir, major)):
+        return None
+    pm = _first(svc.get("install_command")) if _first(svc.get("install_command")) in _PM else _first(svc.get("run_command"))
+    pre = "npm i -g bun; " if pm == "bun" else ""
+    pre += _apt_prefix(sig.tool) if sig.tool else ""
+    return node_pm.containerize_node_service(svc, repo_dir, major, pre=pre)
+
+
+def container_service(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
+    """Ayni kurulum/calistirma komutunun resmi Linux imajinda kosan hali; uygulanamazsa None."""
+    if not svc.get("run_command") or str(svc.get("framework", "")).endswith("_docker"):
+        return None
+    if _first(svc.get("run_command")) == "docker" or _first(svc.get("install_command")) == "docker":
+        return None
+    if _is_node_service(svc):
+        return _node_container(svc, repo_dir, sig)
+    return None
+
+
+def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> tuple[dict, Signature] | None:
+    """Tek yeniden deneme karari. Kosullar: Windows + Docker + bu kosuda henuz denenmemis + taninan imza + uygulanabilir
+    konteyner. Donerse `run[RETRY_KEY]` yazilir (ust sinir 1); donmezse hicbir sey degismez."""
+    if run.get(RETRY_KEY) or not _is_windows() or not shutil.which("docker"):
+        return None
+    sig = windows_signature(lines)
+    if sig is None:
+        return None
+    out = container_service(svc, repo_dir, sig)
+    if out is None:
+        return None
+    run[RETRY_KEY] = sig.family
+    return out, sig
