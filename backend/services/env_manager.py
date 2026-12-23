@@ -687,6 +687,18 @@ class EnvManager:
                 log_cb("[RETRY] pnpm deposundan dosya alinamadi (ENOENT/failed to import): ayni kurulum komutu bir kez "
                        "yeniden deneniyor (bayrak eklenmez, repo dosyalarina yazilmaz).")
             return list(tokens)
+        if head == "yarn" and (len(tokens) == 1 or tokens[1].lower() in ("install", "i")):
+            # Fix #313: yarn v1 bir ALT bagimliligin `engines.node` araligini yerel Node'a karsi denetler; repo kendi
+            # Node'unu bildirmediginde (ApiVault: nypm@0.2.0 `^14..^19`, yerel 24) kurulum bu yuzden dusuyordu.
+            # Tek, sinirli yeniden deneme: `--ignore-engines` yalniz bu kurulumda; repo dosyalarina yazilmaz.
+            if re.search(r'The engine "node" is incompatible with this module', output):
+                if "--ignore-engines" in tokens:
+                    return None
+                if log_cb:
+                    log_cb("[RETRY] yarn bir bagimliligin engines.node araligini reddetti: `--ignore-engines` ile bir kez "
+                           "yeniden deneniyor (repo dosyalarina yazilmaz). Uygulama sonradan o paketin Node surumu "
+                           "yuzunden dusurse sorunun kaynagi budur.")
+                return list(tokens) + ["--ignore-engines"]
         if head == "npm" and len(tokens) >= 2 and tokens[1].lower() in ("install", "i"):
             if re.search(r"ERESOLVE|Could not resolve dependency|conflicting peer dependency", output):
                 if "--legacy-peer-deps" in tokens or "--force" in tokens or self._npmrc_has_legacy_peer_deps(repo_dir):
