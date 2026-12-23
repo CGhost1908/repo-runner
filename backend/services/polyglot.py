@@ -2388,6 +2388,34 @@ def _go_library_reason(repo_dir: Path) -> Optional[str]:
     return "Fix #118: örnek/test klasörleri dışında `package main` yok → Go kütüphanesi/SDK (çalıştırılacak sunucu yok)"
 
 
+_GRADLE_SERVES_RE = re.compile(
+    r"""(?:id\s*\(?\s*['"](?:application|war)['"]|apply\s+plugin\s*:\s*['"](?:application|war)['"]"""
+    r"""|\bapplication\s*\{|org\.springframework\.boot|spring-boot-starter-web|io\.quarkus|io\.micronaut\.application"""
+    r"""|org\.gretty|bmuschko\.tomcat|io\.ktor|ktor-server|springBoot|spring-boot)""", re.I)
+
+
+def _gradle_library_reason(repo_dir: Path) -> Optional[str]:
+    """Fix #242: Gradle'da application/war/Spring Boot/Quarkus/Micronaut/Ktor eklentisi hicbir build dosyasinda (kok, alt
+    projeler, gradle/*.toml) yoksa `./gradlew run` calistirilacak bir sunucu yoktur: kutuphane (joke/spring-factory:
+    java-library + java-platform alt projeleri). Android Fix'i once `_plan`'da elenir."""
+    files = [p for p in (repo_dir / "build.gradle", repo_dir / "build.gradle.kts") if p.is_file()]
+    if not files:
+        return None
+    for pat in ("*/build.gradle", "*/build.gradle.kts", "*/*/build.gradle", "*/*/build.gradle.kts",
+                "gradle/*.toml", "buildSrc/**/*.gradle", "buildSrc/**/*.kts"):
+        files.extend(sorted(repo_dir.glob(pat))[:40])
+    for f in files[:120]:
+        if any(part in REPO_SKIP_DIRS for part in f.relative_to(repo_dir).parts):
+            continue
+        try:
+            if _GRADLE_SERVES_RE.search(read_text_any(f)[:200_000]):
+                return None
+        except OSError:
+            return None
+    return ("library: Gradle'da application/war/Spring Boot/Quarkus/Micronaut/Ktor eklentisi yok (kök ve alt projeler); "
+            "`gradlew run` çalıştırılacak sunucu yok — Fix #242")
+
+
 def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: list) -> Optional[StackInfo]:
     plan = _plan(repo_dir, port)
     has_dockerfile = (repo_dir / "Dockerfile").exists()
@@ -2406,9 +2434,10 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         return None
 
     # Fix #240: EXPOSE'suz, sunucu komutsuz Dockerfile (yalniz test/derleme asamalari) kutuphane kararini engellemez
-    if plan and plan["framework"] in ("go", "rust", "ruby_rack", "ruby_rails") and not dockerfile_serves(repo_dir):
+    if plan and plan["framework"] in ("go", "rust", "ruby_rack", "ruby_rails", "java_gradle") and not dockerfile_serves(repo_dir):
         lib_reason = {"go": _go_library_reason, "rust": _rust_library_reason,
-                      "ruby_rack": _ruby_gem_library_reason, "ruby_rails": _ruby_gem_library_reason}[plan["framework"]](repo_dir)
+                      "ruby_rack": _ruby_gem_library_reason, "ruby_rails": _ruby_gem_library_reason,
+                      "java_gradle": _gradle_library_reason}[plan["framework"]](repo_dir)
         if lib_reason:
             return StackInfo(
                 framework="library", is_standard=True, install_command=None, run_command=None,
