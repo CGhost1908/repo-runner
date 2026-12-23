@@ -168,9 +168,44 @@ def is_test_only_profile(svc: dict) -> bool:
     return isinstance(profiles, list) and bool(profiles) and all(str(p).lower() in _TEST_PROFILES for p in profiles)
 
 
+# Fix #282: a project may keep its only compose file outside the root (deploy/compose.dev.yml, docker/dev.yml ...). Reason:
+# the root scan found nothing, so the database the app's .env.example points at was never started. Rule (only when the
+# root has NO compose file): exactly ONE file whose name contains "dev" in a conventional deploy directory, and it defines
+# a postgres/mysql/redis service -> it is read like a root compose file. Several candidates -> behaviour stays unchanged.
+DEV_COMPOSE_DIRS = ("deploy", "docker", "deployment")
+_DEV_DB_KEYWORDS = ("postgres", "mysql", "mariadb", "redis")
+
+
+def dev_compose(repo_dir: Path) -> Optional[Path]:
+    """The single, unambiguous non-root dev compose file defining a postgres/mysql/redis service, else None."""
+    if any((repo_dir / f).exists() for f in COMPOSE_FILES):
+        return None
+    found = []
+    for d in DEV_COMPOSE_DIRS:
+        folder = repo_dir / d
+        if folder.is_dir():
+            found += [f for f in folder.iterdir()
+                      if f.is_file() and f.suffix.lower() in (".yml", ".yaml") and "dev" in f.name.lower()]
+    if len(found) != 1:
+        return None
+    try:
+        data = yaml.safe_load(found[0].read_text(encoding="utf-8", errors="ignore")) or {}
+    except yaml.YAMLError:
+        return None
+    services = data.get("services") if isinstance(data, dict) else None
+    if not isinstance(services, dict):
+        return None
+    for svc in services.values():
+        if isinstance(svc, dict) and isinstance(svc.get("image"), str):
+            base = _image_base(svc["image"])
+            if any(k in base for k in _DEV_DB_KEYWORDS) and _is_infra_image(base):
+                return found[0]
+    return None
+
+
 def _compose_services(repo_dir: Path) -> list[tuple[str, dict, str]]:
     """Return (service_name, service_dict, image_base) from the first compose file, or [] on missing/invalid YAML."""
-    compose = next((repo_dir / f for f in COMPOSE_FILES if (repo_dir / f).exists()), None)
+    compose = next((repo_dir / f for f in COMPOSE_FILES if (repo_dir / f).exists()), None) or dev_compose(repo_dir)
     if not compose:
         return []
     try:
@@ -213,7 +248,7 @@ def infra_services(repo_dir: Path) -> list[dict]:
         env = [r for e in env if (r := resolve_vars(str(e), variables)) is not None]  # Fix #235; unresolved ${VAR} dropped
         env = _follow_config_root_password(repo_dir, image_base, env, compose_app_env(repo_dir))  # Fix #272
         auth_defaults = _default_auth_env(image_base, env)  # after the ${ filter: a dropped ${PASS} counts as unset
-        out.append({
+        entry = {
             "name": name,
             "image": official_image(svc, image_base),  # Fix #234
             "env": env + auth_defaults,
@@ -221,12 +256,43 @@ def infra_services(repo_dir: Path) -> list[dict]:
             "command": cmd if isinstance(cmd, list) else (cmd.split() if isinstance(cmd, str) else []),
             "ports": [h for h, _ in port_pairs],  # host side (kept for callers that only need host ports)
             "port_pairs": port_pairs,              # (host, container): container side is where the service listens
-        })
+        }
+        if dev_compose(repo_dir) and (url := _dev_database_url(repo_dir, image_base, env, port_pairs)):  # Fix #282
+            entry["app_env"] = {"DATABASE_URL": url}
+        out.append(entry)
     if not any("postgres" in s["image"] or "postgis" in s["image"] for s in out):  # Fix #252
         from backend.services import rails_pg_sidecar
         if pg := rails_pg_sidecar.service(repo_dir):
             out.append(pg)
     return out
+
+
+_DB_SCHEMES = {"postgres": ("postgres", "postgresql"), "mysql": ("mysql", "mysql2"), "mariadb": ("mysql", "mysql2")}
+_DB_USER_KEYS = {"postgres": ("POSTGRES_USER", "POSTGRES_PASSWORD"), "mysql": ("MYSQL_USER", "MYSQL_PASSWORD"),
+                 "mariadb": ("MARIADB_USER", "MARIADB_PASSWORD")}
+
+
+def _dev_database_url(repo_dir: Path, image_base: str, env: list[str], port_pairs: list[tuple[int, int]]) -> Optional[str]:
+    """Fix #282: .env.example DATABASE_URL with host/port moved to the pod's service (127.0.0.1:<container port>).
+
+    User and password come only from the compose service's own (local, disposable) env; without them the URL's own
+    credentials stay. Nothing is invented; None when there is no matching URL or port."""
+    kind = next((k for k in _DB_SCHEMES if k in image_base), None)
+    url = read_dotenv(repo_dir / ".env.example").get("DATABASE_URL")
+    if not kind or not url or not port_pairs:
+        return None
+    m = re.fullmatch(r"([A-Za-z][\w+.-]*)://(?:([^:@/]*)(?::([^@/]*))?@)?(?:\[[^\]]*\]|[^:/?#]*)(?::\d+)?(.*)", url)
+    if not m or m.group(1).lower() not in _DB_SCHEMES[kind]:
+        return None
+    given = dict(e.split("=", 1) for e in env if "=" in e)
+    ukey, pkey = _DB_USER_KEYS[kind]
+    user, password = given.get(ukey) or m.group(2), given.get(pkey) or m.group(3)
+    if kind == "postgres" and not given.get(ukey) and not m.group(2):
+        user = "postgres"
+    creds = ""
+    if user:
+        creds = user + (f":{password}" if password else "") + "@"
+    return f"{m.group(1)}://{creds}{LOOPBACK}:{port_pairs[0][1]}{m.group(4)}"
 
 
 # Fix #272: some apps read their database login from a config FILE that wins over environment variables (liaotxcn/Weave:
