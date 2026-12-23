@@ -1548,6 +1548,31 @@ def _rails_server_db_prepare(repo_dir: Path) -> bool:
 RAILS_SERVER_DB_PREPARE = "(bundle exec rails db:prepare || echo 'UYARI: db:prepare basarisiz, sunucu yine de baslatiliyor')"
 
 
+_LARAVEL_SERVER_DB = re.compile(r"^DB_CONNECTION=['\"]?(mysql|mariadb|pgsql)['\"]?\s*$", re.MULTILINE)
+
+
+def _laravel_prepare(repo_dir: Path) -> list[str]:
+    """Fix #239: Laravel icin sunucudan once bir kez hazirlik komutlari (sirali kabuk adimlari).
+
+    OpenDominion: .env.example'da APP_KEY bos ve veritabani (mariadb, compose'ta) bos oldugu icin her istek HTTP 500.
+    - APP_KEY bossa `key:generate --force`; var olan anahtar korunur (grep korumasi), .env yoksa .env.example kopyalanir.
+    - DB_CONNECTION mysql/mariadb/pgsql ve compose yan servis kuruyorsa `migrate --force`; basarisizlik yalniz uyarir."""
+    from backend.services import sidecars
+    env_file, template = repo_dir / ".env", repo_dir / ".env.example"
+    source = env_file if env_file.is_file() else template
+    if not source.is_file():
+        return []
+    text = read_text_any(source)
+    steps: list[str] = []
+    if re.search(r"^APP_KEY=\s*$", text, re.MULTILINE):
+        if not env_file.is_file():
+            steps.append("([ -f .env ] || cp .env.example .env)")
+        steps.append("(grep -Eq '^APP_KEY=.+' .env || php artisan key:generate --force)")
+    if _LARAVEL_SERVER_DB.search(text) and sidecars.infra_services(repo_dir):
+        steps.append("(php artisan migrate --force || echo 'UYARI: migrate basarisiz, sunucu yine de baslatiliyor')")
+    return steps
+
+
 def _jekyll_theme(repo_dir: Path, gemfile: str) -> bool:
     """Fix #133: Jekyll temasi Jekyll'i Gemfile'da degil gemspec'te bildirir (ItsPatrq/minimal-music-project:
     Gemfile = 'gemspec' + jekyll-* eklentileri). _config.yml varken gemspec Jekyll'e bagimliysa ya da Gemfile
@@ -1967,7 +1992,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         return hugo
     if has("composer.json") or has("index.php"):
         if has("artisan"):
-            run = f"php artisan serve --host=0.0.0.0 --port={port}"
+            run = " && ".join([*_laravel_prepare(repo_dir), f"php artisan serve --host=0.0.0.0 --port={port}"])  # Fix #239
         else:
             docroot = "public" if (repo_dir / "public").is_dir() else "."
             run = f"php -S 0.0.0.0:{port} -t {docroot}"
