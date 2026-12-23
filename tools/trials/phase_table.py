@@ -193,6 +193,14 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#294", "8dabde8", ["vol1ura/Sat_9am_5km"]),
     # #295 (Madde 10l): config dosyasindaki go-sql-driver DSN `root:PASS@tcp(local:3306)/db` (mysql/database/db.dsn, configs/config.yaml dahil) MySQL yan servisinin root parolasini belirler; bos parola = MYSQL_ALLOW_EMPTY_PASSWORD (sidecars.config_root_login). Baska kullanici, uzak host/port compose parolasini korur. moneygun (Rails 8 coklu-DB) icin kod gerekmedi: #252 yolu yeterli, test b5f19e1.
     ("#295", "46c019b", ["hhandhuan/ku-bbs"]),
+    # #296 (Madde 10m): `php artisan serve` birakmaya .env varken izinli olmayan ortam degiskenlerini temizler; docker komutu `serve --no-reload` kullanir (`serve --help` listeliyorsa), -e LOG_CHANNEL/CACHE_STORE istek surecine ulasir. Ana makine komutu ayni.
+    ("#296", "b0e19ba", ["statamic/statamic", "reviactyl/panel"]),
+    # #297 (Madde 10m): APP_KEY dosyada bossa `key:generate --force` calisma zamani grep korumasi olmadan eklenir; dolu anahtar adimi hic eklemez, anahtar uydurulmaz. Kok neden: MissingAppKeyException (statamic, panel).
+    ("#297", "4dde2e7", ["statamic/statamic", "reviactyl/panel"]),
+    # #298 (Madde 10m): Java build dosyasi siniri (400) asiliyorsa kokten en yakin dosyalar once taranir (polyglot._java_version); alfabetik derin alt modul src/pom.xml'i tuketiyordu.
+    ("#298", "25f9ca8", ["geoserver/geoserver-cloud"]),
+    # #299 (Madde 10m): sabitlenmemis pip yedeginde dagitima bagli paketler (python-apt, dbus-python, distro-info, pygobject...) atlanir; Ubuntu `pip freeze` requirements.txt'si derlemede takiliyordu.
+    ("#299", "6c868ad", ["exa-studio/ApiVault"]),
 ]
 
 
