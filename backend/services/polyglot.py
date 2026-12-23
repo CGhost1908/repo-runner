@@ -2371,7 +2371,11 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         target_bins = [m_bin.group(1)] if m_bin else binary_names(repo_dir)
         extra, readme_note = readme_cli_plan(repo_dir, target_bins, port)
         run = cargo_cmd + (f" -- {extra}" if extra else "")
-        return dict(framework="rust", tool="cargo", image="rust:1", install="cargo build", run=run,
+        # Fix #314: `cargo run -p X` ozellik birlesimi `cargo build` (tum calisma alani) ile ayri oldugundan bagimliliklari ikinci
+        # kez derler (rim-server: 10 dk derleme, sonra ~270 kutu yeniden; sunucu limitten once baslamadi). Ayni -p/--bin ile derle.
+        m_pkg = re.search(r"\s-p\s+(\S+)", cargo_cmd)
+        build = "cargo build" + (f" -p {m_pkg.group(1)}" + (f" --bin {m_bin.group(1)}" if m_bin else "") if m_pkg else "")
+        return dict(framework="rust", tool="cargo", image="rust:1", install=build, run=run,
                     readme_note=readme_note, **_health(extra))
     if has("go.mod"):
         hugo = _hugo_plan(repo_dir, port, with_gomod=True)  # Fix #151: Hugo siteleri/temalari go.mod tasiyabilir
