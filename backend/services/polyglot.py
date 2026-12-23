@@ -1845,6 +1845,23 @@ def laravel_log_env(repo_dir: Path) -> tuple[str, ...]:
     return ("LOG_CHANNEL=stderr",)
 
 
+_LARAVEL_SERVE_TAIL = re.compile(r"(php artisan serve --host=0\.0\.0\.0 --port=\d+)\s*$")
+
+
+def laravel_serve_keep_env(run: str) -> str:
+    """Fix #296: `php artisan serve` forwards only a few variables to the PHP server it spawns when a .env exists
+    (ServeCommand drops every other $_ENV entry so .env edits can reload), so `docker run -e LOG_CHANNEL=stderr`
+    (Fix #274), CACHE_STORE (#285) and sidecar DB settings never reached the request handler: statamic/statamic and
+    reviactyl/panel kept writing storage/logs/laravel.log. `--no-reload` passes the whole environment through; it exists
+    since Laravel 8, so it is added only when `serve --help` lists it, else the command is unchanged."""
+    m = _LARAVEL_SERVE_TAIL.search(run)
+    if not m:
+        return run
+    serve = m.group(1)
+    guard = "php artisan serve --help 2>/dev/null | grep -q -e --no-reload"
+    return f"{run[:m.start()]}(if {guard}; then {serve} --no-reload; else {serve}; fi)"
+
+
 _LARAVEL_CACHE_DB = re.compile(r"^CACHE_(?:STORE|DRIVER)=['\"]?database['\"]?\s*(?:#.*)?$", re.MULTILINE)
 _LARAVEL_CACHE_TABLE = re.compile(r"""Schema::create\(\s*['"]cache['"]""")
 _SKIP_MIGRATION_DIRS = frozenset({"vendor", "node_modules", ".git"})
@@ -2914,7 +2931,10 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
                 if fe_pre:
                     docker_pre = f"{docker_pre}; {fe_pre}"
                     found_markers = list(found_markers) + [rust_embed.FRONTEND_NOTE]
-        run = _containerize(repo_dir, port, plan["image"], plan["install"], plan.get("docker_run") or plan["run"], extra_env,
+        docker_run = plan.get("docker_run") or plan["run"]
+        if plan["framework"] == "php" and "artisan serve" in docker_run:  # Fix #296
+            docker_run = laravel_serve_keep_env(docker_run)
+        run = _containerize(repo_dir, port, plan["image"], plan["install"], docker_run, extra_env,
                             app_port=plan.get("health_port"), pre=docker_pre,
                             volumes=tuple(plan.get("volumes") or ()),  # Fix #150
                             loopback_publish=bool(bind_env))
