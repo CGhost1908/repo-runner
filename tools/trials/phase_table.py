@@ -39,7 +39,7 @@ if str(ROOT) not in sys.path:
 
 from tools.trials import report  # noqa: E402
 from tools.trials import classify as classify_now  # noqa: E402
-from tools.trials.classify import superclass  # noqa: E402
+from tools.trials.loop import counted_superclass  # noqa: E402
 from tools.trials.loop import stage_of  # noqa: E402
 
 DATA = ROOT / "docs" / "trial-runs"
@@ -101,8 +101,6 @@ def load_classifier(source: str) -> types.ModuleType:
 def last_by_repo(text: str, classifier: types.ModuleType) -> dict[str, dict]:
     """results.jsonl metninin her repo icin son kaydi; basarisizlar verilen siniflandiriciyla siniflanir."""
     last: dict[str, dict] = {}
-    start_sub = set(getattr(classifier, "START_SUBCLASSES", ()))
-    generic = {"install_other", "no_health_response", "start_other", "start_unknown"} | start_sub
     for line in text.splitlines():
         try:
             r = json.loads(line)
@@ -113,10 +111,8 @@ def last_by_repo(text: str, classifier: types.ModuleType) -> dict[str, dict]:
             continue
         if r.get("verdict") == "fail" and r.get("log_tail") is not None:
             r["stage"] = stage_of(r.get("statuses") or [], bool(r.get("timed_out")), r["log_tail"])
-            cls = classifier.classify_log(r["log_tail"], r["stage"])
-            if r.get("timed_out") and cls in generic:
-                cls = f"timeout_{r['stage']}"
-            r["class"] = cls
+            # Fix #213: ham sinif korunur; sure asimi kaydin `timed_out`/`timeout_reason` alanlarinda kalir
+            r["class"] = classifier.classify_log(r["log_tail"], r["stage"])
         last[r["repo"].lower()] = r
     return last
 
@@ -132,7 +128,8 @@ def phase_start_set(base: str, classify_ref: str) -> dict[str, tuple[dict, dict]
     old = last_by_repo(text, classifier)
     cur = last_by_repo(text, classify_now)
     return {k: (r, cur[k]) for k, r in old.items()
-            if r.get("verdict") == "fail" and classifier.superclass(r.get("class")) == "arac_siniri"}
+            if r.get("verdict") == "fail" and counted_superclass(
+                r, classifier.superclass, getattr(classifier, "START_SUBCLASSES", ())) == "arac_siniri"}
 
 
 def read_queue(path: Path) -> list[str]:
@@ -172,7 +169,7 @@ def classify_repo(key: str, base_rec: dict, now_rec: Optional[dict], queue: list
             return "çözüldü", ""
         if now_rec["verdict"] == "out_of_scope":
             return "kapsam dışına alındı", ""
-    human = now_rec is not None and now_rec["verdict"] == "fail" and superclass(now_rec.get("class")) == "insan_girdisi"
+    human = now_rec is not None and now_rec["verdict"] == "fail" and counted_superclass(now_rec) == "insan_girdisi"
     if human:
         return "insan girdisi", ""
     if key in leftovers:
@@ -207,7 +204,7 @@ def closing_category(key: str, base_rec: dict, now_rec: Optional[dict], queue: l
     if (last["verdict"] == "out_of_scope" or last.get("framework") in OUT_OF_SCOPE_FRAMEWORKS
             or last.get("class") in OUT_OF_SCOPE_CLASSES):
         return "kapsam dışına alındı"
-    if last["verdict"] == "fail" and superclass(last.get("class")) == "insan_girdisi":
+    if last["verdict"] == "fail" and counted_superclass(last) == "insan_girdisi":
         return "insan girdisi"
     if key in leftovers:
         return "leftovers"
@@ -222,7 +219,7 @@ def human_rate(recs: list[dict]) -> dict:
     """report.render ile ayni insansiz oran formulu (summary/pct/superclass)."""
     s = report.summary(recs)
     last = report.latest(recs)
-    human = {k for k, r in last.items() if r["verdict"] == "fail" and superclass(r.get("class")) == "insan_girdisi"}
+    human = {k for k, r in last.items() if r["verdict"] == "fail" and counted_superclass(r) == "insan_girdisi"}
     auto = s["tried"] - len(human)
     return {"success": s["success"], "tried": s["tried"], "human": len(human), "auto": auto,
             "pct": report.pct(s["success"], auto)}

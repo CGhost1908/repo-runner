@@ -166,10 +166,27 @@ def stage_of(statuses: list[str], timed_out: bool, logs: Optional[list[str]] = N
 
 
 def failure_class(logs: list[str], stage: str, timed_out: bool) -> str:
-    cls = classify_log(logs, stage)
-    if timed_out and cls in ("install_other", "start_other", "no_health_response"):
-        return f"timeout_{stage}"
-    return cls
+    """Ham hata sinifi. Fix #213: sure asimi sinifi ezmez (eskiden timeout_<asama> ham sinifin yerine yazilirdi);
+    sure asimi `timed_out` + `timeout_reason` (Fix #211) alanlarinda ayri tutulur. `timed_out` imza uyumu icindir."""
+    return classify_log(logs, stage)
+
+
+# Fix #213: eskiden bu siniflar zaman asiminda timeout_<asama> olarak ezilir ve ust sinifta arac_siniri sayilirdi.
+# Sinif artik ham kalir; ama oranlarin tanimi degismesin diye zaman asimli ve bu siniflardan biri olan kayit
+# ust sinifta yine arac_siniri sayilir (zaman asimina ugrayan kosunun logundaki "veritabani yok" eslesmesi,
+# insan girdisi gerektigine kanit degildir). Sayiyi iyilestirmek icin degil, olcutu sabit tutmak icindir.
+TIMEOUT_COUNTED_AS_TOOL = ("install_other", "no_health_response", "start_other")
+
+
+def counted_superclass(rec: dict, superclass_fn=None, start_subclasses=None) -> str:
+    """Rapor sayimlarinda kullanilan ust sinif (Fix #213). Ham sinif `rec["class"]` degismez."""
+    from tools.trials.classify import START_SUBCLASSES, superclass
+    sc = (superclass_fn or superclass)
+    cls = rec.get("class")
+    masked = set(TIMEOUT_COUNTED_AS_TOOL) | set(START_SUBCLASSES if start_subclasses is None else start_subclasses)
+    if rec.get("timed_out") and cls in masked:
+        return sc(f"timeout_{rec.get('stage')}")
+    return sc(cls)
 
 
 def done_keys(results_path: Path) -> set[str]:

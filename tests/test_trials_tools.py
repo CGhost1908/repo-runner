@@ -99,7 +99,7 @@ def test_stage_of_and_timeouts():
     assert loop.stage_of(["cloning", "installing", "failed"], False) == "install"
     assert loop.stage_of(["installing", "running"], True) == "health"
     assert loop.stage_of(["installing", "running", "failed"], False) == "start"
-    assert loop.failure_class(["nothing"], "install", True) == "timeout_install"
+    assert loop.failure_class(["nothing"], "install", True) == "install_other"  # Fix #213: ham sinif korunur
     assert loop.failure_class(["EADDRINUSE"], "start", True) == "port_in_use"
 
 

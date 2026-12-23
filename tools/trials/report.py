@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.trials.classify import START_SUBCLASSES, classify_log, superclass  # noqa: E402
-from tools.trials.loop import stage_of  # noqa: E402
+from tools.trials.classify import classify_log  # noqa: E402
+from tools.trials.loop import counted_superclass, stage_of  # noqa: E402
 
 DATA = ROOT / "docs" / "trial-runs"
 
@@ -38,10 +38,9 @@ def load(path: Path) -> list[dict]:
     for r in recs:
         if r.get("verdict") == "fail" and r.get("log_tail") is not None:
             r["stage"] = stage_of(r.get("statuses") or [], bool(r.get("timed_out")), r["log_tail"])
-            cls = classify_log(r["log_tail"], r.get("stage"))
-            if r.get("timed_out") and cls in ("install_other", "no_health_response", *START_SUBCLASSES):
-                cls = f"timeout_{r.get('stage')}"
-            r["class"] = cls
+            # Fix #213: ham sinif korunur (eskiden timed_out kayitlar timeout_<asama> olarak ezilirdi); sure asimi
+            # kaydin `timed_out`/`timeout_reason` alanlarinda kalir ve raporda ayri sutunlarda gorunur.
+            r["class"] = classify_log(r["log_tail"], r.get("stage"))
     return recs
 
 
@@ -89,6 +88,26 @@ def by_key(last: dict[str, dict], key: str) -> list[list]:
     return rows
 
 
+def _reason(r: dict) -> str:
+    return r.get("timeout_reason") or "yok (eski kayıt)"
+
+
+def timeout_cell(rows: list[dict]) -> str:
+    """Bir sinifin zaman asimli denemeleri: 'silent:2, yok (eski kayıt):1'; hic yoksa '-'."""
+    c = Counter(_reason(r) for r in rows if r.get("timed_out"))
+    return ", ".join(f"{k}:{n}" for k, n in c.most_common()) or "-"
+
+
+def timeout_rows(last: dict[str, dict]) -> list[list]:
+    """timeout_reason -> repo sayisi ve o repolarin ham siniflari (iki bilgi de gorunur, biri digerini ezmez)."""
+    by_reason: dict[str, list[dict]] = defaultdict(list)
+    for r in last.values():
+        if r.get("timed_out"):
+            by_reason[_reason(r)].append(r)
+    return [[k, len(v), ", ".join(f"{c}:{n}" for c, n in Counter(r.get("class") or "-" for r in v).most_common())]
+            for k, v in sorted(by_reason.items(), key=lambda kv: -len(kv[1]))]
+
+
 def render(recs: list[dict]) -> str:
     last = latest(recs)
     init = first(r for r in recs if r.get("source") == "sample")
@@ -99,7 +118,7 @@ def render(recs: list[dict]) -> str:
     fails = [r for r in last.values() if r["verdict"] == "fail"]
     # Insan girdisi (veritabani, anahtar, dis servis) gereken repolar oranlara katilmaz: arac onlari tek basina
     # ayaga kaldiramaz; olcut "insansiz calisabilen repoda ayaga kalkti mi"dir.
-    human = {k for k, r in last.items() if r["verdict"] == "fail" and superclass(r.get("class")) == "insan_girdisi"}
+    human = {k for k, r in last.items() if r["verdict"] == "fail" and counted_superclass(r) == "insan_girdisi"}
     auto_tried = s["tried"] - len(human)
     init_auto = [r for k, r in init.items() if k not in human and r["verdict"] in ("success", "fail")]
     init_auto_ok = sum(1 for r in init_auto if r["verdict"] == "success")
@@ -133,16 +152,16 @@ def render(recs: list[dict]) -> str:
         table(["Framework", "Repo", "Kapsam dışı", "Belirsiz", "Çalıştırıldı", "Başarılı", "Oran"],
               by_key(last, "framework")),
         "## Zaman aşımı nedeni (son durum; Fix #211, eski kayıtlarda alan yok)",
-        table(["timeout_reason", "Repo"], [
-            [k, n] for k, n in Counter(
-                r.get("timeout_reason") or "yok (eski kayıt)" for r in last.values() if r.get("timed_out")
-            ).most_common()]),
+        table(["timeout_reason", "Repo", "Ham sınıflar (Fix #213)"], timeout_rows(last)),
         "## Yıldız aralığına göre",
         table(["Yıldız", "Repo", "Kapsam dışı", "Belirsiz", "Çalıştırıldı", "Başarılı", "Oran"],
               by_key(last, "stars_bin")),
         "## Başarısızlık sınıfları (son durum)",
-        table(["Sınıf", "Repo", "Aşama dağılımı", "Örnekler"], [
+        "Sınıf ham sınıftır (Fix #213): süre aşımı sınıfı ezmez; 'Süre aşımı' sütunu o sınıftaki zaman aşımlı "
+        "denemeleri timeout_reason ile gösterir (eski kayıtta alan yok).",
+        table(["Sınıf", "Repo", "Aşama dağılımı", "Süre aşımı", "Örnekler"], [
             [cls, n, ", ".join(f"{k}:{c}" for k, c in Counter(r.get("stage") for r in fails if r["class"] == cls).items()),
+             timeout_cell([r for r in fails if r["class"] == cls]),
              ", ".join([r["repo"] for r in fails if r["class"] == cls][:4])]
             for cls, n in Counter(r["class"] for r in fails).most_common()
         ]),
@@ -151,8 +170,8 @@ def render(recs: list[dict]) -> str:
         "arac_siniri: kuralla çözülebilir, Repo Runner'ın kontrolünde.",
         table(["Üst sınıf", "Repo", "Sınıflar"], [
             [sup, n, ", ".join(f"{k}:{c}" for k, c in Counter(
-                r["class"] for r in fails if superclass(r["class"]) == sup).most_common())]
-            for sup, n in Counter(superclass(r["class"]) for r in fails).most_common()
+                r["class"] for r in fails if counted_superclass(r) == sup).most_common())]
+            for sup, n in Counter(counted_superclass(r) for r in fails).most_common()
         ]),
         "## Yeniden deneme çiftleri (aşama ilerlemesi)",
         "Seviye: algılama 0, kurulum 1, başlatma 2, sağlık 3, sunucu ayakta ama 5xx 3.5, başarı 4. "
@@ -183,7 +202,7 @@ def level(r: dict) -> Optional[float]:
 
 def _state(r: dict) -> str:
     if r["verdict"] == "fail":
-        return f"fail {r.get('stage')}/{r.get('class')} ({superclass(r.get('class'))})"
+        return f"fail {r.get('stage')}/{r.get('class')} ({counted_superclass(r)})"
     return r["verdict"] if r["verdict"] != "out_of_scope" else f"out_of_scope ({r.get('framework')})"
 
 
