@@ -510,13 +510,21 @@ async def _try_hugo_version_retry(run_id: str, request: RunRequest, target_dir: 
            "run_command": stack_info.run_command, "port": request.port, "working_dir": wd}
     run = active_runs[run_id]
     plan = await asyncio.to_thread(hugo_retry.plan_retry, run, run.get("logs", []), svc, target_dir)
-    if plan is None:
-        return False
-    out, need = plan
+    if plan is not None:
+        out, need = plan
+        message = f"[RETRY] Hugo modülü en az {need} istiyor (Fix #251): site bir kez uygun Hugo imajında yeniden deneniyor."
+    else:
+        # Fix #310: #251 imzasi yoksa Hugo'nun kaldirdigi/sonradan ekledigi ozellik imzasi (tek sabit tablo) denenir.
+        from backend.services import hugo_removed_feature
+        plan310 = await asyncio.to_thread(hugo_removed_feature.plan_retry, run, run.get("logs", []), svc, target_dir)
+        if plan310 is None:
+            return False
+        out, need, why = plan310
+        message = (f"[RETRY] Hugo sürüm imzası: {why}; site {need} imajında bir kez yeniden deneniyor (Fix #310).")
     if command_risk.gate([out["run_command"]], request.approved_risky):
         run.pop(hugo_retry.RETRY_KEY, None)
         return False
-    log(f"[RETRY] Hugo modülü en az {need} istiyor (Fix #251): site bir kez uygun Hugo imajında yeniden deneniyor.")
+    log(message)
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
