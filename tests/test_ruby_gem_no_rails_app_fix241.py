@@ -48,3 +48,12 @@ def test_real_rails_app_without_gemspec_unchanged(tmp_path):
     assert polyglot._ruby_gem_library_reason(tmp_path) is None
     stack = StackDetector().analyze(tmp_path, 8301)
     assert stack.framework != "library"
+
+
+def test_engine_bin_rails_with_app_path_is_not_library(tmp_path):
+    # seuros/action_mcp (onceki turda basarili): kokte config/application.rb yok ama bin/rails APP_PATH ile test/dummy'yi calistirir
+    _gem(tmp_path, "source 'https://rubygems.org'\ngemspec\ngem 'falcon'\n")
+    _w(tmp_path, "bin/rails", "ENGINE_ROOT = File.expand_path('..', __dir__)\nAPP_PATH = File.expand_path('../test/dummy/config/application', __dir__)\nrequire 'rails/engine/commands'\n")
+    assert polyglot._ruby_gem_library_reason(tmp_path) is None
+    stack = StackDetector().analyze(tmp_path, 8301)
+    assert stack.framework != "library" and "rails server" in (stack.run_command or "")

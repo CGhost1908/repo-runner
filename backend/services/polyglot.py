@@ -853,7 +853,11 @@ def _ruby_gem_library_reason(repo_dir: Path) -> Optional[str]:
         return None
     # Fix #241: bin/rails tek basina Rails uygulamasi kaniti degildir (gem'lerde Bundler binstub'i); uygulama icin
     # config/application.rb de gerekir (Betterment/webvalve: gemspec + bin/rails, config/ yok).
-    rails_app = (repo_dir / "bin" / "rails").exists() and (repo_dir / "config" / "application.rb").exists()
+    binstub = repo_dir / "bin" / "rails"
+    rails_app = binstub.is_file() and ((repo_dir / "config" / "application.rb").exists()
+                                       # motor: bin/rails APP_PATH/ENGINE_ROOT ile test/dummy uygulamasini calistirir
+                                       # (seuros/action_mcp: onceki turda basarili)
+                                       or re.search(r"\b(?:APP_PATH|ENGINE_ROOT)\b", read_text_any(binstub)) is not None)
     if (repo_dir / "config.ru").exists() or rails_app or _has_gem(gemfile, "rails"):
         return None
     return "library: Ruby gem (kökte .gemspec, Gemfile 'gemspec', kökte config.ru ve config/application.rb yok) — Fix #142/#241"
