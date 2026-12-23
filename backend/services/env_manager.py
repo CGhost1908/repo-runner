@@ -398,6 +398,20 @@ def provision_tool_config_from_template(repo_root: Path, log_cb=None) -> list[Pa
     return [repo_root / target_name]
 
 
+
+# Fix #299: `pip freeze` from a Linux distro host pins distro-bound packages (python-apt, dbus-python, ...) that have no
+# PyPI release for the pinned version or need system headers to build; in the unpinned fallback they hung or failed.
+_OS_BOUND_REQUIREMENTS = frozenset({
+    "python-apt", "apt-pkg", "distro-info", "unattended-upgrades", "dbus-python", "pygobject", "pycairo",
+    "python-debian", "ubuntu-advantage-tools", "ubuntu-pro-client", "command-not-found", "systemd-python",
+    "language-selector", "ufw", "xkit",
+})
+
+
+def is_os_bound_requirement(name: str) -> bool:
+    """True for distro-only packages the unpinned fallback must not try to build (Fix #299)."""
+    return re.sub(r"[-_.]+", "-", name.strip().split("[")[0]).lower() in _OS_BOUND_REQUIREMENTS
+
 class EnvManager:
     def __init__(self):
         self._active_procs: dict[str, subprocess.Popen] = {}
@@ -825,7 +839,7 @@ class EnvManager:
                     continue
                 # Strip ==, <=, ~=, >= version constraints to fetch compatible pre-built wheel
                 pkg_name = re.split(r"[=~<>!]", clean)[0].strip()
-                if pkg_name:
+                if pkg_name and not is_os_bound_requirement(pkg_name):
                     unpinned_pkgs.append(pkg_name)
 
             if unpinned_pkgs:
