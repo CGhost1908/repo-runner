@@ -55,6 +55,7 @@ class ServiceConfig(BaseModel):
     working_dir: str = "."
     install_command: Optional[str] = None
     run_command: Optional[str] = None
+    build_command: Optional[str] = None  # Fix #339: role="build" servisi: kurulumdan sonra bir kez calisir, sunucu degildir
     port: int = 8000
     enabled: bool = True
     # Sabit portlu platformlar (Backstage): servis portu disindaki portlar, orn. {"backend": 7007}

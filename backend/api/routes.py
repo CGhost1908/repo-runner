@@ -804,6 +804,31 @@ def _single_service_health_timeout(base: float, svc_framework: str) -> float:
     return base
 
 
+def _build_only_services(request: RunRequest, stack_info) -> list[ServiceConfig]:
+    """Fix #339: role="build" servisleri (calistirilmaz, yalniz kurulum + derleme). Istekteki liste varsa o, yoksa algilayici."""
+    src = request.services or [ServiceConfig(**s) for s in (getattr(stack_info, "services", None) or [])]
+    return [s for s in src if s.enabled and s.role == "build" and not s.run_command and s.build_command]
+
+
+async def _run_build_services(run_id: str, builds: list[ServiceConfig], target_dir: Path, request: RunRequest,
+                              log: Callable[[str], None]) -> bool:
+    """Fix #339: her derleme servisi icin `install_command`, sonra `build_command` (servis dizininde). Hata -> FAILED, False."""
+    active_runs[run_id]["status"] = StatusEnum.INSTALLING
+    for svc in builds:
+        svc_dir = recipes.safe_service_dir(target_dir, svc.working_dir) or target_dir
+        for label, cmd in (("Installing", svc.install_command), ("Building", svc.build_command)):
+            if not (cmd and cmd.strip()):
+                continue
+            log(f"--> Step 3 [BUILD]: {label} frontend in '{svc.working_dir or '.'}' (served by the backend): $ {cmd}")
+            ok = await asyncio.to_thread(env_manager.install_dependencies, svc_dir, cmd, log, run_id)
+            if not ok:
+                log(f"[ERROR] Frontend {label.lower()} failed for {svc.name}!")
+                active_runs[run_id]["status"] = StatusEnum.FAILED
+                ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
+                return False
+    return True
+
+
 async def _health_with_port_discovery(
     port: int, run_id: str, timeout: float, log: Callable[[str], None]
 ) -> tuple[bool, int]:
@@ -1094,15 +1119,21 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 log(f"[ERROR] Güvenlik: tarif yolu reddedildi ({s.working_dir}); {s.name} servisi başlatılmadı.")
             _refuse_outside_repo(run_id, refused[0].working_dir, target_dir, request, log)
             return
+        # Fix #339: derleme-yalniz servisler (Vite outDir arka uc paketine derleniyor); sunucu degil, once bir kez calisir
+        build_services = _build_only_services(request, stack_info)
         # Riskli komut kapisi: algilayici/README/tarif kaynakli komutlar da onaysiz calismaz.
         if enabled_services:
             effective = [c for s in enabled_services for c in (s.install_command, s.run_command)]
+            effective += [c for s in build_services for c in (s.install_command, s.build_command)]
         else:
             effective = [stack_info.install_command, stack_info.run_command]
         need = command_risk.gate(effective, request.approved_risky)
         if need:
             active_runs[run_id]["approval"] = {"risks": need["risks"], "fingerprint": need["fingerprint"]}
             _refuse_unsafe_command(run_id, need["message"], target_dir, request, log)
+            return
+
+        if build_services and not await _run_build_services(run_id, build_services, target_dir, request, log):
             return
 
         def _prepare_dotnet_cmd_and_env(

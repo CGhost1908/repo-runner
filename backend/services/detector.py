@@ -683,7 +683,9 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             fe_notes: list = []
             fe_svc = self._frontend_service_entry(self._detect_frontend_subservice(repo_dir, fe_default_port), fe_notes)
             if fe_svc:
-                services.append(fe_svc)
+                from backend.services.vite_backend_outdir import plan_build_service
+                # Fix #339: Vite outDir arka uc paketine derleniyorsa on yuz ayri servis degil, bir kez derlenir
+                services.append(plan_build_service(repo_dir, fe_svc, py_dir) or fe_svc)
             elif fe_notes:  # Fix #158: komutsuz frontend dusurulur, nedeni kullaniciya gorunen notta kalir
                 py_stack.detected_files = list(py_stack.detected_files or []) + fe_notes
 

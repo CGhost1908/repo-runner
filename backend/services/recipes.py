@@ -17,7 +17,7 @@ import httpx
 from backend.services import path_guard
 
 RECIPE_FIELDS = ("framework", "install_command", "run_command", "port", "entrypoint", "is_standard")
-SERVICE_FIELDS = ("id", "role", "name", "framework", "working_dir", "install_command", "run_command", "port", "enabled")
+SERVICE_FIELDS = ("id", "role", "name", "framework", "working_dir", "install_command", "run_command", "build_command", "port", "enabled")
 
 
 class RecipeStoreError(Exception):
@@ -40,7 +40,7 @@ def recipe_commands(recipe: dict) -> list[str]:
     cmds = [recipe.get("install_command"), recipe.get("run_command")]
     for s in recipe.get("services") or []:
         if s.get("enabled", True):
-            cmds += [s.get("install_command"), s.get("run_command")]
+            cmds += [s.get("install_command"), s.get("build_command"), s.get("run_command")]
     return [c for c in cmds if c]
 
 
