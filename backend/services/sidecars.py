@@ -446,6 +446,8 @@ def infra_services(repo_dir: Path) -> list[dict]:
         out.append(mongo)
     from backend.services import env_loopback_sidecar  # Fix #363: compose'suz depoda .env yerel loopback Postgres/Redis bildiriyor
     out.extend(env_loopback_sidecar.services(repo_dir, out))
+    from backend.services import config_loopback_sidecar  # Fix #487: ayni durum, ama adres ayar dosyasinda (configs/config.dev.yaml)
+    out.extend(config_loopback_sidecar.services(repo_dir, out))
     return out
 
 
