@@ -525,7 +525,8 @@ async def _start_sidecars_if_needed(
     explicit_env: Optional[dict] = None,
 ) -> list[str]:
     """Bring up compose-declared databases/caches before the app; containerized apps join their network."""
-    from backend.services import companion_sidecar, compose_native_env, symlink_clone
+    from backend.services import companion_sidecar, compose_native_env, dotenv_override, symlink_clone
+    await asyncio.to_thread(dotenv_override.restore, target_dir, svc_dir)  # Fix #601
     cmd = symlink_clone.rewrite(cmd, target_dir)  # Fix #539: git baglari Windows'ta duz dosya; sinyal yoksa cmd ayni
     infra = sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir)
     if companions:  # Fix #496: the frontend's own backend; a multi-service run already starts it itself
@@ -557,6 +558,9 @@ async def _start_sidecars_if_needed(
             native, {**own_env, **sidecars.compose_app_env(target_dir)}, infra, [*lead, *(explicit_env or {}), *os.environ]))
     if native:
         log("[SIDECAR] yerel uygulama: yan servis adı 127.0.0.1'e çevrildi: " + ", ".join(native))
+    given = {**native, **{k: str(v) for k, v in (explicit_env or {}).items() if k in native}}
+    if pinned := await asyncio.to_thread(dotenv_override.pin, target_dir, svc_dir, given, sidecars.port_overrides(names)):
+        log(f"[SIDECAR] uygulama .env dosyasını süreç ortamının üstüne yazıyor (Fix #601): {', '.join(pinned)} .env içinde güncellendi")
     return [f"{k}={v}" for k, v in native.items()] + cmd
 
 
