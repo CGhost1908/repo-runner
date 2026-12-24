@@ -338,6 +338,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#366", "b111f25", ["cezarykluczynski/stapi"]),
     # #367 (Madde 10ay, 0648cfb + b830e67 koruma): yerel Node uygulamasinda bos `MONGO*_URL=` pod'daki mongo yan servisine baglanir; yoksa uygulama bellek ici mongod'a dusuyordu (Cerea: database.ts:161)
     ("#367", "b830e67", ["paoloviviani/Cerea"]),
+    # #368 (Madde 10ba, 1e0bb64): yerel uygulamada compose uygulama servisinin TUM `environment` anahtarlari (yalniz baglanti olanlar degil) .env/.env.example/`${X:-v}` degerleriyle verilir; healthysync `RuntimeError: API_TOKEN is required.` (os.environ okur); acik/kendi .env degerleri ve ucuncu taraf anahtar adlari ezilmez/verilmez
+    ("#368", "1e0bb64", ["megabyte0x/healthysync"]),
 ]
 
 
