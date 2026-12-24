@@ -269,7 +269,12 @@ def infra_services(repo_dir: Path) -> list[dict]:
         cmd = svc.get("command")
         variables = compose_variables(repo_dir)
         env = [r for e in env if (r := resolve_vars(str(e), variables)) is not None]  # Fix #235; unresolved ${VAR} dropped
-        env = _follow_config_root_password(repo_dir, image_base, env, compose_app_env(repo_dir))  # Fix #272
+        app_env = compose_app_env(repo_dir)
+        env_272 = _follow_config_root_password(repo_dir, image_base, env, app_env)  # Fix #272
+        if env_272 == env:  # Fix #333: only when #272 found no config-file root login
+            env = _follow_repo_dev_login(repo_dir, image_base, name, env, app_env)
+        else:
+            env = env_272
         auth_defaults = _default_auth_env(image_base, env)  # after the ${ filter: a dropped ${PASS} counts as unset
         entry = {
             "name": name,
@@ -402,6 +407,139 @@ def _follow_config_root_password(repo_dir: Path, image_base: str, env: list[str]
     if dbname and not any(str(e).startswith(f"{prefix}_DATABASE=") for e in out):
         out.append(f"{prefix}_DATABASE={dbname}")
     return out
+
+
+# Fix #333: the repo's own local-development settings may name the DB login the app uses (go-eagle/eagle: compose db has
+# MYSQL_ROOT_PASSWORD=root, config/local/database.yaml says root / 123456 / eagle -> "Access denied for user 'root'").
+# Sources, first complete one wins: compose app-service env (what the app container is given), the config files
+# `config/<env>/database.yaml`, then .env.example/.env.sample. Only literal values written in the repo are used, only for a
+# local host (loopback or the DB service's own compose name), only short disposable-looking values; remote hosts,
+# `${VAR}` leftovers, empty passwords and long token-like secrets are ignored. Without a declaration the env is unchanged.
+_DEV_ENV_FILES = (".env.example", ".env.sample", ".env.template")
+_DEV_PREFIX = {"mysql": ("DB", "DATABASE", "MYSQL"), "mariadb": ("DB", "DATABASE", "MARIADB"),
+               "postgres": ("DB", "DATABASE", "POSTGRES", "PG"), "mongo": ("DB", "DATABASE", "MONGO")}
+_DEV_PORT = {"mysql": 3306, "mariadb": 3306, "postgres": 5432, "mongo": 27017}
+_DEV_PREFERRED_DIRS = ("local", "dev", "development")
+_DEV_USER_RE, _DEV_NAME_RE = re.compile(r"[A-Za-z_][\w.-]{0,31}"), re.compile(r"\w{1,64}")
+_DEV_PASS_RE = re.compile(r"[^\s'\"`$\\{}]{1,24}")
+
+
+def _dev_kind(image_base: str) -> Optional[str]:
+    return next((k for k, keys in (("mariadb", ("mariadb",)), ("mysql", ("mysql",)), ("mongo", ("mongo",)),
+                                   ("postgres", ("postgres", "postgis", "pgvector"))) if any(x in image_base for x in keys)), None)
+
+
+def _dev_local_host(host: str, service: str) -> bool:
+    host = host.strip().lower()
+    if host.startswith("["):
+        host = host.strip("[]")
+    elif host.count(":") == 1:
+        host = host.split(":", 1)[0]
+    return host in _LOCAL_HOSTS or host == "0.0.0.0" or host == service.lower()
+
+
+def _dev_login(user, password, name, host, service: str) -> Optional[tuple[str, str, Optional[str]]]:
+    """(user, password, database) when the declared values are literal, local and disposable-looking, else None."""
+    user, password = str(user or "").strip(), str(password if password is not None else "").strip()
+    name = str(name).strip() if name not in (None, "") else None
+    if not _DEV_USER_RE.fullmatch(user) or not _DEV_PASS_RE.fullmatch(password):
+        return None
+    if name is not None and not _DEV_NAME_RE.fullmatch(name):
+        name = None
+    if host not in (None, "") and not _dev_local_host(str(host), service):
+        return None
+    return user, password, name
+
+
+def _dev_env_login(values: dict[str, str], kind: str, service: str) -> Optional[tuple[str, str, Optional[str]]]:
+    def pick(suffixes):
+        for suf in suffixes:
+            for pre in _DEV_PREFIX[kind]:
+                key = f"{pre}_{suf}" if pre != "PG" else f"PG{suf}"
+                if values.get(key):
+                    return values[key]
+        return None
+    port = pick(("PORT",))
+    if port and port != str(_DEV_PORT[kind]):
+        return None
+    return _dev_login(pick(("USER", "USERNAME")), pick(("PASSWORD", "PASS")), pick(("NAME", "DATABASE", "DB")),
+                      pick(("HOST", "ADDR")), service)
+
+
+def _dev_file_login(data, kind: str, service: str, depth: int = 0) -> Optional[tuple[str, str, Optional[str]]]:
+    """A config mapping (or a nested section of one) with username/password[/name/addr] keys, matched case-insensitively."""
+    if not isinstance(data, dict) or depth > 3:
+        return None
+    low = {str(k).lower(): v for k, v in data.items() if not isinstance(v, (dict, list))}
+    if ("username" in low or "user" in low) and "password" in low:
+        driver = str(low.get("driver") or kind).lower()
+        addr = str(low.get("addr") or low.get("host") or "")
+        port = low.get("port") or (addr.rsplit(":", 1)[1] if addr.count(":") == 1 else None)
+        wanted = {"mysql": ("mysql", "mariadb"), "mariadb": ("mysql", "mariadb"), "postgres": ("postgres", "postgresql", "pg"),
+                  "mongo": ("mongo", "mongodb")}[kind]
+        if driver in wanted and (not port or str(port) == str(_DEV_PORT[kind])):
+            return _dev_login(low.get("username") or low.get("user"), low.get("password"),
+                              low.get("name") or low.get("dbname") or low.get("database"), addr, service)
+    for val in data.values():
+        if (found := _dev_file_login(val, kind, service, depth + 1)):
+            return found
+    return None
+
+
+def repo_dev_login(repo_dir: Path, image_base: str, service: str, app_env: dict[str, str]) -> Optional[tuple[str, str, Optional[str]]]:
+    """(user, password, database) the repo's local dev configuration declares for this DB image, else None (Fix #333)."""
+    kind = _dev_kind(image_base)
+    if kind is None:
+        return None
+    if found := _dev_env_login(app_env, kind, service):
+        return None if found[0] == "root" else found  # compose app logging in as root: the compose DB env stays (see #272)
+    files: list[Path] = []
+    for root in ("config", "configs"):
+        base = repo_dir / root
+        if base.is_dir():
+            dirs = sorted((d for d in base.iterdir() if d.is_dir()),
+                          key=lambda d: (d.name not in _DEV_PREFERRED_DIRS, d.name))
+            files += [f for d in [base, *dirs] for ext in ("yaml", "yml") if (f := d / f"database.{ext}").is_file()]
+    for f in files:
+        try:
+            data = yaml.safe_load(f.read_text(encoding="utf-8", errors="ignore"))
+        except (yaml.YAMLError, OSError):
+            continue
+        if found := _dev_file_login(data, kind, service):
+            return found
+    for name in _DEV_ENV_FILES:
+        if found := _dev_env_login(read_dotenv(repo_dir / name), kind, service):
+            return found
+    return None
+
+
+def _follow_repo_dev_login(repo_dir: Path, image_base: str, service: str, env: list[str], app_env: dict[str, str]) -> list[str]:
+    """Sidecar env with the DB user/password/name the repo's dev configuration declares (Fix #333); `env` unchanged if none."""
+    login = repo_dev_login(repo_dir, image_base, service, app_env)
+    kind = _dev_kind(image_base)
+    if login is None or kind is None:
+        return env
+    user, password, dbname = login
+    if kind in ("mysql", "mariadb"):
+        pre = "MARIADB" if kind == "mariadb" else "MYSQL"
+        if user == "root":
+            want = {f"{pre}_ROOT_PASSWORD": password}
+            drop = set(_MARIADB_AUTH_KEYS + _MYSQL_AUTH_KEYS)
+        else:
+            want, drop = {f"{pre}_USER": user, f"{pre}_PASSWORD": password}, set()
+        if dbname:
+            want[f"{pre}_DATABASE"] = dbname
+    elif kind == "postgres":
+        want = {"POSTGRES_USER": user, "POSTGRES_PASSWORD": password, **({"POSTGRES_DB": dbname} if dbname else {})}
+        drop = set()
+    else:
+        want = {"MONGO_INITDB_ROOT_USERNAME": user, "MONGO_INITDB_ROOT_PASSWORD": password,
+                **({"MONGO_INITDB_DATABASE": dbname} if dbname else {})}
+        drop = set()
+    have = {str(e).split("=", 1)[0].strip(): str(e).split("=", 1)[1] for e in env if "=" in str(e)}
+    if all(have.get(k) == v for k, v in want.items()) and not (drop & set(have)):
+        return env
+    return [e for e in env if str(e).split("=", 1)[0].strip() not in set(want) | drop] + [f"{k}={v}" for k, v in want.items()]
 
 
 def _port_pair(entry) -> Optional[tuple[int, int]]:
