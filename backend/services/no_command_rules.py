@@ -96,7 +96,16 @@ def _makefile(repo_dir: Path, port: int, info: StackInfo) -> Optional[StackInfo]
     return with_python_command(info, port, found.run, found.build, note, "generic_python")
 
 
-RULES = (_console_server, _python_entry, _own_dockerfile, _subdir_apps, _makefile)
+def _compose_app(repo_dir: Path, port: int, info: StackInfo) -> Optional[StackInfo]:
+    from backend.services.compose_app import compose_app
+    found = compose_app(repo_dir, port)
+    if not found:
+        return None
+    note = f"Fix #547: uygulamayı compose'un `{found.service}` servisinin kendi Dockerfile'ı başlatıyor"
+    return with_python_command(replace(info, has_dockerfile=True), port, found.run, found.install, note, "dockerfile")
+
+
+RULES = (_console_server, _python_entry, _own_dockerfile, _subdir_apps, _makefile, _compose_app)
 
 
 def apply(repo_dir: Path, port: int, info: StackInfo) -> StackInfo:
