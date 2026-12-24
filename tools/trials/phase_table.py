@@ -482,6 +482,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#642", "5eb787e", ["srtab/daiv"]),
     ("#643", "85bdd52", ["bitmakerla/estela"]),
     ("#645", "aefe59e", ["myccarl/ai-shortVideo-pipeline"]),
+    # Madde 10bh (yeni kurallar): #646 waterline e7d2f80.log:12-15 integration compose mysql + testbench.yaml sqlite; #647 estela 46f1643.log:337-374 DB_PORT=port;
+    # #648 dotnet-pilot e7d2f80.log:54 stdio MCP araci (PackAsTool + Host.CreateApplicationBuilder) kapsam disi CLI sayilmali
+    ("#646", "32baa5c", ["durable-workflow/waterline"]),
+    ("#647", "8fe1a58", ["bitmakerla/estela"]),
+    ("#648", "07dc3b5", ["zdanovichnick/dotnet-pilot"]),
 ]
 
 
