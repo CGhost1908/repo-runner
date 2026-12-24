@@ -292,6 +292,12 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#343", "c54fdc0", ["usetrmnl/kuroshiro"]),
     # #344 (Madde 10ap): `exports` hedefleri kaynak olmayan ve diskte olmayan dosyalarsa `module: src/...` kardes workspace paketinin derleme ihtiyacini gizlemez (Hikarinagi/web: packages/shared dist yok, apm-node TS2307)
     ("#344", "74d686f", ["Hikarinagi/web"]),
+    # #345 (Madde 10aq): yan servis ana makine portu tasininca ayar kaynagindaki `os.getenv("X", "5432")` / `process.env.X || N` / `ENV.fetch("X", N)` ESKI port varsayilani yeni porta baglanir (openstax-cms: pod :52060, Django :5432)
+    ("#345", "3c1cb02", ["openstax/openstax-cms"]),
+    # #346 (Madde 10aq): Laravel `database/schema/<surucu>-schema.sql` dokumu varsa migrate'ten once konteynere mariadb-client/postgresql-client kurulur (RAWeb: `mariadb: not found`, sessions tablosu yok)
+    ("#346", "c6fcbf4", ["RetroAchievements/RAWeb"]),
+    # #347 (Madde 10aq): `npm warn ERESOLVE overriding peer dependency` uyari satirlari npm_peer_conflict sayilmaz (Cerea: kurulum bitti, gercek sinif port_never_opened)
+    ("#347", "d1c3966", ["paoloviviani/Cerea"]),
 ]
 
 
