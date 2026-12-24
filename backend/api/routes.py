@@ -1486,7 +1486,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             # Fix #138: port acilinca basari, surec olunce/izleyici cokunce basarisizlik arka planda kaydedilir
             late_health.start(late_health.watch(
                 active_runs[run_id], run_id, proc, request.port, process_runner.check_health, log,
-                on_healthy=_record_success, on_failed=_late_failed))
+                on_healthy=_record_success, on_failed=_late_failed,
+                discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, run_id)))
 
     except UnsafeShimArgsError as e:
         # Fix #57: Fix #46 reddi (kurulum ya da baslatma) Turkce hata olarak durum kaydina ulasir
