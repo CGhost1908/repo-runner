@@ -508,6 +508,11 @@ class LanguageAnalyzeMixin:
                     flask_entry = existing_flask_target(repo_dir)
                     if flask_entry:
                         found_markers.append(_FLASK_NOTE)
+                if flask_entry is None:  # Fix #473
+                    from backend.services.polyglot import dockerfile_stack
+                    docker_info = dockerfile_stack(repo_dir, port, found_markers)
+                    if docker_info:
+                        return docker_info
                 flask_entry = flask_entry or "app.py"
                 run_cmd = f"flask --app {flask_entry} run --host=0.0.0.0 --port={port}"
                 script_cmd = _flask_script_launch(repo_dir, flask_entry, port)
@@ -528,9 +533,13 @@ class LanguageAnalyzeMixin:
         # Detect Django
         django_entry = self._find_entrypoint(repo_dir, ["manage.py"])
         if django_entry:
-            run_cmd = f"python {django_entry} runserver 0.0.0.0:{port}"
+            from backend.services import flask_manage
+            serve_cmd = flask_manage.serve_command(repo_dir, django_entry, port)
+            if serve_cmd:
+                found_markers.append(flask_manage.NOTE)
+            run_cmd = serve_cmd or f"python {django_entry} runserver 0.0.0.0:{port}"
             return StackInfo(
-                framework="django",
+                framework="flask" if serve_cmd else "django",
                 is_standard=True,
                 install_command=install_cmd,
                 run_command=run_cmd,
@@ -543,11 +552,17 @@ class LanguageAnalyzeMixin:
         pyproject_data = _parse_pyproject_toml(repo_dir)
         if pyproject_data and _has_pyproject_django(pyproject_data):
             script_names = _pyproject_console_scripts(pyproject_data)
+            readme_args, readme_note = None, None
             if script_names:
+                from backend.services.console_script_start import has_start_command
                 from backend.services.readme_args import readme_cli_plan
 
-                script = script_names[0]
                 readme_args, readme_note = readme_cli_plan(repo_dir, script_names, port=port)
+                if not readme_args and not has_start_command(repo_dir, script_names[0]):
+                    found_markers.append(f"Fix #469: {script_names[0]} betiğinin kaynağında `start` komutu yok; uydurulmadı")
+                    script_names = []
+            if script_names:
+                script = script_names[0]
                 run_cmd = f"{script} {readme_args}" if readme_args else f"{script} start"
                 django_install = install_cmd if req_content else "pip install ."
                 fix76_note = (

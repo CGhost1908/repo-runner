@@ -4,6 +4,10 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from backend.services.node_account_need import needs_external_account
+from backend.services.node_nuxt_module import full_build_script, is_turbo_dev_of
+from backend.services.node_tool_missing import missing_script_tool
+from backend.services.node_tsc_emit import dev_target_after_dependency_build, emits_despite_type_errors
 from backend.services.stack_info import (  # noqa: F401
     PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, read_text_any,
 )
@@ -316,6 +320,7 @@ def _with_build_step(pkg_dir: Path, pm: str, run_cmd: Optional[str]) -> Optional
 
 
 _WS_PKG_NAME = re.compile(r"^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$")
+_PUBLISH_RE = re.compile(r"\b(?:publish|git|gh|changeset|np|semantic-release)\b")
 _SOURCE_EXT = (".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte")
 
 
@@ -404,8 +409,18 @@ def _ws_resolves_from_source(data: dict, root: Path, conditions: frozenset) -> b
     return False
 
 
+def _ws_build_script(scripts: dict) -> Optional[str]:
+    """Uye paketin dist'ini ureten betik: `build`, o yoksa `prepack` (Fix #402: pimoludev/ui `@pimolu/themes` yalniz
+    build:default/presets/visuals tasir; ucunu birden `prepack` calistirir). prepack yayim araci cagiriyorsa sayilmaz."""
+    for name in ("build", "prepack"):
+        body = scripts.get(name)
+        if isinstance(body, str) and body.strip() and not (name == "prepack" and _PUBLISH_RE.search(body)):
+            return name
+    return None
+
+
 def _ws_needs_build(pkg: Path, source_conditions: frozenset = frozenset()) -> Optional[bool]:
-    """True: giris diskte yok ve build betigi var; False: gerekmez; None: guvensiz yol."""
+    """True: giris diskte yok ve build (ya da prepack) betigi var; False: gerekmez; None: guvensiz yol."""
     data = _ws_json(pkg)
     if _ws_resolves_from_source(data, pkg.parent.resolve(), source_conditions):
         return False
@@ -424,8 +439,7 @@ def _ws_needs_build(pkg: Path, source_conditions: frozenset = frozenset()) -> Op
             return False
         if not (root / rel).exists():
             missing = True
-    build = scripts.get("build")
-    return bool(missing and isinstance(build, str) and build.strip())
+    return bool(missing and _ws_build_script(scripts))
 
 
 def workspace_protocol_install_root(pkg_dir: Path) -> Optional[tuple[Path, str]]:
@@ -533,18 +547,34 @@ def _with_workspace_builds(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> O
 
     visit(target)
     cmds: list[str] = []
+    rebuilt = tolerant = False
     for name, dep in order:
         need = _ws_needs_build(dep, src_conds)
         if need is None or (need and not _WS_PKG_NAME.match(name)):
             return run_cmd
         if need:
-            cmds.append(_ws_build_cmd(pm, name, _ws_stub_script(dep) or "build"))
+            stub, dep_scripts = _ws_stub_script(dep), _run_scripts(dep)[0]
+            script = stub or _ws_build_script(dep_scripts) or "build"
+            cmd = _ws_build_cmd(pm, name, script)
+            if emits_despite_type_errors(dep.parent, dep_scripts.get(script)):  # Fix #403
+                cmd, tolerant = f"({cmd} || echo WARNING: type errors in {name})", True
+            cmds.append(cmd)
+            full = full_build_script(dep.parent) if stub else None
+            if full:  # Fix #401: exports derlenmis dist/runtime/*.js istiyor, stub yalniz .ts baglar
+                cmds.append(f"({_ws_build_cmd(pm, name, full)} || echo WARNING: {full} failed for {name})")
+                rebuilt = True
     if target != pkg_path:  # Fix #217: kok betigin yonlendirdigi hedef paket kendi derlenmemis giris dosyasini calistiriyor
         own_build = _redirect_target_build(ws_root, pm, scripts, m.group(1), target)
         if own_build:
             cmds.append(own_build)
     if not cmds:
         return run_cmd
+    t_name = _pkg_name(target)
+    if rebuilt and pm == "pnpm" and _WS_PKG_NAME.match(t_name) and is_turbo_dev_of(scripts.get(m.group(1)), t_name) \
+            and isinstance(_run_scripts(target)[0].get("dev"), str):
+        rest = f"pnpm --filter {t_name} run dev"  # Fix #401: turbo `dev:prepare`yi yeniden calistirip stub'a donerdi
+    elif tolerant and pm == "pnpm" and t_name and dev_target_after_dependency_build(scripts, m.group(1)) == t_name:
+        rest = f"pnpm --filter {t_name} run dev{rest[m.end(1):]}"  # Fix #403: kok betik ayni derlemede yine dururdu
     return f"{env.group(0) if env else ''}{' && '.join(cmds)} && {own}{rest}"
 
 
@@ -595,15 +625,19 @@ def workspace_app_package(repo_dir: Path) -> Optional[Path]:
         name = pkg.parent.name.lower()
         if any(h == name or name.startswith(h + "-") or name.endswith("-" + h) for h in _NON_APP_HINTS):
             continue
+        body = next(scripts[k] for k in _RUN_SCRIPTS if k in scripts)
+        if missing_script_tool(pkg, repo_dir, body, _script_tool):  # Fix #400: betigin araci depoda hic kurulmuyor
+            continue
         pref = _APP_DIR_PREF.index(name) if name in _APP_DIR_PREF else len(_APP_DIR_PREF)
         web = 0 if any(d in deps for d in _WEB_DEPS) else 1
-        key = (web, pref, len(pkg.relative_to(repo_dir).parts), pkg.parent.as_posix())
+        account = 1 if needs_external_account(pkg.parent, deps) else 0  # Fix #410/#412: hesap isteyen, esitlikte sona kalir
+        key = (web, pref, account, len(pkg.relative_to(repo_dir).parts), pkg.parent.as_posix())
         if best is None or key < best[0]:
             best = (key, pkg)
     return best[1] if best else None
 
 
-_SUBPKG_SERVER_TOOLS = frozenset({"vite", "next", "nuxt", "nuxi", "astro", "docusaurus"})
+_SUBPKG_SERVER_TOOLS = frozenset({"vite", "next", "nuxt", "nuxi", "astro", "docusaurus", "nest"})  # Fix #400: nest start
 _SUBPKG_KINDS = (("playground", ("playground", "playgrounds")),
                  ("example", ("example", "examples", "demo", "demos", "sandbox")),
                  ("docs", ("docs", "doc")))

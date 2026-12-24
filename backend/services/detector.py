@@ -795,6 +795,10 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             node_no_cmd_note = fe_sub.get("note") or "Fix #158: çalıştırma komutu üretilmedi."
             fe_sub = None
         if fe_sub:
+            from backend.services.sibling_backend import sibling_backend_service
+            be_sub = sibling_backend_service(repo_dir, fe_sub)  # Fix #411
+            if be_sub:
+                found_markers = found_markers + [be_sub["note"]]
             return StackInfo(
                 framework=fe_sub["framework"],
                 is_standard=True,
@@ -802,7 +806,7 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                 run_command=fe_sub["run_command"],
                 has_dockerfile=has_dockerfile,
                 detected_files=found_markers,
-                services=[{**fe_sub, "enabled": True}],
+                services=([be_sub] if be_sub else []) + [{**fe_sub, "enabled": True}],
                 env_vars=detected_env_vars,
                 ai_requirements=detected_ai_reqs
             )

@@ -50,6 +50,7 @@ _PORT_LOCK = threading.Lock()
 _RESERVED_HOST_PORTS: set[int] = set()   # ports handed out to pods of this process that may not listen yet
 _POD_PORT_MAPS: dict[str, dict[int, int]] = {}   # pod name -> {wanted host port: host port actually used}
 _ENV_LOOPBACK_PODS: set[str] = set()             # Fix #363: pods that carry a `.env`-declared loopback Postgres/Redis sidecar
+_POD_NATIVE_MONGO_ENV: dict[str, dict[str, str]] = {}  # Fix #367: pod name -> {MONGO*_URL key: pod-side URI} for a natively-run app
 _PORT_CONFLICT_MARKERS = ("already allocated", "ports are not available", "address already in use")
 POD_START_ATTEMPTS = 3
 
@@ -141,10 +142,10 @@ def compose_env_file_values(repo_dir: Path) -> dict[str, str]:
     if not compose:
         return {}
     try:
-        data = yaml.safe_load(compose.read_text(encoding="utf-8", errors="ignore")) or {}
         root = repo_dir.resolve()
-    except (yaml.YAMLError, OSError):
+    except OSError:
         return {}
+    data = _load_compose(compose, repo_dir)
     services = data.get("services") if isinstance(data, dict) else None
     if not isinstance(services, dict):
         return {}
@@ -333,16 +334,72 @@ def _nested_compose(repo_dir: Path) -> Optional[Path]:
     return found if found.name in COMPOSE_FILES or found.parent == repo_dir else None  # Fix #486: root role file
 
 
+MAX_EXTENDS_DEPTH = 5
+
+
+def _load_compose(path: Path, repo_dir: Path) -> dict:
+    """The compose file with every service's `extends:` merged in; {} when unreadable.
+
+    Fix #464: letsrevel/revel-backend (`postgres: {extends: {service: postgres, file: docker-compose-base.yml}}`) and
+    code4romania/redirectioneaza keep `image:`/`environment:`/`ports:` in a base file. The services had no `image` here, so
+    postgres and redis were never started. Only files inside the repo are followed, cycles end at MAX_EXTENDS_DEPTH."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8", errors="ignore")) or {}
+    except (yaml.YAMLError, OSError):
+        return {}
+    services = data.get("services") if isinstance(data, dict) else None
+    if not isinstance(services, dict):
+        return data if isinstance(data, dict) else {}
+    merged = {n: _extended(n, services, path, repo_dir, 0) if isinstance(s, dict) else s for n, s in services.items()}
+    return {**data, "services": merged}
+
+
+def _env_map(env) -> dict:
+    if isinstance(env, list):
+        return dict(str(e).split("=", 1) if "=" in str(e) else (str(e), None) for e in env)
+    return env if isinstance(env, dict) else {}
+
+
+def _as_list(value) -> list:
+    return value if isinstance(value, list) else [] if value is None else [value]
+
+
+def _extended(name: str, services: dict, path: Path, repo_dir: Path, depth: int) -> dict:
+    svc = services.get(name)
+    if not isinstance(svc, dict):
+        return {}
+    ext = svc.get("extends")
+    if not ext or depth >= MAX_EXTENDS_DEPTH:
+        return svc
+    ext = {"service": ext} if isinstance(ext, str) else ext if isinstance(ext, dict) else {}
+    base_path, base_services = path, services
+    if isinstance(ext.get("file"), str):
+        try:
+            base_path = (path.parent / ext["file"]).resolve()
+            base_path.relative_to(repo_dir.resolve())
+            data = yaml.safe_load(base_path.read_text(encoding="utf-8", errors="ignore")) or {}
+        except (yaml.YAMLError, OSError, ValueError):
+            return svc
+        base_services = data.get("services") if isinstance(data, dict) else None
+    if not isinstance(base_services, dict):
+        return svc
+    base = _extended(str(ext.get("service")), base_services, base_path, repo_dir, depth + 1)
+    own = {k: v for k, v in svc.items() if k != "extends"}
+    out = {**{k: v for k, v in base.items() if k not in ("extends", "profiles", "depends_on")}, **own}
+    if "environment" in base and "environment" in own:
+        out["environment"] = {**_env_map(base["environment"]), **_env_map(own["environment"])}
+    for key in ("ports", "env_file"):
+        if key in base and key in own:
+            out[key] = _as_list(base[key]) + _as_list(own[key])
+    return out
+
+
 def _compose_services(repo_dir: Path) -> list[tuple[str, dict, str]]:
     """Return (service_name, service_dict, image_base) from the first compose file, or [] on missing/invalid YAML."""
     compose = next((repo_dir / f for f in COMPOSE_FILES if (repo_dir / f).exists()), None) or dev_compose(repo_dir)
     if not compose:
         return []
-    try:
-        data = yaml.safe_load(compose.read_text(encoding="utf-8", errors="ignore")) or {}
-    except yaml.YAMLError:
-        return []
-    services = data.get("services")
+    services = _load_compose(compose, repo_dir).get("services")  # Fix #464
     if not isinstance(services, dict):
         return []
     return [
@@ -871,8 +928,21 @@ def _free_host_port(exclude: set[int]) -> int:
     raise RuntimeError("no free loopback port")
 
 
-def has_env_loopback_pod(containers: list[str]) -> bool:
-    return any(c in _ENV_LOOPBACK_PODS for c in containers)
+def empty_mongo_url_env(declared: dict[str, str], containers: list[str]) -> dict[str, str]:
+    """Fix #367: a natively-run Node app whose `.env` leaves `MONGO*_URL=` EMPTY falls back to an in-memory mongod (it
+    downloads a binary and never opens its port in time) while the pod's mongo sidecar sits unused: `app_env` only reaches
+    containerized apps (`join_pod`). Returns the sidecar URI for exactly those empty keys; no pod / no empty key -> {}."""
+    out: dict[str, str] = {}
+    for c in containers:
+        out.update({k: v for k, v in _POD_NATIVE_MONGO_ENV.get(c, {}).items() if declared.get(k) == ""})
+    return {**out, **remap_env(out, port_overrides(containers))} if out else {}
+
+
+def has_native_mongo_pod(containers: list[str]) -> bool:
+    return any(c in _POD_NATIVE_MONGO_ENV for c in containers)
+
+
+def has_env_loopback_pod(containers: list[str]) -> bool:    return any(c in _ENV_LOOPBACK_PODS for c in containers)
 
 
 _PORTLESS = {"postgres": 5432, "postgresql": 5432, "redis": 6379}
@@ -892,6 +962,7 @@ def implicit_port_env(env: dict[str, str], moved: dict[int, int]) -> dict[str, s
 def forget_pod(container: str) -> None:
     """Release the host ports of a pod once it is removed (called when its containers are removed)."""
     _ENV_LOOPBACK_PODS.discard(container)
+    _POD_NATIVE_MONGO_ENV.pop(container, None)
     with _PORT_LOCK:
         for port in _POD_PORT_MAPS.pop(container, {}).values():
             _RESERVED_HOST_PORTS.discard(port)
@@ -1097,6 +1168,11 @@ def start_pod(
         if not any(m in err.lower() for m in _PORT_CONFLICT_MARKERS):
             break  # not a port clash: another port would not help
     moved = {w: u for w, u in assigned.items() if w != u}
+    native_mongo = {k: v for s in services if s.get("name") == "mongo" for k, v in (s.get("app_env") or {}).items()} if host_access else {}
+    if native_mongo:  # Fix #367
+        _POD_NATIVE_MONGO_ENV[pod] = native_mongo
+    else:
+        _POD_NATIVE_MONGO_ENV.pop(pod, None)
     if any(s.get("env_loopback") for s in services):
         _ENV_LOOPBACK_PODS.add(pod)
     else:
@@ -1158,10 +1234,7 @@ def compose_app_env(repo_dir: Path) -> dict[str, str]:
     compose = compose or nested
     if not compose:
         return {}
-    try:
-        data = yaml.safe_load(compose.read_text(encoding="utf-8", errors="ignore")) or {}
-    except yaml.YAMLError:
-        return {}
+    data = _load_compose(compose, repo_dir)
     services = data.get("services") if isinstance(data, dict) else None
     if not isinstance(services, dict):
         return {}
@@ -1197,9 +1270,20 @@ def compose_app_env(repo_dir: Path) -> dict[str, str]:
 # (Abolfazlrwm/docubot). For connection-looking keys whose host is exactly a started sidecar's service name, the host
 # becomes 127.0.0.1 (the pod publishes the port there). Ports, users and passwords stay as the repo states them; keys
 # whose host is anything else (localhost, a remote name) are not touched.
+def _host_names(services: list[dict]) -> list[str]:
+    """Names an app container may use for the started sidecars: service names, then container names (Fix #465)."""
+    return list(dict.fromkeys(str(n) for s in services for n in (s["name"], *(s.get("aliases") or []))))
+
+
+def _dead_compose_host(value: str, names: set[str]) -> bool:
+    """A bare one-word host (no dot, not localhost) that is not a started sidecar: unreachable from the host machine."""
+    text = str(value).strip().strip("\"'")
+    return bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", text)) and text != "localhost" and text not in names
+
+
 def native_host_env(app_dir: Path, services: list[dict]) -> dict[str, str]:
     """{KEY: value with the sidecar service name replaced by 127.0.0.1} from the app's .env (template when absent)."""
-    names = {str(s["name"]) for s in services}
+    names = set(_host_names(services))
     if not names:
         return {}
     env = read_dotenv(app_dir / ".env") or next(
@@ -1221,7 +1305,7 @@ def native_host_env(app_dir: Path, services: list[dict]) -> dict[str, str]:
 def compose_env_file_env(repo_dir: Path, services: list[dict], own_envs: list[Path]) -> dict[str, str]:
     """Fix #352: connection keys (non-secret) from the compose `env_file` entries for a natively run app, with a sidecar
     service name as host turned into 127.0.0.1. Keys the app's own .env files define are left to the app."""
-    names = {str(s["name"]) for s in services}
+    names = set(_host_names(services))
     if not names:
         return {}
     own = {k for p in own_envs for k in read_dotenv(p)}
@@ -1239,13 +1323,17 @@ def compose_app_host_env(repo_dir: Path, services: list[dict], own_envs: list[Pa
     """Fix #355: connection keys of the compose app service's `environment:` whose host is a started sidecar's service name
     (healthysync: `DATABASE_URL=postgresql+psycopg://...@db:5432/...`, read from os.environ only) for a natively run app,
     host turned into 127.0.0.1. Keys the app's own .env files define, and keys with no sidecar host, are not taken."""
-    names = {str(s["name"]) for s in services}
+    names = set(_host_names(services))
     if not names:
         return {}
-    own = {k for p in own_envs for k in read_dotenv(p)}
+    own: dict[str, str] = {}
+    for p in own_envs:
+        own = {**read_dotenv(p), **own}
     out: dict[str, str] = {}
     for key, val in compose_app_env(repo_dir).items():
-        if key in own:
+        # Fix #465: redirectioneaza's .env.example says DATABASE_HOST=db, but its compose `environment:` (which wins over
+        # env_file) says redirect_db_dev, the container name; `db` exists nowhere.
+        if key in own and not (key.upper().endswith("HOST") and _dead_compose_host(own[key], names)):
             continue
         text = str(val).strip().strip("\"'")
         m = re.fullmatch(r"([A-Za-z][\w+.-]*://(?:[^@/]*@)?)([^:/?#@]+)(.*)", text)

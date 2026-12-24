@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services.node_pm import posix_script_env, resolve_node_cmd, with_corepack_shims
-from backend.services import loopback_forward, port_guard, sidecars
+from backend.services import loopback_forward, native_tools, port_guard, sidecars, streamlit_health
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +101,7 @@ class ProcessRunner:
         self._pid_details_cache: dict[int, dict] = {}
         self._containers: dict[str, list[str]] = {}  # run key -> docker containers to remove on stop
         self._envs: dict[str, dict[str, str]] = {}  # Fix #359: run key -> surecin son ortami (yerinde migrate icin)
+        self._streamlit_keys: set[str] = set()  # Fix #467: betigi ayrica dogrulanacak kosular
         self._https_ports: dict[str, set[int]] = {}  # Fix #172: run key -> uygulamanin log'da bildirdigi yerel https portlari
         self._server_errors: dict[str, int] = {}  # Fix #131: run key -> sunucunun israrla dondurdugu HTTP 5xx
         self._started: dict[str, tuple[Path, float]] = {}  # Fix #139: run key -> (cwd, baslangic zamani)
@@ -436,6 +437,11 @@ class ProcessRunner:
             if cmd and Path(str(cmd[0])).stem.lower() == "dotnet":  # Fix #325: appsettings ConnectionStrings -> env override
                 env.update(sidecars.dotnet_connection_env(Path(cwd), moved))
 
+        # Fix #367: bos `MONGO*_URL=` + pod'daki mongo yan servisi -> yerel uygulama bellek ici mongod'a dusmesin
+        if sidecars.has_native_mongo_pod(self._containers.get(run_id, [])):
+            pod_env = sidecars.empty_mongo_url_env({**sidecars.read_dotenv(Path(cwd) / ".env"), **(extra_env or {})}, self._containers.get(run_id, []))
+            env.update({k: v for k, v in pod_env.items() if not env.get(k)})
+
         # Strip leading KEY=VALUE env assignments (e.g. PORT=3000 npm start)
         actual_cmd = list(cmd)
         while actual_cmd and "=" in actual_cmd[0] and not actual_cmd[0].startswith("-"):
@@ -452,6 +458,7 @@ class ProcessRunner:
         # 'VulnerableBank Login' sekmesi). Tarayiciyi Repo Runner kendi dugmesiyle acar; uygulama acmamali.
         env.setdefault("BROWSER", "none")
         env = with_corepack_shims(env)  # Fix #123: betik icindeki ic pnpm/yarn cagrilari
+        env = native_tools.build_env(env)  # Fix #468: `cargo run`, `maturin develop`
 
         # Fix #46 (BatBadBut): CreateProcess .cmd/.bat'i cmd.exe ile calistirir; kacirmak guvenilmez, reddet.
         bad = unsafe_shim_args(actual_cmd)
@@ -460,6 +467,11 @@ class ProcessRunner:
             raise UnsafeShimArgsError(
                 f"Güvenlik: .cmd kabuğuna giden argümanda izin verilmeyen karakter ({chars}). Komut çalıştırılmadı."
             )
+
+        self._streamlit_keys.discard(run_id)
+        if streamlit_health.is_streamlit(actual_cmd):  # Fix #467
+            actual_cmd = streamlit_health.enable(actual_cmd, env)
+            self._streamlit_keys.add(run_id)
 
         actual_cmd = loopback_forward.loopback_publish(actual_cmd)  # Fix #233: yayimlanan port yalniz 127.0.0.1'e
         name = self._docker_container_name(actual_cmd)
@@ -509,15 +521,17 @@ class ProcessRunner:
 
         return process
 
-    def stop(self, run_id: str) -> bool:
-        keys_to_stop = [
-            k for k in list(self._processes.keys())
-            if k == run_id or k.startswith(f"{run_id}:")
-        ]
+    def stop(self, run_id: str, children: bool = True) -> bool:
+        """`children=False` (Fix #461): yalniz bu anahtar durur; ilk servisin anahtari kosunun kendi kimligi oldugundan
+        normal durdurma `<kosu>:<servis>` anahtarli oteki servisleri de kapatir."""
+        def mine(key: str) -> bool:
+            return key == run_id or (children and key.startswith(f"{run_id}:"))
+
+        keys_to_stop = [k for k in list(self._processes.keys()) if mine(k)]
         # Fix #102: surec kaydi olmayan (sidecar-only) anahtarlarin konteynerleri de temizlenir
         container_keys = [
             k for k in list(self._containers.keys())
-            if (k == run_id or k.startswith(f"{run_id}:")) and k not in keys_to_stop
+            if mine(k) and k not in keys_to_stop
         ]
         if not keys_to_stop and not container_keys:
             return False
@@ -645,6 +659,10 @@ class ProcessRunner:
         if run_id and last_status == 500:
             self._server_errors[run_id] = 500
         return False
+
+    async def script_failed(self, port: int, run_id: str) -> bool:
+        """Fix #467: kosu bir Streamlit uygulamasi ve betigi istisna atiyorsa True; oteki her durumda False."""
+        return run_id in self._streamlit_keys and await streamlit_health.script_failed(port)
 
     def server_error(self, run_id: str) -> Optional[int]:
         """Fix #131: son saglik kontrolunde sunucu ayaktaydi ama israrla HTTP 500 dondu ise kodu, degilse None."""

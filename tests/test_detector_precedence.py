@@ -112,7 +112,8 @@ def test_p04_flask_backend_plus_vite_frontend_two_services(tmp_path):
     assert "npm run dev" in info.services[1]["run_command"]
 
 
-def test_p05_dotnet_web_csproj_beats_root_vite_package_json(tmp_path):
+def test_p05_dotnet_web_csproj_beats_root_vite_package_json(tmp_path, monkeypatch):
+    monkeypatch.setattr("backend.services.dotnet_docker.installed_sdk_majors", lambda: {8})  # makinedeki SDK'dan bagimsiz
     _tree(tmp_path, {
         "Web.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web">\n'
                       "<PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>\n</Project>\n",

@@ -67,6 +67,6 @@ def test_non_container_framework_untouched(harness, tmp_path):
 
 
 def test_failure_path_calls_the_go_retry_next_to_hugo():
-    src = inspect.getsource(routes._execute_pipeline)
-    assert "_try_go_runtime_retry(" in src
-    assert src.index("_try_hugo_version_retry(") < src.index("_try_go_runtime_retry(") < src.index("_try_log_dir_retry(")
+    assert "_retry_after_exit(" in inspect.getsource(routes._execute_pipeline)
+    src = inspect.getsource(routes._retry_after_exit)  # Fix #408: zincir tek islevde, iki yoldan cagrilir
+    assert src.index("_try_hugo_version_retry,") < src.index("_try_go_runtime_retry,") < src.index("_try_log_dir_retry,")

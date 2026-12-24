@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services import path_guard
+from backend.services import native_tools
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.node_pm import resolve_node_cmd
 from backend.services.process_runner import UnsafeShimArgsError, _shim_char_label, unsafe_shim_args
@@ -21,6 +22,7 @@ from backend.services.stack_info import REPO_SKIP_DIRS, iter_repo_files
 
 # Repos touched more recently than this already match today's package versions
 TEMPORAL_MIN_AGE_DAYS = 120
+PRE_REQUIREMENTS = "pre-requirements.txt"
 
 # Fix #189: pnpm deposundan (store) proje klasorune dosya kopyalanamadi/alinamadi
 PNPM_STORE_IMPORT_RE = re.compile(r"ERR_PNPM_ENOENT[^\n]*copyfile|failed to import \"[^\n]*pnpm[\\/]+store", re.I)
@@ -515,6 +517,22 @@ def is_os_bound_requirement(name: str) -> bool:
     """True for distro-only packages the unpinned fallback must not try to build (Fix #299)."""
     return re.sub(r"[-_.]+", "-", name.strip().split("[")[0]).lower() in _OS_BOUND_REQUIREMENTS
 
+def hf_space_python(repo_dir: Path) -> Optional[str]:
+    """Kokteki README*.md on bilgisinde `sdk:` ile birlikte duran `python_version: "3.10"` -> "3.10" (Fix #471)."""
+    for f in sorted(repo_dir.glob("README*.md")):
+        try:
+            text = f.read_text(encoding="utf-8", errors="ignore")[:4000].lstrip("\ufeff")
+        except OSError:
+            continue
+        front = re.match(r"---\s*\n(.*?)\n---", text, re.S)
+        if not front or not re.search(r"^sdk:\s*\S", front.group(1), re.M):
+            continue
+        m = re.search(r"^python_version:\s*[\"']?3\.(\d+)", front.group(1), re.M)
+        if m:
+            return f"3.{m.group(1)}"
+    return None
+
+
 class EnvManager:
     def __init__(self):
         self._active_procs: dict[str, subprocess.Popen] = {}
@@ -559,6 +577,9 @@ class EnvManager:
                 m = re.search(r"3\.(\d+)", f.read_text(encoding="utf-8", errors="ignore"))
                 if m and int(m.group(1)) >= 8:
                     return f"3.{m.group(1)}"
+        declared = self._deployed_python_version(repo_dir)
+        if declared:
+            return declared
         date = self.repo_commit_date(repo_dir)
         era: Optional[str] = None
         if date:
@@ -577,6 +598,17 @@ class EnvManager:
                     if self.python_in_range(f"3.{minor}", spec):
                         return f"3.{minor}"
         return era
+
+    def _deployed_python_version(self, repo_dir: Path) -> Optional[str]:
+        """Fix #471: deponun kendi dagitiminda kullandigi surum: Hugging Face Space on bilgisi (`sdk:` + `python_version:`),
+        sonra Dockerfile'in son `FROM python:3.X` asamasi. mason369/AI-RVC ikisinde de 3.10 yaziyor; 3.14 secilince
+        diffq/fairseq derlenemedi. 3.8 altindaki ya da `requires-python` disindaki surum alinmaz."""
+        from backend.services import dockerfile_facts
+        spec = self.declared_python_range(repo_dir)
+        for version in (hf_space_python(repo_dir), dockerfile_facts.python_version(repo_dir)):
+            if version and int(version.split(".")[1]) >= 8 and self.python_in_range(version, spec):
+                return version
+        return None
 
     @staticmethod
     def declared_python_range(repo_dir: Path) -> list[tuple[str, tuple[int, int]]]:
@@ -733,6 +765,7 @@ class EnvManager:
         from backend.services.node_pm import with_corepack_shims
         env = with_corepack_shims(env)  # Fix #123: postinstall icindeki ic pnpm/yarn cagrilari
         env["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1"
+        env = native_tools.build_env(env)  # Fix #468: kaynaktan derlenen Rust tekerlekleri
         # Fix #57: kurulum yolu da .cmd shim'ine gider (npm.cmd install ...); Fix #46 filtresi burada da gecerli.
         bad = unsafe_shim_args(venv_cmd)
         if bad:
@@ -844,6 +877,14 @@ class EnvManager:
                        f"kurulum yalnizca bu sefer {flag} ile yeniden deneniyor (repo dosyalarina yazilmaz). "
                        "Uygulama sonradan bu paketlerin derlemesi yuzunden dusurse sorunun kaynagi budur.")
             return list(tokens) + [flag]
+        from backend.services.node_public_mirror import public_mirror_retry
+        mirrored = public_mirror_retry(tokens, output)  # Fix #406
+        if mirrored:
+            if log_cb:
+                log_cb(f"[WARN] {mirrored[1]} kimlik istiyor (401); bu adres herkese acik npm paketlerinin aynasidir. "
+                       "Kurulum bir kez asil npm deposundan ve KILITSIZ deneniyor: surumler ve paket ozetleri deponun "
+                       "kilit dosyasindakinden farkli olabilir (repo dosyalarina yazilmaz).")
+            return mirrored[0]
         if head == "pnpm" and PNPM_STORE_IMPORT_RE.search(output):
             # Fix #189: ortak pnpm deposundan dosya alinamadi (paralel kurulum yarisi / eksik dosya); depo
             # eksik dosyayi bir sonraki kurulumda yeniden indirir. Komut ayni, bayrak eklenmez, tek deneme.
@@ -1026,6 +1067,8 @@ class EnvManager:
 
         venv_cmd = self._build_python_venv_cmd(python_bin, tokens)
 
+        self._install_pre_requirements(repo_dir, python_bin, install_command, log_cb, run_id)
+
         np_result = self._try_non_package_install(repo_dir, python_bin, tokens, log_cb, run_id)
         if np_result is not None:
             return np_result
@@ -1090,6 +1133,16 @@ class EnvManager:
                 return installed_any
 
         return False
+
+    def _install_pre_requirements(self, repo_dir: Path, python_bin: Path, install_command: str,
+                                  log_cb: Optional[Callable[[str], None]], run_id: str) -> None:
+        """Fix #471: Hugging Face Spaces `pre-requirements.txt` dosyasini requirements.txt'ten ONCE kurar (AI-RVC: eski
+        fairseq ustverisi icin `pip==24.0`). Yalniz `-r` ile kurulumda; basarisizlik asil kurulumu durdurmaz."""
+        if not re.search(r"-r\s+\S*requirements", install_command) or not (repo_dir / PRE_REQUIREMENTS).is_file():
+            return
+        cmd = [str(python_bin), "-m", "pip", "install", "--progress-bar", "off", "-r", PRE_REQUIREMENTS]
+        if self._run_pip_cmd(cmd, repo_dir, log_cb, run_id=run_id) != 0 and log_cb:
+            log_cb(f"[WARN] {PRE_REQUIREMENTS} kurulamadı; asıl kurulum yine de deneniyor.")
 
     def _try_non_package_install(
         self,
@@ -1239,8 +1292,11 @@ class EnvManager:
             "fitz": ["PyMuPDF"],
             "pydantic_settings": ["pydantic-settings"]
         }
+        from backend.services import ui_framework_deps
+        ui_packages = ui_framework_deps.required_packages(repo_dir)  # Fix #470
+        COMMON_IMPORT_TO_PIP = {**COMMON_IMPORT_TO_PIP, **ui_packages}
 
-        detected_roots: set[str] = set()
+        detected_roots: set[str] = set(ui_packages)
         import ast
 
         try:

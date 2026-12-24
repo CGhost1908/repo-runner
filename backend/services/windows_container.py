@@ -85,6 +85,8 @@ def _python_build_tool(text: str) -> str:
 _C_HEADER = re.compile(r"fatal error C1083: Cannot open include file: '([^']+\.h(?:pp|xx)?)'", re.IGNORECASE)
 _WHEEL_FAILED = re.compile(r"Failed building wheel for|failed-wheel-build-for-install|Failed to build ", re.IGNORECASE)
 _DEB_NAME = re.compile(r"[a-z0-9][a-z0-9+.\-]{0,63}")
+# Fix #460: bu ailelerde paket ve surum deponun kendi Linux bildiriminden (packages.txt, Dockerfile) okunur.
+LINUX_PYTHON_FAMILIES = ("posix_module", "geo_library")
 PACKAGES_FILE = "packages.txt"
 MAX_APT_PACKAGES = 40
 
@@ -102,6 +104,41 @@ def _apt_packages_file(repo_dir: Path, wd: str) -> list[str]:
         names = [t for t in (ln.split("#")[0].strip() for ln in lines) if _DEB_NAME.fullmatch(t)]
         return list(dict.fromkeys(names))[:MAX_APT_PACKAGES]
     return []
+
+
+# Fix #460: POSIX'e ozgu standart kutuphane modulu (Windows CPython'da yoktur); ayni uygulama Linux imajinda calisir.
+_POSIX_MODULE = re.compile(r"(?:ModuleNotFoundError|ImportError): No module named "
+                           r"'(?:fcntl|pwd|grp|termios|resource|pty|syslog|spwd|readline|_?curses)'")
+
+
+# Fix #462: GeoDjango (django.contrib.gis) GDAL/GEOS sistem kitapligini ister; pip ile gelmez. Django belgesindeki
+# Debian paketleri: `binutils libproj-dev gdal-bin`. Surec StatReloader yuzunden hayatta kalabilir.
+_GEO_LIBRARY = re.compile(r"Could not (?:find|import) the (?:GDAL|GEOS) library")
+GEO_PACKAGES = ("binutils", "libproj-dev", "gdal-bin")
+
+# Fix #463: Windows mutlak yolu ESM adresi olarak yukleniyor (`C:/...` -> protokol 'c:'); Linux yolunda sorun yoktur.
+_ESM_DRIVE_PATH = re.compile(r"absolute paths must be valid file:// URLs\. Received protocol '[a-z]:'", re.IGNORECASE)
+
+
+def _venv_python(pkg_dir: Path) -> str:
+    """Yerel sanal ortamin surumu ("3.13"): ayni bagimliliklar o surumle kurulabildi; okunamazsa bos."""
+    try:
+        m = re.search(r"^version(?:_info)?\s*=\s*(3\.\d+)", (pkg_dir / ".venv" / "pyvenv.cfg").read_text(encoding="utf-8"), re.M)
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return m.group(1) if m else ""
+
+
+def _linux_python_image(repo_dir: Path, wd: str) -> str:
+    """Fix #460: once deponun Dockerfile'indaki Python surumu (requires-python'a uyuyorsa), sonra yerel venv surumu."""
+    from backend.services import dockerfile_facts
+    from backend.services.env_manager import EnvManager
+    pkg_dir = repo_dir / wd if wd else repo_dir
+    bounds = EnvManager.declared_python_range(pkg_dir)
+    for ver in (dockerfile_facts.python_version(repo_dir, wd), _venv_python(pkg_dir)):
+        if ver and EnvManager.python_in_range(ver, bounds):
+            return f"python:{ver}"
+    return _python_image(pkg_dir)
 
 
 def _python_image(pkg_dir: Path) -> str:
@@ -134,6 +171,12 @@ def windows_signature(lines) -> Signature | None:
         return Signature("python_build_tool", "#229", tool)
     if _C_HEADER.search(text) and _WHEEL_FAILED.search(text):
         return Signature("system_header", "#341")
+    if _POSIX_MODULE.search(text):
+        return Signature("posix_module", "#460")
+    if _GEO_LIBRARY.search(text):
+        return Signature("geo_library", "#462")
+    if _ESM_DRIVE_PATH.search(text):
+        return Signature("esm_drive_path", "#463")
     return None
 
 
@@ -154,7 +197,10 @@ def _apt_prefix(tool: str, extra: tuple = ()) -> str:
     pkgs = " ".join(dict.fromkeys([*([APT_PACKAGES[tool]] if tool in APT_PACKAGES else []), *extra]))
     if not pkgs:
         return ""
-    return (f"(apt-get update && apt-get install -y --no-install-recommends {pkgs} || "
+    install = f"apt-get install -y --no-install-recommends {pkgs}"
+    if len(extra) > 1:  # Fix #460: bir adin bu Debian surumunde olmamasi otekileri dusurmesin
+        install = f"({install} || for p in {pkgs}; do apt-get install -y --no-install-recommends $p; done)"
+    return (f"(apt-get update && {install} || "
             f"echo 'UYARI: apt ile arac kurulamadi, devam ediliyor'); ")
 
 
@@ -187,6 +233,12 @@ def _python_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
         if not extra:
             return None  # packages.txt yok: hangi Debian paketinin gerektigi tahmin edilmez
         image = _python_image(repo_dir / wd if wd else repo_dir)
+    elif sig.family in LINUX_PYTHON_FAMILIES:
+        from backend.services import dockerfile_facts
+        geo = GEO_PACKAGES if sig.family == "geo_library" else ()
+        extra = tuple(dict.fromkeys([*geo, *_apt_packages_file(repo_dir, wd or ""),
+                                     *dockerfile_facts.apt_packages(repo_dir, wd or "")]))
+        image = _linux_python_image(repo_dir, wd or "")
     cd = f"cd {wd} && " if wd else ""
     install = svc.get("install_command")
     run = _strip_env(svc["run_command"])
@@ -204,7 +256,7 @@ def container_service(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
         return None
     if _first(svc.get("run_command")) == "docker" or _first(svc.get("install_command")) == "docker":
         return None
-    if sig.family in ("python_build_tool", "system_header"):
+    if sig.family in ("python_build_tool", "system_header", *LINUX_PYTHON_FAMILIES):
         return _python_container(svc, repo_dir, sig) if _is_python_service(svc) else None
     if _is_node_service(svc):
         return _node_container(svc, repo_dir, sig)
@@ -224,3 +276,25 @@ def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> tuple[dict, Signa
         return None
     run[RETRY_KEY] = sig.family
     return out, sig
+
+
+SERVICE_RETRY_KEY = "service_container_retry"
+
+
+def retryable_while_alive(run: dict, lines) -> bool:
+    """Fix #462: surec hayatta ama sunucu kurulamadi. Yalniz uygulamanin acilisini kesin olduren imza (GDAL/GEOS
+    kitapligi) sayilir; oteki imzalar calisan bir uygulamanin gunlugunde de gorulebilir."""
+    sig = windows_signature(lines)
+    return not run.get(RETRY_KEY) and sig is not None and sig.family == "geo_library"
+
+
+def plan_service_retry(run: dict, lines, svc: dict, repo_dir: Path) -> tuple[dict, Signature] | None:
+    """Fix #461: cok servisli kosuda YALNIZ bu servis icin `plan_retry`; ust sinir servis basina 1. `lines` yalniz bu
+    servisin satirlaridir (baska servisin imzasi bunu konteynere tasimaz). Oteki servislerin kaydina dokunulmaz."""
+    done = run.get(SERVICE_RETRY_KEY, {})
+    if svc["id"] in done:
+        return None
+    plan = plan_retry({}, lines, svc, repo_dir)
+    if plan is not None:
+        run[SERVICE_RETRY_KEY] = {**done, svc["id"]: plan[1].family}
+    return plan

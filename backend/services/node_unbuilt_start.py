@@ -64,6 +64,30 @@ def unbuilt_start_build_script(pkg_dir: Path, start_script: str = "start") -> Op
     return name
 
 
+# Fix #405: `[node <sarmalayici>.mjs] pnpm --filter <uye> start|build` -- kok betik isi tek bir uyeye devreder
+_DELEGATE = re.compile(r"^((?:node\s+[\w./-]+\.[cm]?js\s+)?pnpm\s+(?:--filter|-F)[\s=]+((?:@[\w.-]+/)?[\w.-]+)\s+(?:run\s+)?)([\w:.-]+)$")
+
+
+def delegated_start_build_script(root: Path) -> Optional[str]:
+    """Fix #405: kok `start` bir uyenin derlenmemis `next|nuxt start`ina devrediyorsa ayni bicimde derleyen kok betik.
+
+    Kanit (openwaka/openwaka): kok `start` = `node scripts/with-root-env.mjs pnpm --filter @waka/web start`, uyede
+    `next start`; `build` ayni sarmalayiciyla `... @waka/web build`. #362 yalniz ayni package.json'daki betige bakiyordu.
+    """
+    scripts = _scripts(root)
+    m = _DELEGATE.match(str(scripts.get("start") or "").strip())
+    if not m:
+        return None
+    from backend.services.node_pm import _package_dirs, _read_pkg_json
+    dirs = [d for d in _package_dirs(root) if _read_pkg_json(d / "package.json").get("name") == m.group(2)]
+    if len(dirs) != 1:
+        return None
+    inner = unbuilt_start_build_script(dirs[0], m.group(3))
+    wanted = [n for n, b in scripts.items() if inner and isinstance(b, str) and re.fullmatch(r"[\w:.-]+", n)
+              and (d := _DELEGATE.match(b.strip())) and d.group(1) == m.group(1) and d.group(3) == inner]
+    return "build" if "build" in wanted else (wanted[0] if len(wanted) == 1 else None)
+
+
 def with_unbuilt_start_build(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> Optional[str]:
     """Fix #362: puts `<pm> run <build>` before a `nuxt start`/`next start` step that has no production build yet."""
     if not run_cmd or pm not in _PM_OK:
@@ -74,7 +98,7 @@ def with_unbuilt_start_build(pkg_path: Path, pm: str, run_cmd: Optional[str]) ->
     m = _PM_RUN.match(rest) or (re.match(r"^(?:npm|pnpm|yarn)\s+(start)\s*$", rest))
     if not m or m.group(1) != "start":
         return run_cmd
-    name = unbuilt_start_build_script(pkg_path.parent, "start")
+    name = unbuilt_start_build_script(pkg_path.parent, "start") or delegated_start_build_script(pkg_path.parent)
     if name is None or re.search(rf"(?<![\w:-]){re.escape(name)}(?![\w:-])", head):
         return run_cmd
     build = f"{pm} run {name}"

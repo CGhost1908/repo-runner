@@ -27,7 +27,11 @@ _SILENT_BUILD = re.compile(r"^\s*(?:Compiling \S+ v.*|> Task :(?!\S*(?:bootRun|:
 _BUILD_LINE = re.compile(
     r"^\s*(?:Compiling |Downloading |Downloaded |Checking |Fresh |Building |Installing |Collecting |Restored |Unpacking |"
     r"Setting up |Get:\d+ |> Task :|\[\d+/\d+\]|\[INFO\] (?:Building|Compiling|--- \S+:(?!(?:run|java|dev|start)\b)[\w-]+ )|go: downloading |"
-    r"Progress: resolved|Done in [\d.]+|added \d+ packages|Resolved, downloaded and extracted|Status: Downloaded newer image|.*\.(?:csproj|cs)\b.*(?:warning|->)|.*-> .*\.dll)")
+    r"Progress: resolved|Done in [\d.]+|added \d+ packages|Resolved, downloaded and extracted|Status: Downloaded newer image|.*\.(?:csproj|cs)\b.*(?:warning|->)|.*-> .*\.dll|"
+    # Fix #404: imaj katmanlari ve JS derleyicileri (tsdown `ℹ`/`✔ Build complete in`, vite, next build). Gelistirme sunucusunun `Compiled`
+    # satiri bilerek yok: izleme dongusu beklemeyi sinira kadar uzatirdi
+    r"[0-9a-f]{12}: (?:Pulling|Download|Verifying|Extracting|Pull complete)|ℹ .*(?:Build start|entry: |\d (?:[kM]?B)\b)|"
+    r"✔ Build complete in|✓ \d+ modules transformed|✓ built in|Creating an optimized production build)")
 
 
 def _service_lines(logs: list, port: int) -> list[str]:

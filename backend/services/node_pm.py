@@ -31,7 +31,25 @@ def detect_package_manager(pkg_dir: Path) -> str:
             return "bun"
         if (d / "package-lock.json").exists():
             return "npm"
-    return "npm"
+    return _distant_workspace_pm(pkg_dir) or "npm"
+
+
+def _distant_workspace_pm(pkg_dir: Path) -> str:
+    """Fix #407: iki ustten uzaktaki workspace kokunun yoneticisi (Crossmint: `apps/payments/nextjs`, kok 3 ustte).
+
+    npm sanilinca on derleme `npm run build -w <uye>` olur ve pnpm workspace'inde uyeyi bulamaz. Arama repo kokunde
+    (`.git`) biter; kok bulunamazsa ya da ara klasor workspace degilse ''.
+    """
+    chain = list(pkg_dir.parents)[:6]
+    root_at = next((i for i, d in enumerate(chain) if (d / ".git").exists()), None)
+    if root_at is None or (pkg_dir / ".git").exists():
+        return ""
+    for d in chain[2:root_at + 1]:
+        if (d / "pnpm-workspace.yaml").is_file():
+            return "pnpm"
+        if _read_pkg_json(d / "package.json").get("workspaces"):
+            return detect_package_manager(d)
+    return ""
 
 
 def adapt_commands(info: dict, pm: str) -> dict:
@@ -508,9 +526,12 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
         # Fix #161: yalniz ERR_PNPM_IGNORED_BUILDS ile dusen pnpm kurulumu bir kez `--config.strict-dep-builds=false`
         # ile yeniden denenir (betik onayi yok); basarili kurulumda komut ayni, cikti kaydi yine yazdirilir.
         flag, log = "--config.strict-dep-builds=false", "/tmp/rr_pm.log"
-        install = (f"(if {install} > {log} 2>&1; then cat {log}; else cat {log}; "
-                   f"grep -q ERR_PNPM_IGNORED_BUILDS {log} && echo WARN pnpm derleme betiklerini engelledi: {flag} ile "
-                   f"bir kez yeniden deneniyor && {install} {flag}; fi)")
+        # Fix #404: cikti dosyada saklanmaz, akitilir (`tee`): saglik beklemesi kurulumun surdugunu goremeyip kesiyordu.
+        # Boru hatti cikis kodunu yutar; basari isaret dosyasiyla tasinir (`sh`de pipefail yok, komutta `$` kullanilmaz).
+        ok = "/tmp/rr_pm.ok"
+        install = (f"(({install} 2>&1 && touch {ok}) | tee {log}; [ -f {ok} ] || "
+                   f"(grep -q ERR_PNPM_IGNORED_BUILDS {log} && echo WARN pnpm derleme betiklerini engelledi: {flag} ile "
+                   f"bir kez yeniden deneniyor && {install} {flag}))")
     if sql:
         install = f"({sql['command']} || {sql['fallback']}) && {install}"
     script = (f"{pre}{prep}[ -f node_modules/.rr_linux ] || (rm -rf node_modules && {install} && touch node_modules/.rr_linux)"

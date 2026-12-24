@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, late_health
+from backend.services import build_progress, documented_config, late_health
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -181,6 +181,7 @@ def _sync_env_vars_to_files(dirs: list[Path], user_env: dict[str, str], log_cb=N
         if not d or not d.exists() or _outside(d):
             continue
         provision_config_templates(d, log_cb)  # Fix #129: configs/*.yaml.sample -> configs/*.yaml
+        documented_config.provision(d, log_cb)  # Fix #472: belgede tam ornegi verilen yapilandirma dosyasi
         env_path = d / ".env"
         if _outside(env_path):
             continue
@@ -578,6 +579,24 @@ async def _try_container_retry(run_id: str, request: RunRequest, target_dir: Pat
     return True
 
 
+async def _service_container_retry(run_id: str, request: RunRequest, target_dir: Path, svc: ServiceConfig,
+                                   lines: list[str], log) -> Optional[ServiceConfig]:
+    """Fix #461: cok servisli kosuda Windows'a ozgu imzayla dusen TEK servisin konteynerde kosacak hali; yoksa None.
+    Yalniz plan yapar: hicbir servisi durdurmaz ya da baslatmaz, riskli komut kapisi burada da gecerlidir."""
+    from backend.services import windows_container
+    run = active_runs[run_id]
+    if run.get("status") == StatusEnum.STOPPED:
+        return None
+    plan = await asyncio.to_thread(windows_container.plan_service_retry, run, lines, svc.model_dump(), target_dir)
+    if plan is None or command_risk.gate([plan[0]["run_command"]], request.approved_risky):
+        return None
+    out, sig = plan
+    log(f"[RETRY] [{svc.role.upper()}] Windows imzasi ({sig.family}, Fix {sig.fix}): yalniz bu servis ayni komutla resmi "
+        "Linux imajinda bir kez yeniden deneniyor; oteki servisler calismaya devam ediyor.")
+    return svc.model_copy(update={"framework": out["framework"], "install_command": None,
+                                  "run_command": out["run_command"]})
+
+
 async def _try_hugo_version_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                   stack_info, log) -> bool:
     """Fix #251: `is not compatible with this Hugo version: Min X` imzasiyla dusen Hugo konteynerini X surumune uyan
@@ -645,6 +664,35 @@ async def _try_go_runtime_retry(run_id: str, request: RunRequest, target_dir: Pa
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
                                         framework=out["framework"], working_dir=wd, install_command=out.get("install_command"),
                                         run_command=out["run_command"], port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
+async def _try_missing_env_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                 stack_info, log) -> bool:
+    """Fix #466: uygulama eksik ortam degiskeninin adini soyleyip acilmadiysa ve depo ona ornek deger yaziyorsa, ayni
+    komut o degerle yeniden denenir (missing_env_retry.plan). Gunluge yalniz degisken adlari yazilir."""
+    from backend.services import missing_env_retry
+    try:
+        wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
+    except ValueError:
+        return False
+    run = active_runs[run_id]
+    is_docker = str(stack_info.run_command or "").startswith("docker ")
+    plan = await asyncio.to_thread(missing_env_retry.plan, run, run.get("logs", []), target_dir, svc_work_dir, is_docker)
+    if plan is None:
+        return False
+    env, source = plan
+    run[missing_env_retry.ENV_KEY] = {**run.get(missing_env_retry.ENV_KEY, {}), **env}
+    log(f"[RETRY] Eksik ortam değişkeni ({', '.join(run[missing_env_retry.RETRY_KEY][-1])}): depodaki örnek değerle "
+        f"({source}) yeniden deneniyor (Fix #466).")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({stack_info.framework})",
+                                        framework=stack_info.framework, working_dir=wd,
+                                        install_command=stack_info.install_command,
+                                        run_command=stack_info.run_command, port=request.port)]
     run["status"] = StatusEnum.CLONING
     await _execute_pipeline(run_id, retry_req)
     return True
@@ -913,11 +961,9 @@ async def _try_ruby_ffi_retry(run_id: str, request: RunRequest, target_dir: Path
     return True
 
 
-async def _try_next_nudge_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
-                                stack_info, log) -> bool:
-    """Fix #256: Next CLI'nin tek seferlik yukseltme onerisiyle (`Retry the same command`) duran komut AYNEN bir kez
-    yeniden denenir (next_nudge_retry.plan_retry). Uyari gunlukte kalir; yukseltme calistirilmaz."""
-    from backend.services import next_nudge_retry
+async def _rerun_same_command(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path, stack_info,
+                              log, planner, message: str) -> bool:
+    """`planner.plan_retry` imzayi taniyorsa AYNI komutu kurulumsuz bir kez yeniden calistirir."""
     try:
         wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
     except ValueError:
@@ -925,14 +971,13 @@ async def _try_next_nudge_retry(run_id: str, request: RunRequest, target_dir: Pa
     svc = {"framework": stack_info.framework, "install_command": stack_info.install_command,
            "run_command": stack_info.run_command, "port": request.port, "working_dir": wd}
     run = active_runs[run_id]
-    out = await asyncio.to_thread(next_nudge_retry.plan_retry, run, run.get("logs", []), svc)
+    out = await asyncio.to_thread(planner.plan_retry, run, run.get("logs", []), svc)
     if out is None:
         return False
     if command_risk.gate([out["run_command"]], request.approved_risky):
-        run.pop(next_nudge_retry.RETRY_KEY, None)
+        run.pop(planner.RETRY_KEY, None)
         return False
-    log("[RETRY] Next.js yükseltme önerisi gösterip durdu (Fix #256, tek seferlik): aynı komut bir kez yeniden deneniyor; "
-        "uyarı yukarıda duruyor, yükseltme çalıştırılmıyor.")
+    log(message)
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
@@ -941,6 +986,50 @@ async def _try_next_nudge_retry(run_id: str, request: RunRequest, target_dir: Pa
     run["status"] = StatusEnum.CLONING
     await _execute_pipeline(run_id, retry_req)
     return True
+
+
+async def _try_next_nudge_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                stack_info, log) -> bool:
+    """Fix #256: Next CLI'nin tek seferlik yukseltme onerisiyle (`Retry the same command`) duran komut AYNEN bir kez
+    yeniden denenir (next_nudge_retry.plan_retry). Uyari gunlukte kalir; yukseltme calistirilmaz."""
+    from backend.services import next_nudge_retry
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, next_nudge_retry,
+        "[RETRY] Next.js yükseltme önerisi gösterip durdu (Fix #256, tek seferlik): aynı komut bir kez yeniden deneniyor; "
+        "uyarı yukarıda duruyor, yükseltme çalıştırılmıyor.")
+
+
+async def _try_docker_pull_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                 stack_info, log) -> bool:
+    """Fix #409: imaj indirmesi gecici ag hatasiyla kesildi -> ayni komut bir kez (docker_pull_retry.plan_retry)."""
+    from backend.services import docker_pull_retry
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, docker_pull_retry,
+        "[RETRY] Docker imajı indirilirken ağ bağlantısı kesildi (Fix #409, tek seferlik): aynı komut yeniden deneniyor; "
+        "inen katmanlar korunur.")
+
+
+async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path, stack_info,
+                            log) -> bool:
+    """Hata koduyla cikan tek servis icin tek seferlik yeniden denemeler, sirayla; ilk uyan calisir -> True.
+
+    Fix #408: hem ilk saglik beklemesinde hem de gec (arka plan izlemesi) cikista ayni zincir kullanilir."""
+    attempts = (
+        _try_container_retry,  # Fix #225+: Windows imzasi -> resmi Linux imaji
+        _try_missing_env_retry,  # Fix #466: depodaki ornek degerle
+        _try_hugo_version_retry,  # Fix #251
+        _try_go_runtime_retry,  # Fix #283/#284: golang:1.X
+        _try_go_app_env_retry,  # Fix #287: config/<local|dev> dizini APP_ENV ile
+        _try_rust_local_exit_retry,  # Fix #342: port acmadan cikan yerel cargo uygulamasi
+        _try_log_dir_retry,  # Fix #254
+        _try_ruby_ffi_retry,  # Fix #255
+        _try_next_nudge_retry,  # Fix #256
+        _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
+    )
+    for attempt in attempts:
+        if await attempt(run_id, request, target_dir, svc_work_dir, stack_info, log):
+            return True
+    return False
 
 
 def _health_timeout(framework: str) -> float:
@@ -1026,6 +1115,22 @@ async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str]
 
 
 async def _health_with_port_discovery(
+    port: int, run_id: str, timeout: float, log: Callable[[str], None]
+) -> tuple[bool, int]:
+    """Port yaniti + (Fix #467) Streamlit'te betigin istisnasiz calistiginin dogrulanmasi."""
+    healthy, live_port = await _port_health_with_discovery(port, run_id, timeout, log)
+    script_failed = getattr(process_runner, "script_failed", None)  # sahte calistiricilarda olmayabilir
+    if not healthy or script_failed is None or not await script_failed(live_port, run_id):
+        return healthy, live_port
+    log(f"[ERROR] Streamlit :{live_port} portunda yanıt veriyor ama uygulama betiği hata atıyor (script-health-check: "
+        "error; yukarıdaki günlüğe bakın). / Streamlit answers but the app script raises an exception.")
+    base_id = run_id.split(":", 1)[0]
+    if base_id in active_runs:
+        active_runs[base_id]["app_error"] = "script_error"
+    return False, live_port
+
+
+async def _port_health_with_discovery(
     port: int, run_id: str, timeout: float, log: Callable[[str], None]
 ) -> tuple[bool, int]:
     """Health-check the requested port; if the app bound a different one (hardcoded :8080 etc.), find and use it."""
@@ -1376,7 +1481,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             active_runs[run_id]["services"] = [s.model_dump() for s in enabled_services]
             active_runs[run_id]["status"] = StatusEnum.INSTALLING
 
-            for svc in enabled_services:
+            for idx, svc in enumerate(enabled_services):
                 if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
                     return
                 svc_dir = recipes.safe_service_dir(target_dir, svc.working_dir) or target_dir
@@ -1389,10 +1494,16 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     if first_tok in ("pip", "python"):
                         await asyncio.to_thread(env_manager.create_venv, svc_dir, log, run_id)
                     log(f"[{svc.role.upper()}] $ {svc.install_command}")
+                    log_start = len(active_runs[run_id]["logs"])
                     ok = await asyncio.to_thread(
                         env_manager.install_dependencies, svc_dir, svc.install_command, log, run_id
                     )
                     if not ok:
+                        moved = await _service_container_retry(  # Fix #461
+                            run_id, request, target_dir, svc, active_runs[run_id]["logs"][log_start:], log)
+                        if moved is not None:
+                            enabled_services[idx] = moved
+                            continue
                         log(f"[ERROR] Dependency installation failed for {svc.name} ({svc.role.upper()})!")
                         # Fix #84: single environmental hint (disk -> OOM) + FAILED record, as in single-service
                         from backend.services.oom_classify import pick_install_hint
@@ -1418,7 +1529,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             active_runs[run_id]["status"] = StatusEnum.RUNNING
             spawned_procs = []
 
-            for idx, svc in enumerate(enabled_services):
+            async def _launch_service(idx: int, svc: ServiceConfig) -> tuple:
                 svc_dir = recipes.safe_service_dir(target_dir, svc.working_dir) or target_dir
                 if not svc_dir.exists():
                     svc_dir = target_dir
@@ -1449,15 +1560,29 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     log_cb=lambda m, pfx=prefix: log(f"{pfx}{m}"),
                     extra_env=svc_extra_env
                 )
-                spawned_procs.append((svc, proc, proc_key))
+                return svc, proc, proc_key
+
+            for idx, svc in enumerate(enabled_services):
+                spawned_procs.append(await _launch_service(idx, svc))
 
             log("--> Performing multi-service port health checks...")
             any_healthy = False
             all_healthy = True
             svc_health: list[tuple] = []
-            for svc, proc, proc_key in spawned_procs:
+            for idx, (svc, proc, proc_key) in enumerate(spawned_procs):
                 hc_timeout = max(_health_timeout(svc.framework), _health_timeout(stack_info.framework))
                 h, live_port = await _health_with_port_discovery(svc.port, proc_key, hc_timeout, log)
+                if not h or live_port != svc.port:  # baska port: uygulama degil, dev sunucusunun HMR ucu olabilir
+                    prefix = f"[{svc.role.upper()} :{svc.port}] "
+                    own = [ln[len(prefix):] for ln in active_runs[run_id]["logs"] if ln.startswith(prefix)]
+                    moved = await _service_container_retry(run_id, request, target_dir, svc, own, log)
+                    if moved is not None:  # Fix #461: yalniz bu servisin sureci durur, otekiler calisir
+                        await asyncio.to_thread(process_runner.stop, proc_key, False)
+                        active_runs[run_id].pop("app_error", None)
+                        svc = enabled_services[idx] = moved
+                        _, proc, proc_key = await _launch_service(idx, svc)
+                        h, live_port = await _health_with_port_discovery(
+                            svc.port, proc_key, _health_timeout(svc.framework), log)
                 svc_health.append((svc, h))
                 if h:
                     svc.port = live_port
@@ -1466,6 +1591,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 else:
                     all_healthy = False
                     log(f"[ERROR] {svc.name} ({svc.role.upper()}) failed to respond on port :{svc.port}.")
+            active_runs[run_id]["services"] = [s.model_dump() for s in enabled_services]
 
             if _backend_down_behind_frontend([(s.role, h) for s, h in svc_health]):
                 # Fix #323: arka uc cikti ya da hic dinlemedi; yalniz on yuz dev sunucusunun (ya da HMR portunun) yaniti basari degil
@@ -1616,6 +1742,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 repo_url=request.repo_url
             )
             return
+        from backend.services import missing_env_retry
+        cmd, svc_extra_env = missing_env_retry.apply(  # Fix #466
+            cmd, svc_extra_env, active_runs[run_id].get(missing_env_retry.ENV_KEY, {}))
         pre_sidecar_cmd = cmd
         cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log)
         await _django_makemigrations_step(stack_info.run_command, pre_sidecar_cmd, cmd, svc_work_dir, target_dir,
@@ -1670,30 +1799,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             _hint = pick_exit_hint(active_runs[run_id]["logs"][-40:], proc.returncode)
             if _hint:
                 log(f"[HINT] {_hint}")
-            if len(enabled_services) <= 1 and await _try_container_retry(
+            if len(enabled_services) <= 1 and await _retry_after_exit(
                     run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #225+: tek konteyner yeniden denemesi sonucu o cagrida yazildi
-            if len(enabled_services) <= 1 and await _try_hugo_version_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #251: Hugo surum yeniden denemesi sonucu o cagrida yazildi
-            if len(enabled_services) <= 1 and await _try_go_runtime_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #283/#284: Go calisma zamani imzasi sonrasi golang:1.X ile tek yeniden deneme
-            if len(enabled_services) <= 1 and await _try_go_app_env_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #287: config/<local|dev> ortam dizini APP_ENV ile tek yeniden deneme
-            if len(enabled_services) <= 1 and await _try_rust_local_exit_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #342: yerel cargo uygulamasi port acmadan cikti, rust imajinda tek yeniden deneme
-            if len(enabled_services) <= 1 and await _try_log_dir_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #254: log dizini olusturulup tek yeniden deneme sonucu o cagrida yazildi
-            if len(enabled_services) <= 1 and await _try_ruby_ffi_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #255: ffi kutuphanesi apt ile kurulup tek yeniden deneme sonucu o cagrida yazildi
-            if len(enabled_services) <= 1 and await _try_next_nudge_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #256: Next yukseltme onerisi sonrasi tek yeniden deneme sonucu o cagrida yazildi
+                return  # yeniden denemenin sonucu o cagrida yazildi
             active_runs[run_id]["status"] = StatusEnum.FAILED
             ProjectMetaManager.record_run_result(
                 repo_dir=target_dir,
@@ -1710,7 +1818,12 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     and await _try_container_web_port_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
                 return  # Fix #308: log'daki http(s) dinleme portuna cevrilip tek yeniden deneme sonucu o cagrida yazildi
             if len(enabled_services) <= 1 and proc.poll() is None:
-                from backend.services import log_dir_retry
+                from backend.services import log_dir_retry, windows_container
+                if (windows_container.retryable_while_alive(active_runs[run_id], active_runs[run_id].get("logs", []))
+                        and await _try_container_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
+                    return  # Fix #462: acilis istisnasi sureci oldurmedi (Django yeniden yukleyicisi)
+                if await _try_missing_env_retry(run_id, request, target_dir, svc_work_dir, stack_info, log):
+                    return  # Fix #466: yeniden yukleyici sureci yasatiyor (Django runserver, uvicorn --reload)
                 if await asyncio.to_thread(log_dir_retry.retryable_while_alive, active_runs[run_id],
                                            active_runs[run_id].get("logs", []), target_dir):
                     await asyncio.to_thread(process_runner.stop, run_id)
@@ -1718,16 +1831,22 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                         return
             log(f"[INFO] Process spawned (PID active). Awaiting port response: http://localhost:{request.port}")
 
-            def _late_failed(msg: str) -> None:
-                log(msg)
+            async def _late_watch() -> None:
+                # Fix #138: port acilinca basari, surec olunce/izleyici cokunce basarisizlik arka planda kaydedilir
+                outcome = await late_health.watch(
+                    active_runs[run_id], run_id, proc, request.port, process_runner.check_health, log,
+                    on_healthy=_record_success, on_failed=log,
+                    discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, run_id))
+                if outcome not in ("exited", "exited0", "crashed"):
+                    return
+                # Fix #408: uzun derleme zinciri ilk beklemeden sonra da dusebilir; yeniden denemeler burada da gecerli
+                if outcome == "exited" and len(enabled_services) <= 1 and await _retry_after_exit(
+                        run_id, request, target_dir, svc_work_dir, stack_info, log):
+                    return
                 active_runs[run_id]["status"] = StatusEnum.FAILED
                 ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
 
-            # Fix #138: port acilinca basari, surec olunce/izleyici cokunce basarisizlik arka planda kaydedilir
-            late_health.start(late_health.watch(
-                active_runs[run_id], run_id, proc, request.port, process_runner.check_health, log,
-                on_healthy=_record_success, on_failed=_late_failed,
-                discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, run_id)))
+            late_health.start(_late_watch())
 
     except UnsafeShimArgsError as e:
         # Fix #57: Fix #46 reddi (kurulum ya da baslatma) Turkce hata olarak durum kaydina ulasir
