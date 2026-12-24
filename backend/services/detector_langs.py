@@ -377,6 +377,21 @@ def _fastapi_app_target(repo_dir: Path, preferred: Optional[str],
     return None
 
 
+def _relative_import_target(repo_dir: Path, entry: str, app_ref: str) -> Optional[tuple[str, str]]:
+    """Fix #351: giris dosyasi modul duzeyinde `from .x import y` yapiyorsa 'main:app' paket disinda "attempted
+    relative import with no known parent package" ile duser. Dizin adiyla nitelenmis modul ve --app-dir .. doner."""
+    if "/" in entry or not entry.endswith(".py") or not repo_dir.name.isidentifier():
+        return None
+    try:
+        tree = ast.parse(read_text_any(repo_dir / entry))
+    except (SyntaxError, ValueError):
+        return None
+    if not any(isinstance(n, ast.ImportFrom) and n.level == 1 for n in tree.body):
+        return None
+    mod, _, var = app_ref.partition(":")
+    return f"{repo_dir.name}.{mod}:{var}", ".."
+
+
 class LanguageAnalyzeMixin:
     def _unverified_asgi(self, repo_dir: Path, port: int, has_dockerfile: bool, found_markers: List[str],
                          req_content: str, install_cmd: str, entry_content: str) -> Optional[StackInfo]:
@@ -462,6 +477,8 @@ class LanguageAnalyzeMixin:
                         return unverified
             if found:
                 fastapi_entry, app_ref, app_dir = found
+                if app_dir is None and (pkg := _relative_import_target(repo_dir, fastapi_entry, app_ref)):
+                    app_ref, app_dir = pkg  # Fix #351
                 dir_arg = f" --app-dir {app_dir}" if app_dir else ""
                 run_cmd = f"uvicorn {app_ref}{dir_arg} --host 0.0.0.0 --port {port}"
                 # Fix #117: FastAPI sunucu getirmez; gereksinimlerde ASGI sunucusu yoksa uvicorn ayni pip komutuyla kurulur.
