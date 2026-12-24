@@ -2449,6 +2449,35 @@ def _hugo_theme_name(repo_dir: Path, example: Path) -> Optional[str]:
     return next((n for n in safe if n.lower() in hints), safe[0])
 
 
+def _hugo_example_plan(repo_dir: Path, port: int, name: Optional[str], note: str, theme_flag: str = "") -> dict:
+    """Temanin kendi `exampleSite` sitesi; depo, konteynerde `name` adli tema klasoru olarak baglanir."""
+    run = (f"hugo server --source exampleSite --bind 0.0.0.0 --port {port} "
+           f"--baseURL http://localhost:{port}/ --appendPort=false")
+    plan = dict(framework="hugo", tool="hugo", image=_hugo_image(repo_dir), install=None, run=run,
+                note=" | ".join(n for n in (note, _hugo_version_note(repo_dir)) if n))
+    if name:
+        # Yalniz konteyner: /tmp/themes yerel komuta sizmaz (docker_only -> analyze_polyglot yerel yolu atlar)
+        plan.update(run=f"{run} --themesDir {_HUGO_THEMES_DIR}{theme_flag}", docker_only=True,
+                    docker_pre=f"mkdir -p {_HUGO_THEMES_DIR} && ln -sfn /app {_HUGO_THEMES_DIR}/{name}")
+    return plan
+
+
+def _hugo_theme_without_gomod(repo_dir: Path, port: int) -> Optional[dict]:
+    """Fix #544: go.mod tasimayan Hugo temasi (theme.toml + layouts/). exampleSite varsa o calisir: jetsung/hugo-side
+    `hugo serve --source=exampleSite`; hugotex-dev/HugoTeX yapilandirmasinda `theme` yok, README `-t ../..` veriyor,
+    bu yuzden tema adi komutla verilir. exampleSite yoksa kutuphane (Fix #151 ile ayni karar)."""
+    if not ((repo_dir / "theme.toml").is_file() and (repo_dir / "layouts").is_dir()):
+        return None
+    example = repo_dir / "exampleSite"
+    if not (example.is_dir() and _hugo_config_files(example)):
+        return dict(framework="library", tool="hugo", image="", install=None, run=None,
+                    library_reason="Fix #544: Hugo teması; çalıştırılabilir site ve exampleSite yok (kütüphane)")
+    declared = _hugo_theme_name(repo_dir, example)
+    fallback = re.sub(r"[^a-z0-9-]", "", repo_dir.name.lower()) or "theme"
+    return _hugo_example_plan(repo_dir, port, declared or fallback, "Fix #544: Hugo teması; exampleSite çalıştırılıyor",
+                              "" if declared else f" --theme {fallback}")
+
+
 def _hugo_plan(repo_dir: Path, port: int, with_gomod: bool = False) -> Optional[dict]:
     """Hugo plani (Fix #151: tek yardimci). `with_gomod=False` eski go.mod'suz kosul ve komutu AYNEN uretir.
 
@@ -2464,7 +2493,7 @@ def _hugo_plan(repo_dir: Path, port: int, with_gomod: bool = False) -> Optional[
     if not with_gomod:
         hugo_cfg = any(has(f) for f in ("hugo.toml", "hugo.yaml", "hugo.json", "config.toml", "config.yaml", "config.json"))
         if not (hugo_cfg and (repo_dir / "content").is_dir() and (has("layouts") or has("themes"))):
-            return None
+            return _hugo_theme_without_gomod(repo_dir, port)
         note = None
     else:
         site_cfg = _hugo_site_config(repo_dir)
@@ -2478,19 +2507,8 @@ def _hugo_plan(repo_dir: Path, port: int, with_gomod: bool = False) -> Optional[
                 return dict(framework="library", tool="hugo", image="", install=None, run=None,
                             library_reason="Fix #151: Hugo teması/modülü (go.mod var) ama kökte çalıştırılabilir site "
                                            "ve exampleSite yok → çalıştırma komutu uydurulmadı (kütüphane)")
-            name = _hugo_theme_name(repo_dir, example)
-            theme_run = f"hugo server --source exampleSite --bind 0.0.0.0 --port {port} " \
-                        f"--baseURL http://localhost:{port}/ --appendPort=false"
-            plan = dict(framework="hugo", tool="hugo", image=_hugo_image(repo_dir), install=None, run=theme_run,
-                        note="Fix #151: kökte site yok, exampleSite çalıştırılıyor")
-            version_note = _hugo_version_note(repo_dir)
-            if version_note:
-                plan["note"] += f" | {version_note}"
-            if name:
-                # Yalniz konteyner: /tmp/themes yerel komuta sizmaz (docker_only -> analyze_polyglot yerel yolu atlar)
-                plan.update(run=f"{theme_run} --themesDir {_HUGO_THEMES_DIR}", docker_only=True,
-                            docker_pre=f"mkdir -p {_HUGO_THEMES_DIR} && ln -sfn /app {_HUGO_THEMES_DIR}/{name}")
-            return plan
+            return _hugo_example_plan(repo_dir, port, _hugo_theme_name(repo_dir, example),
+                                      "Fix #151: kökte site yok, exampleSite çalıştırılıyor")
         note = "Fix #151: go.mod var ama `package main` yok ve Hugo sitesi → Hugo"
     if has("package.json"):
         # Fix #144: PostCSS/Tailwind gibi Hugo Pipes araclari node_modules ister (felipecordero.github.io:

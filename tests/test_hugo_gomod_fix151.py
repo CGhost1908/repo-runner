@@ -254,10 +254,10 @@ def test_site_without_gomod_command_is_byte_identical(tmp_path):
     assert _plan(pk, PORT)["run"] == f"npm install --no-audit --no-fund && {HUGO_RUN}"
 
 
-def test_theme_without_gomod_is_unchanged_none(tmp_path):
-    # go.mod'suz tema + exampleSite: eski davranis (Hugo plani yok) korunur
+def test_theme_without_gomod_runs_example_site(tmp_path):
+    # Fix #544: go.mod'suz tema da kendi exampleSite sitesini calistirir (once plan yoktu, repo `unknown` kaliyordu)
     _write(tmp_path, {"theme.toml": "name = 'x'\n", "layouts": None, "exampleSite/config.toml": "theme = 'x'\n"})
-    assert _plan(tmp_path, PORT) is None
+    assert "--source exampleSite" in _plan(tmp_path, PORT)["run"]
     cfg_only = _write(tmp_path / "c", {"config.toml": "x = 1\n", "content/a.md": "x\n"})
     assert _plan(cfg_only, PORT) is None
 
