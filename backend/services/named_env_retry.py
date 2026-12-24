@@ -21,7 +21,7 @@ from typing import Optional
 
 import yaml
 
-from backend.services import declared_env, local_secret, missing_env_retry, path_guard, prefixed_env, sidecars
+from backend.services import declared_env, local_secret, missing_env_retry, path_guard, prefixed_env, search_path_env, sidecars
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.stack_info import REPO_SKIP_DIRS
 
@@ -123,6 +123,9 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
         if not any(set(encoded) <= set(t) for t in tried):  # Fix #533
             run[RETRY_KEY] = [*tried, list(encoded)]
             return encoded, "örnek değerin base64 hali"
+    if search_path_env.KEY not in given and (opts := search_path_env.plan(list(lines or [])[-TAIL_LINES:], repo_dir)):  # Fix #579
+        run[RETRY_KEY] = [*tried, list(opts)]
+        return opts, "göçün açtığı şema veritabanı kullanıcısıyla aynı adda; arama yolu public"
     if mode := _local_mode(lines, repo_dir, svc_dir, given):  # Fix #524/#570
         run[RETRY_KEY] = [*tried, list(mode)]
         return mode, "yerel koşu için geliştirme kipi"
