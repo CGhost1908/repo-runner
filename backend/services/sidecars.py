@@ -1421,6 +1421,8 @@ def join_pod(cmd: list[str], repo_dir: Path, services: list[dict]) -> list[str]:
     from backend.services import missing_env_retry  # Fix #443: the compose app service's whole environment, lowest priority
     env_args += [a for k, v in missing_env_retry.container_app_env(repo_dir, cmd).items() if k not in given
                  for a in ("-e", f"{k}={v}")]
+    from backend.services import compose_config_mount  # Fix #627: the config folder that environment points into (read-only)
+    env_args += compose_config_mount.args(cmd, repo_dir)
     return out[:2] + ["--network", f"container:{pod_name(repo_dir)}"] + env_args + out[2:]
 
 
