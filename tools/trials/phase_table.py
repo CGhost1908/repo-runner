@@ -310,6 +310,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#352", "e31a3a5", ["activist-org/activist"]),
     # #353 (Madde 10as): Rust kapsayicisinda ayri `cargo build &&` kalkar, yalniz `cargo run -p X --bin X` kosar (fluidbox: Finished 6m59s sonra 246 crate yeniden, 973 sn cap)
     ("#353", "d90aca7", ["hrishikeshdkakkad/fluidbox"]),
+    # #354 (Madde 10at): komut onundeki KEY=VALUE atamalari da tasinan yan servis portunu alir (activist: PostgreSQL :5432 -> :61478, Django DATABASE_PORT=5432 ile Connection refused; 964dff1)
+    ("#354", "964dff1", ["activist-org/activist"]),
+    # #355 (Madde 10at): compose `${VAR:?msg}` cozulur ve compose uygulama servisinin yan servis ana makineli baglanti ortami (DATABASE_URL) yerel uygulamaya verilir (healthysync: `DATABASE_URL is required`, d90aca7.log)
+    ("#355", "e6e34ee", ["megabyte0x/healthysync"]),
 ]
 
 
