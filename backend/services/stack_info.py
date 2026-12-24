@@ -197,7 +197,7 @@ def dockerfile_serves(repo_dir: Path) -> bool:
     except OSError:
         return True  # okunamayan Dockerfile eskisi gibi sunucu sayilir
     last = ""
-    for line in text.replace("\\\n", " ").splitlines():
+    for line in text.replace("\r\n", "\n").replace("\\\n", " ").splitlines():  # Fix #542: CRLF satir devami
         st = line.strip()
         if re.match(r"^EXPOSE\b", st, re.I):
             return True

@@ -67,7 +67,17 @@ def _python_entry(repo_dir: Path, port: int, info: StackInfo) -> Optional[StackI
     return with_python_command(info, port, found.command, None, note, found.framework, found.path)
 
 
-RULES = (_console_server, _python_entry)
+def _own_dockerfile(repo_dir: Path, port: int, info: StackInfo) -> Optional[StackInfo]:
+    """Python uygulamasi yerel girissiz ama kok Dockerfile onu baslatiyor (gramps-web-api, shopasource, datacube-ows)."""
+    from backend.services.polyglot import dockerfile_stack
+    if info.framework not in _PYTHON_FRAMEWORKS:
+        return None
+    note = "Fix #542: Python giriş dosyası bulunamadı; uygulamayı depodaki Dockerfile başlatıyor"
+    found = dockerfile_stack(repo_dir, port, list(info.detected_files or []), note)
+    return replace(found, env_vars=info.env_vars, ai_requirements=info.ai_requirements) if found else None
+
+
+RULES = (_console_server, _python_entry, _own_dockerfile)
 
 
 def apply(repo_dir: Path, port: int, info: StackInfo) -> StackInfo:

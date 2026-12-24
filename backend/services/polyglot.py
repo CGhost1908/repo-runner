@@ -38,6 +38,11 @@ def infer_app_port(repo_dir: Path) -> Optional[int]:
         m = re.search(r"^\s*EXPOSE\s+(\d+)", text, re.M | re.I)
         if m:
             return int(m.group(1))
+        # Fix #542: EXPOSE yok ama son CMD/ENTRYPOINT dinlenen adresi yaziyor (datacube-ows: gunicorn -b 0.0.0.0:8000)
+        starts = re.split(r"^\s*(?=CMD\b|ENTRYPOINT\b)", text, flags=re.M | re.I)[1:]
+        bound = re.search(r"0\.0\.0\.0:(\d{2,5})\b", starts[-1]) if starts else None
+        if bound:
+            return int(bound.group(1))
         # No EXPOSE: the base image's well-known port (php:*-apache, nginx, httpd -> 80; tomcat -> 8080)
         bases = " ".join(re.findall(r"^\s*FROM\s+(\S+)", text, re.M | re.I)).lower()
         for needle, base_port in (("apache", 80), ("nginx", 80), ("httpd", 80), ("caddy", 80), ("tomcat", 8080)):
@@ -2777,7 +2782,10 @@ def _dockerfile_cmds(repo_dir: Path, port: int) -> tuple:
             f"docker run --rm --name {tag}_{port} -p {port}:{app_port} -e PORT={app_port} {tag}")
 
 
-def dockerfile_stack(repo_dir: Path, port: int, markers: list) -> Optional[StackInfo]:
+_FIX473_NOTE = "Fix #473: diskte Flask giriş dosyası yok; hayalet app.py yerine depodaki Dockerfile kullanıldı"
+
+
+def dockerfile_stack(repo_dir: Path, port: int, markers: list, note: str = _FIX473_NOTE) -> Optional[StackInfo]:
     """Fix #473: yerel giris dosyasi bulunamayan uygulama icin deponun kendi Dockerfile'i.
 
     ChurtLabs/FlintTrade: Flask bagimliligi var, `Flask(__name__)` ya da argumansiz fabrika tek degil; hayalet
@@ -2790,7 +2798,7 @@ def dockerfile_stack(repo_dir: Path, port: int, markers: list) -> Optional[Stack
                "working_dir": ".", "install_command": install, "run_command": run, "port": port, "enabled": True}
     return StackInfo(
         framework="dockerfile", is_standard=True, install_command=install, run_command=run, has_dockerfile=True,
-        detected_files=[*markers, "Fix #473: diskte Flask giriş dosyası yok; hayalet app.py yerine depodaki Dockerfile kullanıldı"],
+        detected_files=[*markers, note],
         services=[service])
 
 
