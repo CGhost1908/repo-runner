@@ -22,11 +22,12 @@ from backend.services import compose_details
 # service was never started (Abolfazlrwm/docubot: only redis came up, Django: `failed to resolve host 'db'`). It is a postgres.
 COMPOSE_FILES = ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")
 INFRA_KEYWORDS = ("mysql", "mariadb", "postgres", "postgis", "pgvector", "redis", "mongo", "rabbitmq", "elasticsearch",
-                  "memcached", "minio", "kafka", "zookeeper", "nats", "mailhog", "mailpit", "valkey", "keydb")
+                  "memcached", "minio", "kafka", "zookeeper", "nats", "mailhog", "mailpit", "valkey", "keydb",
+                  "mssql", "azure-sql-edge")
 # Fix #90: admin UIs and metric exporters often embed DB/broker names (mongo-express, redisinsight, kafka-ui,
 # postgres-exporter) and would otherwise spin up as sidecars, eating RAM and stalling readiness for 90s.
 _TOOL_IMAGE_TOKENS = frozenset({
-    "commander", "express", "exporter", "ui", "gui", "admin", "dashboard", "web", "browser", "insight",
+    "commander", "express", "exporter", "ui", "gui", "admin", "dashboard", "web", "browser", "insight", "tools",
 })
 _TOOL_IMAGE_SUBSTRINGS = ("insight", "exporter", "admin")
 READY_TIMEOUT_S = 90
@@ -83,7 +84,14 @@ def _default_auth_env(image_base: str, env: list[str]) -> list[str]:
     return []
 
 
+# Fix #482: Microsoft names the image only by its path (`mcr.microsoft.com/mssql/server`); the last part, `server`, says nothing.
+# rafaelfgx/Architecture therefore ran without its database. The licence flag (ACCEPT_EULA) is only ever the repo's own.
+_MSSQL_IMAGE = re.compile(r"(?:^|/)mssql/(?:rhel/)?server(?:[:@]|$)")
+
+
 def _image_base(image: str) -> str:
+    if _MSSQL_IMAGE.search(image.lower()):
+        return "mssql"
     return image.split("/")[-1].split(":")[0].lower()
 
 
@@ -214,7 +222,7 @@ def resolve_vars(value: str, variables: dict[str, str]) -> Optional[str]:
 # readiness wait and, for a natively run app, no published port, so the app got ECONNREFUSED 127.0.0.1:5432. The
 # service's well-known container port is used instead (the image decides the port, no repo-specific value).
 _DEFAULT_PORTS = (("postgis", 5432), ("postgres", 5432), ("pgvector", 5432), ("mariadb", 3306), ("mysql", 3306), ("valkey", 6379),
-                  ("keydb", 6379), ("redis", 6379), ("memcached", 11211))
+                  ("keydb", 6379), ("redis", 6379), ("memcached", 11211), ("mssql", 1433), ("azure-sql-edge", 1433))
 
 
 def default_port(image_base: str) -> Optional[int]:
@@ -326,6 +334,17 @@ def skipped_tool_services(repo_dir: Path) -> list[str]:
     ]
 
 
+def _without_test_twins(services: list[dict], app_env: dict[str, str]) -> list[dict]:
+    """Fix #482: all sidecars share one network namespace, so `db` and `db-test` cannot both listen on 5432. The one named as a
+    test service is left out when another service needs the same container port; a lone one, or one the app itself points at, stays."""
+    def is_test(svc: dict) -> bool:
+        used = any(compose_details.points_at(v, [svc["name"], *svc.get("aliases", [])]) for v in app_env.values())
+        return not used and bool(_TEST_PROFILES & set(re.split(r"[-_.]", svc["name"].lower())))
+
+    taken = {cont for s in services if not is_test(s) for _, cont in _pairs(s)}
+    return [s for s in services if not (is_test(s) and taken & {cont for _, cont in _pairs(s)})]
+
+
 def _compose_dir(repo_dir: Path) -> Path:
     found = next((repo_dir / f for f in COMPOSE_FILES if (repo_dir / f).exists()), None) or dev_compose(repo_dir)
     return found.parent if found else repo_dir
@@ -383,6 +402,7 @@ def infra_services(repo_dir: Path) -> list[dict]:
         if dev_compose(repo_dir) and (url := _dev_database_url(repo_dir, image_base, env, port_pairs)):  # Fix #282
             entry["app_env"] = {"DATABASE_URL": url}
         out.append(entry)
+    out = _without_test_twins(out, compose_app_env(repo_dir))
     if not any(k in s["image"] for s in out for k in ("postgres", "postgis", "pgvector")):  # Fix #252
         from backend.services import rails_pg_sidecar
         if pg := rails_pg_sidecar.service(repo_dir):
@@ -752,6 +772,16 @@ def _wait_in_pod(pod: str, port: int, deadline: float) -> bool:
     return False
 
 
+def _wait_log(name: str, marker: str, deadline: float) -> bool:
+    deadline = max(deadline, time.time() + READY_FLOOR_S)
+    while time.time() < deadline:
+        res = _docker(["logs", name], timeout=10)
+        if marker in res.stdout + res.stderr:
+            return True
+        time.sleep(1)
+    return False
+
+
 def _assign_host_ports(wanted: list[tuple[int, int]], force_new: bool, log: Optional[Callable[[str], None]]) -> dict[int, int]:
     """wanted host port -> port to publish. Caller holds _PORT_LOCK. The wanted port is kept when free (single job:
     unchanged); a taken one (or one reserved by a concurrent pod) is replaced by a free loopback port."""
@@ -1034,6 +1064,8 @@ def start_pod(
             if not ok and log:  # surface why (e.g. postgres refusing to init without POSTGRES_PASSWORD)
                 tail = _docker(["logs", "--tail", "5", name])
                 log(f"[SIDECAR] {svc['name']} last log: {(tail.stdout + tail.stderr).strip()[-400:]}")
+        if _image_base(svc["image"]) == "mssql":  # Fix #482: the port opens before logins are accepted
+            _wait_log(name, "Recovery is complete", deadline)
     return names + [pod]
 
 
