@@ -893,6 +893,27 @@ async def _try_next_nudge_retry(run_id: str, request: RunRequest, target_dir: Pa
     return True
 
 
+async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path, stack_info,
+                            log) -> bool:
+    """Hata koduyla cikan tek servis icin tek seferlik yeniden denemeler, sirayla; ilk uyan calisir -> True.
+
+    Fix #408: hem ilk saglik beklemesinde hem de gec (arka plan izlemesi) cikista ayni zincir kullanilir."""
+    attempts = (
+        _try_container_retry,  # Fix #225+: Windows imzasi -> resmi Linux imaji
+        _try_hugo_version_retry,  # Fix #251
+        _try_go_runtime_retry,  # Fix #283/#284: golang:1.X
+        _try_go_app_env_retry,  # Fix #287: config/<local|dev> dizini APP_ENV ile
+        _try_rust_local_exit_retry,  # Fix #342: port acmadan cikan yerel cargo uygulamasi
+        _try_log_dir_retry,  # Fix #254
+        _try_ruby_ffi_retry,  # Fix #255
+        _try_next_nudge_retry,  # Fix #256
+    )
+    for attempt in attempts:
+        if await attempt(run_id, request, target_dir, svc_work_dir, stack_info, log):
+            return True
+    return False
+
+
 def _health_timeout(framework: str) -> float:
     """Seconds to wait for the port: containers compile/install inside the run step, so they get far longer."""
     if framework.endswith("_docker") or framework == "dockerfile":
@@ -1616,30 +1637,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             _hint = pick_exit_hint(active_runs[run_id]["logs"][-40:], proc.returncode)
             if _hint:
                 log(f"[HINT] {_hint}")
-            if len(enabled_services) <= 1 and await _try_container_retry(
+            if len(enabled_services) <= 1 and await _retry_after_exit(
                     run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #225+: tek konteyner yeniden denemesi sonucu o cagrida yazildi
-            if len(enabled_services) <= 1 and await _try_hugo_version_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #251: Hugo surum yeniden denemesi sonucu o cagrida yazildi
-            if len(enabled_services) <= 1 and await _try_go_runtime_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #283/#284: Go calisma zamani imzasi sonrasi golang:1.X ile tek yeniden deneme
-            if len(enabled_services) <= 1 and await _try_go_app_env_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #287: config/<local|dev> ortam dizini APP_ENV ile tek yeniden deneme
-            if len(enabled_services) <= 1 and await _try_rust_local_exit_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #342: yerel cargo uygulamasi port acmadan cikti, rust imajinda tek yeniden deneme
-            if len(enabled_services) <= 1 and await _try_log_dir_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #254: log dizini olusturulup tek yeniden deneme sonucu o cagrida yazildi
-            if len(enabled_services) <= 1 and await _try_ruby_ffi_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #255: ffi kutuphanesi apt ile kurulup tek yeniden deneme sonucu o cagrida yazildi
-            if len(enabled_services) <= 1 and await _try_next_nudge_retry(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
-                return  # Fix #256: Next yukseltme onerisi sonrasi tek yeniden deneme sonucu o cagrida yazildi
+                return  # yeniden denemenin sonucu o cagrida yazildi
             active_runs[run_id]["status"] = StatusEnum.FAILED
             ProjectMetaManager.record_run_result(
                 repo_dir=target_dir,
@@ -1664,16 +1664,22 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                         return
             log(f"[INFO] Process spawned (PID active). Awaiting port response: http://localhost:{request.port}")
 
-            def _late_failed(msg: str) -> None:
-                log(msg)
+            async def _late_watch() -> None:
+                # Fix #138: port acilinca basari, surec olunce/izleyici cokunce basarisizlik arka planda kaydedilir
+                outcome = await late_health.watch(
+                    active_runs[run_id], run_id, proc, request.port, process_runner.check_health, log,
+                    on_healthy=_record_success, on_failed=log,
+                    discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, run_id))
+                if outcome not in ("exited", "exited0", "crashed"):
+                    return
+                # Fix #408: uzun derleme zinciri ilk beklemeden sonra da dusebilir; yeniden denemeler burada da gecerli
+                if outcome == "exited" and len(enabled_services) <= 1 and await _retry_after_exit(
+                        run_id, request, target_dir, svc_work_dir, stack_info, log):
+                    return
                 active_runs[run_id]["status"] = StatusEnum.FAILED
                 ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
 
-            # Fix #138: port acilinca basari, surec olunce/izleyici cokunce basarisizlik arka planda kaydedilir
-            late_health.start(late_health.watch(
-                active_runs[run_id], run_id, proc, request.port, process_runner.check_health, log,
-                on_healthy=_record_success, on_failed=_late_failed,
-                discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, run_id)))
+            late_health.start(_late_watch())
 
     except UnsafeShimArgsError as e:
         # Fix #57: Fix #46 reddi (kurulum ya da baslatma) Turkce hata olarak durum kaydina ulasir
