@@ -627,6 +627,35 @@ async def _try_go_runtime_retry(run_id: str, request: RunRequest, target_dir: Pa
     return True
 
 
+async def _try_missing_env_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                 stack_info, log) -> bool:
+    """Fix #466: uygulama eksik ortam degiskeninin adini soyleyip acilmadiysa ve depo ona ornek deger yaziyorsa, ayni
+    komut o degerle yeniden denenir (missing_env_retry.plan). Gunluge yalniz degisken adlari yazilir."""
+    from backend.services import missing_env_retry
+    try:
+        wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
+    except ValueError:
+        return False
+    run = active_runs[run_id]
+    is_docker = str(stack_info.run_command or "").startswith("docker ")
+    plan = await asyncio.to_thread(missing_env_retry.plan, run, run.get("logs", []), target_dir, svc_work_dir, is_docker)
+    if plan is None:
+        return False
+    env, source = plan
+    run[missing_env_retry.ENV_KEY] = {**run.get(missing_env_retry.ENV_KEY, {}), **env}
+    log(f"[RETRY] Eksik ortam değişkeni ({', '.join(run[missing_env_retry.RETRY_KEY][-1])}): depodaki örnek değerle "
+        f"({source}) yeniden deneniyor (Fix #466).")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({stack_info.framework})",
+                                        framework=stack_info.framework, working_dir=wd,
+                                        install_command=stack_info.install_command,
+                                        run_command=stack_info.run_command, port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 async def _try_go_app_env_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                 stack_info, log) -> bool:
     """Fix #287: 'config file not found' ile dusen Go KONTEYNERINDE repo config/ altinda tek local/dev ortam dizini varsa
@@ -1603,6 +1632,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 repo_url=request.repo_url
             )
             return
+        from backend.services import missing_env_retry
+        cmd, svc_extra_env = missing_env_retry.apply(  # Fix #466
+            cmd, svc_extra_env, active_runs[run_id].get(missing_env_retry.ENV_KEY, {}))
         pre_sidecar_cmd = cmd
         cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log)
         await _django_makemigrations_step(stack_info.run_command, pre_sidecar_cmd, cmd, svc_work_dir, target_dir,
@@ -1658,6 +1690,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             if len(enabled_services) <= 1 and await _try_container_retry(
                     run_id, request, target_dir, svc_work_dir, stack_info, log):
                 return  # Fix #225+: tek konteyner yeniden denemesi sonucu o cagrida yazildi
+            if len(enabled_services) <= 1 and await _try_missing_env_retry(
+                    run_id, request, target_dir, svc_work_dir, stack_info, log):
+                return  # Fix #466: depodaki ornek degerle yeniden deneme sonucu o cagrida yazildi
             if len(enabled_services) <= 1 and await _try_hugo_version_retry(
                     run_id, request, target_dir, svc_work_dir, stack_info, log):
                 return  # Fix #251: Hugo surum yeniden denemesi sonucu o cagrida yazildi
@@ -1699,6 +1734,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 if (windows_container.retryable_while_alive(active_runs[run_id], active_runs[run_id].get("logs", []))
                         and await _try_container_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
                     return  # Fix #462: acilis istisnasi sureci oldurmedi (Django yeniden yukleyicisi)
+                if await _try_missing_env_retry(run_id, request, target_dir, svc_work_dir, stack_info, log):
+                    return  # Fix #466: yeniden yukleyici sureci yasatiyor (Django runserver, uvicorn --reload)
                 if await asyncio.to_thread(log_dir_retry.retryable_while_alive, active_runs[run_id],
                                            active_runs[run_id].get("logs", []), target_dir):
                     await asyncio.to_thread(process_runner.stop, run_id)
