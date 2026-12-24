@@ -21,7 +21,7 @@ from typing import Optional
 
 import yaml
 
-from backend.services import declared_env, local_secret, missing_env_retry, path_guard, sidecars
+from backend.services import declared_env, local_secret, missing_env_retry, path_guard, prefixed_env, sidecars
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.stack_info import REPO_SKIP_DIRS
 
@@ -128,7 +128,7 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
         return mode, "yerel koşu için geliştirme kipi"
     wanted = [n for n in named_variables(lines) if n not in given and not any(n in t for t in tried)]
     if not wanted:
-        return None
+        return _prefixed(run, lines, repo_dir, svc_dir, given)
     for path in sample_env_files(repo_dir, svc_dir):
         values = {k: _clean(v) for k, v in sidecars.read_dotenv(path).items()}
         found = {n: values[n] for n in wanted if _usable(values.get(n, ""))}
@@ -147,9 +147,19 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
         found, source = {k: v for k, v in unset.items() if not _RESERVED.match(k)}, "compose (değersiz bırakılan adlar)"
         wanted = list(found) or wanted
     if not found:
-        return None
+        return _prefixed(run, lines, repo_dir, svc_dir, given)
     run[RETRY_KEY] = [*tried, wanted]
     return found, source
+
+
+def _prefixed(run: dict, lines, repo_dir: Path, svc_dir: Path, given: dict) -> Optional[tuple[dict[str, str], str]]:
+    """Fix #576: adi gecen ayarin depoda on ekli ortam degiskeni (TREE -> GRAMPSWEB_TREE)."""
+    tried = run.get(RETRY_KEY, [])
+    plan = prefixed_env.find(list(lines or [])[-TAIL_LINES:], repo_dir, sample_env_files(repo_dir, svc_dir), _usable,
+                             lambda k: k in given or any(k in t for t in tried) or bool(_RESERVED.match(k)))
+    if plan:
+        run[RETRY_KEY] = [*tried, list(plan[0])]
+    return plan
 
 
 def _known_values(repo_dir: Path, svc_dir: Path, given: dict) -> dict[str, str]:
