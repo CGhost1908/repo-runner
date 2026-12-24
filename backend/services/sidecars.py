@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 import yaml
 
-from backend.services import compose_details
+from backend.services import compose_details, image_mirror
 
 # Fix #291: `pgvector/pgvector:pg16` (a postgres image with the vector extension) matched no INFRA_KEYWORD, so the compose `db`
 # service was never started (Abolfazlrwm/docubot: only redis came up, Django: `failed to resolve host 'db'`). It is a postgres.
@@ -1257,8 +1257,17 @@ def _start_services(pod: str, started: list[tuple[dict, str]], log: Optional[Cal
         if image is None:  # Fix #496: a companion has no base image to fall back to
             continue
         running.append((svc, name))
-        spec = ["--name", name, "--network", f"container:{pod}", *env_args, *entry, image, *svc["command"]]
-        res = _run_with_files(name, spec, svc["files"], log) if svc.get("files") else _docker(["run", "-d", *spec], timeout=DOCKER_RUN_S)
+
+        def launch(img: str) -> subprocess.CompletedProcess:
+            spec = ["--name", name, "--network", f"container:{pod}", *env_args, *entry, img, *svc["command"]]
+            return _run_with_files(name, spec, svc["files"], log) if svc.get("files") else _docker(["run", "-d", *spec], timeout=DOCKER_RUN_S)
+
+        res = launch(image)
+        if res.returncode != 0 and (hub := image_mirror.official_image(image, res.stderr)):  # Fix #644
+            if log:
+                log(f"[SIDECAR] {svc['name']}: {image} aynadan indirilemedi; resmi Docker Hub imajı ({hub}) deneniyor (Fix #644).")
+            _docker(["rm", "-f", name])
+            res = launch(hub)
         if log:
             log(f"[SIDECAR] {svc['name']} ({svc['image']}) " + ("started" if res.returncode == 0 else f"FAILED: {res.stderr.strip()[:200]}"))
 
