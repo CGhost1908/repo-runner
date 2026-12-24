@@ -1128,6 +1128,14 @@ async def _attach_frontend(run_id: str, request: RunRequest, target_dir: Path, s
     def stopped() -> bool:
         return active_runs.get(run_id, {}).get("status") in (None, StatusEnum.STOPPED, StatusEnum.FAILED)
 
+    published = next((p for s in active_runs[run_id].get("services") or [] if (p := (s.get("extra_ports") or {}).get("ui"))), None)
+    if published:  # Fix #559: arayuz ayni kapsayicida, kendi portunda
+        if await _wait_port(published, run_id, companion_frontend.UI_HEALTH_S, log, None):
+            active_runs[run_id].update(open_port=published, ports=[request.port, published])
+            log(f"[UI] Web arayüzü hazır: http://localhost:{published}")
+            return True
+        log(f"[UYARI] Kapsayıcıdaki arayüz :{published} portunda yanıt vermedi; yalnız arka uç açık.")
+        return False
     opened = await companion_frontend.attach(
         active_runs[run_id], target_dir, svc_work_dir, request.port, request.approved_risky,
         companion_frontend.Tools(detector.analyze, install, launch, wait, stopped, log))

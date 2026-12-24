@@ -510,6 +510,8 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
     build, sep, tail = run.partition(" && ")  # Fix #159: "<pm> run build && <baslat>" -- derleme adimi korunur
     if not (sep and re.fullmatch(r"(?:npm|pnpm|yarn|bun) run build", build)):
         build, tail = "", run
+    from backend.services import container_ui_port
+    ui = container_ui_port.ui_port(repo_dir / wd, tail, port)  # Fix #559: `dev` = arka uc + vite
     run = expand_chained_script(tail, repo_dir / wd / "package.json")
     if build:
         run = f"{build} && {run}"
@@ -522,6 +524,7 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
         prep += f"corepack prepare pnpm@{pin} --activate && "  # Fix #331
     # Fix #259: @nuxt/content v3 + better-sqlite3 yok -> kurulumdan once eklenir (konteyner yolu; yerel yol routes'ta)
     sql = nuxt_content_sqlite_plan(repo_dir / wd, install.split()[0])
+    launch = container_ui_port.with_forwarder(run, ui) if ui else run
     if install.startswith("pnpm "):
         # Fix #161: yalniz ERR_PNPM_IGNORED_BUILDS ile dusen pnpm kurulumu bir kez `--config.strict-dep-builds=false`
         # ile yeniden denenir (betik onayi yok); basarili kurulumda komut ayni, cikti kaydi yine yazdirilir.
@@ -535,15 +538,17 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
     if sql:
         install = f"({sql['command']} || {sql['fallback']}) && {install}"
     script = (f"{pre}{prep}[ -f node_modules/.rr_linux ] || (rm -rf node_modules && {install} && touch node_modules/.rr_linux)"
-              f" && {run}")
+              f" && {launch}")
     name = "rr_" + re.sub(r"[^a-z0-9]", "", f"{repo_dir.name}{wd}".lower())[:30] + f"_{port}"
     mount = repo_dir.resolve().as_posix()
     from backend.services.node_port_var import app_port_var
     pv = app_port_var(repo_dir / wd, run)  # Fix #307: uygulamaya ozgu `${X_PORT:-N}` degiskeni de konteynere verilir
     pv_env = f"-e {pv}={port} " if pv else ""
-    cmd = (f'docker run --rm --name {name} -p {port}:{port} -e PORT={port} -e HOST=0.0.0.0 {pv_env}'
+    ui_publish = f"-p {ui.host}:{ui.inner} " if ui else ""
+    cmd = (f'docker run --rm --name {name} -p {port}:{port} {ui_publish}-e PORT={port} -e HOST=0.0.0.0 {pv_env}'
            f'-v "{mount}:/app" -w /app/{wd} node:{node_image_tag(repo_dir / wd, major)} sh -c "{script}"')
-    return {**svc, "framework": f"{svc.get('framework', 'node')}_docker", "install_command": None, "run_command": cmd}
+    extra = {"extra_ports": {**(svc.get("extra_ports") or {}), "ui": ui.host}} if ui else {}
+    return {**svc, "framework": f"{svc.get('framework', 'node')}_docker", "install_command": None, "run_command": cmd, **extra}
 
 
 def posix_script_env() -> dict:
