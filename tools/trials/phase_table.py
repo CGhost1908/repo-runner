@@ -487,6 +487,18 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#646", "32baa5c", ["durable-workflow/waterline"]),
     ("#647", "8fe1a58", ["bitmakerla/estela"]),
     ("#648", "07dc3b5", ["zdanovichnick/dotnet-pilot"]),
+    # Madde 10bh: bu is surerken ana koda inen ajan/yonetici Fix'leri (RULES disi kalmasin); kanit: her commit govdesinin "Neden" satiri
+    ("#600", "92dd91f", ["TruePPM/trueppm", "Monamoxie/metton-app", "exa-studio/ApiVault"]),
+    ("#601", "60cd2a1", ["Monamoxie/metton-app"]),
+    ("#602", "900936a", ["TruePPM/trueppm"]),
+    ("#603", "3d54feb", ["yfge/ai-video-studio"]),
+    ("#604", "16cf799", ["exa-studio/ApiVault"]),
+    ("#605", "412c0b7", ["yfge/ai-video-studio"]),
+    ("#650", "4055495", ["rust-ui/ui"]),
+    ("#651", "da8dee7", ["mCaptcha/mCaptcha"]),
+    ("#652", "c89284e", ["openwaka/openwaka"]),
+    ("#653", "a2cb7a9", ["Crossmint/crossmint-sdk"]),
+    ("#654", "d87c0b7", ["duyet/glossary-rs", "openwaka/openwaka"]),
 ]
 
 
