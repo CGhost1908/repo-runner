@@ -252,6 +252,10 @@ RULES: list[tuple[str, str, list[str]]] = [
                          "megabyte0x/healthysync", "activist-org/activist"]),
     # #324 (Madde 10ab): `.nvmrc`/`.node-version` yerel Node'dan yeni olsa da package.json engines.node bir ARALIK (>=, >, <) ve yerel ana surum onu kesin karsiliyorsa #224 konteynere gecirmez (AMC-WebUI: .nvmrc 26, engines ">=24 <27", yerel 24 -> gereksiz node:26 konteyneri, 980 sn yanit yok)
     ("#324", "21fc9fc", ["yeahhe365/AMC-WebUI"]),
+    # #325 (Madde 10ad): yan servisin ana makine portu degistiyse yerel dotnet run'in appsettings ConnectionStrings (loopback) kayitlari ConnectionStrings__<Ad> ortam degiskeniyle yeni porta baglanir (Moonglade: :5432 dolu -> :64907, uygulama 5432'ye baglanip dustu)
+    ("#325", "e435ed6", ["EdiWang/Moonglade"]),
+    # #326 (Madde 10ad): vite resolve.conditions'ta listelenen ozel kosul (@x/source) kaynak dosyaya gidiyorsa #160 o workspace bagimliligini on-derlemez (kaoto: ~112 sn gereksiz forms+kaoto derlemesi)
+    ("#326", "cd4ffcc", ["KaotoIO/kaoto"]),
 ]
 
 
