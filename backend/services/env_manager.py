@@ -869,16 +869,20 @@ class EnvManager:
         hb_thread = threading.Thread(target=_heartbeat, daemon=True)
         hb_thread.start()
 
+        def _on_line(line: str) -> None:
+            state["last_log"] = time.time()
+            clean_line = line.rstrip()
+            if clean_line.startswith("Collecting ") or clean_line.startswith("Downloading "):
+                parts = clean_line.split()
+                if len(parts) >= 2:
+                    state["last_pkg"] = parts[1]
+            if log_cb and clean_line:
+                log_cb(clean_line)
+
         if process.stdout:
-            for line in process.stdout:
-                state["last_log"] = time.time()
-                clean_line = line.rstrip()
-                if clean_line.startswith("Collecting ") or clean_line.startswith("Downloading "):
-                    parts = clean_line.split()
-                    if len(parts) >= 2:
-                        state["last_pkg"] = parts[1]
-                if log_cb and clean_line:
-                    log_cb(clean_line)
+            from backend.services import process_output
+            if not process_output.follow(process, _on_line) and log_cb:  # Fix #653
+                log_cb("[INFO] Kurulum komutu bitti; arkada kalan bir alt süreç çıktıyı açık tutuyor, beklenmeden devam ediliyor.")
 
         state["done"] = True
         process.wait()

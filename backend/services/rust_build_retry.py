@@ -13,6 +13,8 @@ Fix #578 (rust-ui/ui 4c206d0): `failed to build archive ...: Cannot allocate mem
 klasorundeki target'ta kaldigindan ayni komut bir kez CARGO_BUILD_JOBS=1 ile kaldigi yerden surer.
 Fix #578 (mCaptcha c73f255): #525'in imzasi yazildigi halde cargo oteki isleri bitirirken saglik suresi doldu, surec olmedigi icin
 yeniden deneme hic calismadi. `doomed`: bagimlilik artik derlenemez, surecin cikmasi beklenmez.
+Fix #650 (rust-ui/ui e7d2f80): cekirdek derlemeyi hata satiri birakmadan oldurur (`Exit code: 137`, son satirlar `Compiled [n/m]`);
+derleme surerken 137 ayni bellek yetersizligidir. Uygulama acildiktan sonraki 137 bu kurala girmez.
 Depo kodundaki hata bu kurallara girmez. Yerel (Windows) derleme de resmi Linux imajinda yeniden denenir.
 """
 import re
@@ -32,6 +34,9 @@ _REGISTRY_SRC = re.compile(r"-->\s.*[\\/]registry[\\/]src[\\/][^\\/]+[\\/]([A-Za
 _FAILED = re.compile(r"^error: could not compile `([\w-]+)` \(lib\)")
 _IMAGE = re.compile(r"(?<![\w./-])rust:1(?=\s)")
 _NO_MEMORY = re.compile(r"\berror: .*(?:Cannot allocate memory \(os error 12\)|\(signal: 9, SIGKILL)")
+_EXIT_137 = re.compile(r"^\[ERROR\] .*\(Exit code: 137\)")
+_COMPILING = re.compile(r"^\s*(?:Compiling|Building) \S|\bINFO Compiled \[\s*\d+/\d+\]")
+_BUILT = re.compile(r"^\s*(?:Finished|Running) [`\w]|build completed successfully.*server", re.IGNORECASE)
 _JOBS = re.compile(r"(?<!\S)-e CARGO_BUILD_JOBS=\d+(?=\s)")
 _CARGO = re.compile(r"\bcargo (?:build|run)\b")
 
@@ -70,11 +75,19 @@ def doomed(run: dict, lines) -> bool:
     return key is not None and key not in (run.get(RETRY_KEY) or [])
 
 
+def _killed_while_compiling(lines) -> bool:
+    items = _last_attempt(lines)
+    if not any(_EXIT_137.match(x) for x in items[-5:]):
+        return False
+    last = max((i for i, x in enumerate(items) if _COMPILING.search(x)), default=-1)
+    return last >= 0 and not any(_BUILT.search(x) for x in items[last:])
+
+
 def _single_job(tried: list, lines, svc: dict) -> Optional[dict]:
     cmd = str(svc.get("run_command") or "")
     if "memory" in tried or not cmd.startswith("docker run ") or "CARGO_BUILD_JOBS=1 " in cmd:
         return None
-    if not any(_NO_MEMORY.search(x) for x in _last_attempt(lines)):
+    if not any(_NO_MEMORY.search(x) for x in _last_attempt(lines)) and not _killed_while_compiling(lines):
         return None
     new = _JOBS.sub("-e CARGO_BUILD_JOBS=1", cmd, count=1)
     if new == cmd:
@@ -117,7 +130,7 @@ def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> Optional[tuple[di
                       "yayımlanan hazır sürümüyle çalıştırılıyor (Fix #529)")
     if calm := _single_job(tried, lines, svc):  # Fix #578
         run[RETRY_KEY] = [*tried, "memory"]
-        return calm, "derlerken bellek yetmedi; derlenenler korunarak tek işle sürdürülüyor (Fix #578)"
+        return calm, "derlerken bellek yetmedi; derlenenler korunarak tek işle sürdürülüyor (Fix #578/#650)"
     crate = None if never_type_signature(lines) else gated_crate(lines)
     key = crate or (PREVIOUS_RUST if never_type_signature(lines) else None)
     if key is None or key in tried:

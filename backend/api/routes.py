@@ -529,7 +529,7 @@ async def _start_sidecars_if_needed(
     """Bring up compose-declared databases/caches before the app; containerized apps join their network.
 
     `pod`/`others` (Fix #607): the run's shared pod and its other services that may need it."""
-    from backend.services import ci_services_sidecar, companion_sidecar, dotenv_override, symlink_clone
+    from backend.services import ci_services_sidecar, companion_sidecar, compose_published_app, dotenv_override, symlink_clone
     if pod is not None and pod.names:
         return await _use_shared_pod(cmd, run_key, svc_dir, target_dir, log, explicit_env, pod)
     await asyncio.to_thread(dotenv_override.restore, target_dir, svc_dir)  # Fix #601
@@ -539,6 +539,7 @@ async def _start_sidecars_if_needed(
         sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir))
     if companions:  # Fix #496: the frontend's own backend; a multi-service run already starts it itself
         infra = infra + companion_sidecar.services(svc_dir, target_dir)
+    infra = infra + compose_published_app.companions(cmd, target_dir, infra)  # Fix #651
     # Fix #624; cok servisli kosuda (Fix #600) deneme kaydi servise aittir
     recorded = retry_run if retry_run is not None else active_runs.get(run_key.split(":", 1)[0])
     infra = infra + ci_services_sidecar.for_run(recorded, target_dir, infra)
@@ -1194,6 +1195,16 @@ async def _try_next_nudge_retry(run_id: str, request: RunRequest, target_dir: Pa
         "uyarı yukarıda duruyor, yükseltme çalıştırılmıyor.")
 
 
+async def _try_spawn_shim_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                stack_info, log) -> bool:
+    """Fix #652: Windows'ta kabuksuz `spawn pnpm ENOENT` -> ayni komut yerelde, node yonlendirmesiyle (spawn_shim_retry)."""
+    from backend.services import spawn_shim_retry
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, spawn_shim_retry,
+        "[RETRY] Betik paket yöneticisini kabuksuz çağırıyor ve Windows onu bulamıyor (Fix #652, tek seferlik): "
+        "aynı komut yerelde yönlendirmeyle yeniden deneniyor; kurulum tekrarlanmıyor.")
+
+
 async def _try_docker_pull_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                  stack_info, log) -> bool:
     """Fix #409: imaj indirmesi gecici ag hatasiyla kesildi -> ayni komut bir kez (docker_pull_retry.plan_retry)."""
@@ -1210,6 +1221,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
 
     Fix #408: hem ilk saglik beklemesinde hem de gec (arka plan izlemesi) cikista ayni zincir kullanilir."""
     attempts = (
+        _try_spawn_shim_retry,  # Fix #652: kabuksuz spawn('pnpm'); kurulum hazir, konteynerden once yerelde
         _try_container_retry,  # Fix #225+: Windows imzasi -> resmi Linux imaji
         _try_repo_env_file_retry,  # Fix #441: eksik adi tasiyan repo env dosyasinin/compose servisinin degerleriyle
         _try_missing_env_retry,  # Fix #466: depodaki ornek degerle

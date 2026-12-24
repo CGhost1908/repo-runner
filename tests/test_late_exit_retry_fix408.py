@@ -75,10 +75,11 @@ def test_chain_stops_at_first_match(monkeypatch):
             return result
         return attempt
 
+    monkeypatch.setattr(routes, "_try_spawn_shim_retry", fake("shim", False))
     monkeypatch.setattr(routes, "_try_container_retry", fake("container", False))
     monkeypatch.setattr(routes, "_try_repo_env_file_retry", fake("envfile", False))
     monkeypatch.setattr(routes, "_try_missing_env_retry", fake("env", False))
     monkeypatch.setattr(routes, "_try_hugo_version_retry", fake("hugo", True))
     monkeypatch.setattr(routes, "_try_go_runtime_retry", fake("go", True))
     assert asyncio.run(routes._retry_after_exit("x", None, None, None, None, print)) is True
-    assert called == ["container", "envfile", "env", "hugo"]
+    assert called == ["shim", "container", "envfile", "env", "hugo"]

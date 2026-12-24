@@ -4,6 +4,8 @@ Kanit (rust-ui/ui e6e34ee): `cargo run` 9 dk derleyip `cannot call wasm-bindgen 
 ile 134 koduyla cikti. README ve Dockerfile `dx` kullaniyor; Dockerfile `dx build --fullstack` ciktisindaki
 `target/dx/<ad>/.../web/server`i calistiriyor. Ayni yol burada uygulanir. `dx serve` bilerek secilmedi: derleme surerken
 "Building" sayfasini 200 ile verir (serve/server.rs build_status_middleware), saglik kontrolu yanlis basari sayar.
+Fix #650 (rust-ui/ui e7d2f80): `dx` istemciyi (559 paket) ve sunucuyu (523) AYNI ANDA derler; CARGO_BUILD_JOBS=2 ikisine ayri ayri
+uygulanir ve bellek 509. sn'de tukenir (exit 137). `--force-sequential` ile sirayla derlenir (e6e34ee: sunucu tek basina 9 dk'da bitti).
 CLI surumu Cargo.lock'taki dioxus surumudur (ayni surum olmazsa wasm varliklari uyusmaz) ve yalniz konteynere kurulur.
 """
 import re
@@ -60,7 +62,7 @@ def plan(repo_dir: Path, port: int) -> Optional[dict]:
     if (int(m.group(1)), int(m.group(2))) >= (0, 7):  # bu ad kalibiyla hazir ikili 0.7'den beri var
         install_cli = f"(curl -fsSL {_RELEASE.format(v=version)} | tar xz -C /usr/local/cargo/bin dx || {install_cli})"
     out = f"target/dx/{name}/debug/web"
-    build = "dx build --web --debug-symbols false" + (" --fullstack" if fullstack else "")
+    build = "dx build --web --debug-symbols false" + (" --fullstack --force-sequential true" if fullstack else "")
     serve = f"IP=0.0.0.0 PORT={port} ./{out}/server" if fullstack else f"python3 -m http.server {port} --directory {out}/public"
     return {"run": f"rustup target add {_TARGET} && {install_cli} && {build} && {serve}", "install": None,
             "docker_only": True, "note": NOTE.format(v=version)}
