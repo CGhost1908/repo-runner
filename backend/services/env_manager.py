@@ -1025,6 +1025,10 @@ class EnvManager:
                 else:
                     clean = self._bun_dirty_cache_retry(tokens, repo_dir, "\n".join(seen), log_cb, run_id)
                     returncode = returncode if clean is None else clean
+            if returncode == 0:  # Fix #580
+                from backend.services import node_type_stubs
+                if (stubs := node_type_stubs.prune(repo_dir)) and log_cb:
+                    log_cb(f"[RULE] Tür dosyası taşımayan yer tutucu paketler kaldırıldı (TypeScript TS2688): {', '.join(stubs)}.")
             return returncode == 0
 
         # Handle .NET SDK commands (dotnet restore / dotnet build)
