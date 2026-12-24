@@ -300,7 +300,10 @@ def _role_compose(repo_dir: Path) -> Optional[Path]:
 # (katayama8000/axum-ddd-rust). (a) counts only when the root has no standard compose file and exactly ONE variant defines a
 # database; (b) the Dockerfile's final FROM image is used when it is an infra image (repo tweaks on top are not applied).
 _VARIANT_COMPOSE = re.compile(r"^(?:docker-)?compose[.-]([\w-]+)\.ya?ml$")
-_VARIANT_SKIP = re.compile(r"(?:^|[-_.])(?:test|tests|ci|e2e|prod|production|staging|override)(?:[-_.]|$)")
+# Fix #646: `integration` de bir test yigini adidir (durable-workflow/waterline `docker-compose.integration.yml`: "Docker Compose for
+# the Waterline service integration test", MYSQL_DATABASE durable_workflow); uygulamanin kendi ayari (testbench.yaml DB_CONNECTION
+# sqlite) baska bir sey soyluyor, o dosyadaki mysql'e yonlendirmek `could not find driver (Connection: mysql, Host: mysql)` verdi.
+_VARIANT_SKIP = re.compile(r"(?:^|[-_.])(?:test|tests|ci|e2e|integration|prod|production|staging|override)(?:[-_.]|$)")
 _FROM_LINE = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)", re.IGNORECASE | re.MULTILINE)
 
 
