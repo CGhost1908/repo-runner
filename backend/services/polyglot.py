@@ -2132,6 +2132,10 @@ def _jekyll_theme(repo_dir: Path, gemfile: str) -> bool:
                for g in sorted(repo_dir.glob("*.gemspec"))[:5])
 
 
+_IMAGE_BUNDLER = {(2, 7): (2, 1), (3, 0): (2, 2)}  # resmi ruby imajlariyla gelen Bundler
+_LOCK_PLATFORMS = re.compile(r"^PLATFORMS\r?\n((?:[ \t]+\S+\r?\n)+)", re.MULTILINE)
+
+
 def _bundle_install(repo_dir: Path, image: str) -> str:
     """Fix #120: Ruby < 2.7 imajlari Bundler 1.x ile gelir; Gemfile.lock 'BUNDLED WITH 2.x' ise o surum once kurulur.
 
@@ -2140,9 +2144,21 @@ def _bundle_install(repo_dir: Path, image: str) -> str:
     lock = repo_dir / "Gemfile.lock"
     m = _BUNDLED_WITH.search(read_text_any(lock)) if lock.is_file() else None
     ver = re.match(r"ruby:(\d+)\.(\d+)", image)
-    if not m or int(m.group(1)) < 2 or not ver or (int(ver.group(1)), int(ver.group(2))) >= (2, 7):
+    if not m or int(m.group(1)) < 2 or not ver:
         return "bundle install"
-    return f"gem install bundler -v {m.group(1)}.{m.group(2)}.{m.group(3)} --no-document && bundle install"
+    ruby, locked = (int(ver.group(1)), int(ver.group(2))), ".".join(m.groups())
+    if ruby < (2, 7):
+        return f"gem install bundler -v {locked} --no-document && bundle install"
+    # Fix #446: Bundler kilitteki surume ancak 2.3 (Ruby 3.1) ile kendisi gecer; Ruby 2.7/3.0 imajindaki 2.1/2.2 yeni kilitte
+    # yanlis platform gem'i secer. Kilit yalniz `ruby` platformuysa Ruby < 3'te ikili gem'ler (ffi >= 3.0) hic uymaz.
+    parts = []
+    if ruby in _IMAGE_BUNDLER and (int(m.group(1)), int(m.group(2))) > _IMAGE_BUNDLER[ruby]:
+        parts.append(f"(gem install bundler -v {locked} --no-document"
+                     f" || echo 'UYARI: Bundler {locked} kurulamadi, imajdaki surumle devam ediliyor')")
+    platforms = _LOCK_PLATFORMS.search(read_text_any(lock))
+    if ruby < (3, 0) and platforms and platforms.group(1).split() == ["ruby"]:
+        parts.append("export BUNDLE_FORCE_RUBY_PLATFORM=true")
+    return "; ".join([*parts, "bundle install"])
 
 
 # Fix #149: bu gem'ler Linux sistem kutuphanesi ister; resmi ruby imajinda yoktur. Paket adlari bookworm ve trixie'de
@@ -2285,6 +2301,9 @@ def _ruby_docker_prelude(packages: list, webrick: bool) -> str:
     if packages:
         parts.append("(apt-get update && apt-get install -y --no-install-recommends " + " ".join(packages)
                      + " || echo 'UYARI: apt ile sistem kutuphaneleri kurulamadi, kuruluma devam ediliyor')")
+    if "nodejs" in packages:  # Fix #446: eski Debian'da paket depodan kalkmis olabilir (bullseye nodejs 404, metaflop-www)
+        from backend.services.rails_js import node_install
+        parts.append(f"(command -v node > /dev/null || ({node_install(20)}) || echo 'UYARI: Node kurulamadi')")
     if webrick:
         parts.append(f"(gem install webrick -v {WEBRICK_VERSION} --no-document --install-dir {WEBRICK_DIR}"
                      " || echo 'UYARI: webrick kurulamadi, kuruluma devam ediliyor')")
