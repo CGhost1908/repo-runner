@@ -34,7 +34,7 @@ _RUN_PLUGINS = re.compile(r"^(?:spring-boot|quarkus|micronaut|jetty|jetty-ee\d+|
 _APP_PACKAGING = frozenset({"war", "ear", "hpi", "quarkus", "native-image"})
 _SPRING_APP = re.compile(r"^\s*@(?:org\.springframework\.boot\.autoconfigure\.)?(?:SpringBootApplication|EnableAutoConfiguration)\b", re.M)
 _JAVA_MAIN = re.compile(r"\bstatic\s+(?:final\s+)?void\s+main\s*\(|^\s*fun\s+main\s*\(|\bvoid\s+main\s*\(\s*(?:String|\))", re.M)
-_COMMENT = re.compile(r"/\*.*?\*/|^\s*//[^\n]*", re.S | re.M)  # belge ornegindeki `main` sayilmaz (turismo)
+_COMMENT = re.compile(r"^\s*/\*.*?\*/|^\s*//[^\n]*", re.S | re.M)  # belge ornegindeki `main` sayilmaz (turismo)
 _WEB_DEP = re.compile(r"starter-(?:web|webmvc|webflux|jersey|graphql|undertow|jetty|tomcat)\b|spring-cloud-(?:config-server|starter-gateway)")
 # Depo icinden karsilanamayan ya da ek sunucu isteyen bagimliliklar secimi geriletir
 _NEEDS = ((re.compile(r"starter-(?:security-)?oauth2-client"), 6), (re.compile(r"starter-(?:amqp|kafka)|spring-kafka"), 2),

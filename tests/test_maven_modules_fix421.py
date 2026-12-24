@@ -129,3 +129,9 @@ def test_runnable_projects_are_not_libraries(tmp_path, pom, source):
     _w(tmp_path, "pom.xml", pom)
     _w(tmp_path, "src/main/java/a/B.java", source)
     assert mm.library_reason(tmp_path) is None
+
+
+def test_path_pattern_string_is_not_a_comment(tmp_path):
+    _w(tmp_path, "pom.xml", _pom())
+    _w(tmp_path, "src/main/java/a/B.java", 'class B { String p = "/**";\n public static void main(String[] a) {}\n /** son */ }')
+    assert mm.library_reason(tmp_path) is None
