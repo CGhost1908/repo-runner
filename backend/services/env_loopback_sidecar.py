@@ -94,6 +94,7 @@ def _redis(env: dict[str, str]) -> Optional[dict]:
     if not seen:
         return None
     pw = pw or env.get("REDIS_PASS") or env.get("REDIS_PASSWORD") or None
+    pw = None if pw in ("null", "(null)") else pw  # Fix #493: Laravel'de `null` parola yok demektir
     return {"pw": pw if pw and _PASS.fullmatch(pw) else None, "port": port}
 
 

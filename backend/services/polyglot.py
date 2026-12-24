@@ -1111,12 +1111,17 @@ def _php_db_driver_ext(repo_dir: Path) -> Optional[str]:
         m = _PHP_DB_CONNECTION.search(read_text_any(path))
         if m:
             return _PHP_DB_DRIVER_EXT.get(m.group(1).lower())
-    return None
+    from backend.services import laravel_db_sidecar  # Fix #493: surucu yalniz config/database.php varsayilaninda
+    return _PHP_DB_DRIVER_EXT.get(laravel_db_sidecar.implicit_driver(repo_dir) or "")
 
 
 def _php_missing_exts(repo_dir: Path) -> list[str]:
     """Eksik eklentiler; kurulum yapilacaksa Composer'in arsiv acmasi icin zip de eklenir."""
+    from backend.services import laravel_db_sidecar
     missing = _php_required_exts(repo_dir) - _PHP_BUILTIN_EXTS
+    implicit = laravel_db_sidecar.implicit_driver(repo_dir)
+    if implicit:  # Fix #493: composer:2 imajinda pdo_mysql/redis yok, `package:discover` "could not find driver" ile duser
+        missing |= {_PHP_DB_DRIVER_EXT[implicit]} | ({"redis"} if laravel_db_sidecar.needs_phpredis(repo_dir) else set())
     if not missing:
         return []
     driver = _php_db_driver_ext(repo_dir)  # Fix #305
@@ -1986,9 +1991,10 @@ def _laravel_schema_client_step(repo_dir: Path, env_text: str) -> Optional[str]:
     When the active driver has such a dump the client package is installed in the container first (a failed apt
     only warns). No dump for the driver -> None, the plan stays as before."""
     m = _LARAVEL_SERVER_DB.search(env_text)
-    if not m:
+    from backend.services import laravel_db_sidecar
+    driver = m.group(1) if m else laravel_db_sidecar.implicit_driver(repo_dir)  # Fix #493
+    if not driver:
         return None
-    driver = m.group(1)
     schema = repo_dir / "database" / "schema"
     try:
         has_dump = any(f.is_file() for f in schema.glob(f"{driver}-schema.*"))
@@ -2025,7 +2031,9 @@ def _laravel_prepare(repo_dir: Path) -> list[str]:
         # Fix #297: the step exists only because the key is empty in the file read above, so no runtime grep guard
         # (trial 913c86b: statamic/reviactyl kept `APP_KEY=` and MissingAppKeyException, no "key set" line in any log).
         steps.append("(php artisan key:generate --force || echo 'UYARI: key:generate basarisiz, sunucu yine de baslatiliyor')")
-    if _LARAVEL_SERVER_DB.search(text) and sidecars.infra_services(repo_dir):
+    from backend.services import laravel_db_sidecar
+    server_db = _LARAVEL_SERVER_DB.search(text) or laravel_db_sidecar.implicit_driver(repo_dir)  # Fix #493
+    if server_db and sidecars.infra_services(repo_dir):
         client = _laravel_schema_client_step(repo_dir, text)
         if client:  # Fix #346
             steps.append(client)
