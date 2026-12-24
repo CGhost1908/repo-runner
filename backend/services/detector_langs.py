@@ -266,6 +266,8 @@ def _apply_fixed_port(repo_dir: Path, info: StackInfo, port: int) -> StackInfo:
     start = next((i for i, t in enumerate(tokens) if t == "python"), None)
     if start is None or len(tokens) <= start + 1 or not tokens[start + 1].endswith(".py"):
         return info
+    if any(a == "--port" and b == str(port) for a, b in zip(tokens[start + 2:], tokens[start + 3:])):
+        return info  # Fix #605: port komutta acikca verilmis (`manage.py server run --port 8301`); koddaki varsayilan gecersiz
     literal, env_name = _server_port_usage(repo_dir / tokens[start + 1])
     note = None
     if env_name:
