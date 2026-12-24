@@ -97,12 +97,13 @@ def with_corepack_shims(env: dict) -> dict:
 
 
 _CHAIN_RUNNER = (
-    "import json,subprocess,sys\n"
+    "import json,os,subprocess,sys\n"
     "for s in json.loads(sys.argv[1]):\n"
     "    alts = s['alt'] if isinstance(s, dict) else [s]\n"  # Fix #277: `(A || B)` grubu = alternatifler
+    "    env = {**os.environ, **s['env']} if isinstance(s, dict) and s.get('env') else None\n"  # Fix #330: `KEY=VAL cmd` adimi
     "    for s in alts:\n"
     "        print('[Fix #159] ' + ' '.join(s), flush=True)\n"
-    "        rc = 0 if s[0] == 'echo' else subprocess.call(s)\n"  # echo kabuk yerlesigi, kabuksuz calismaz
+    "        rc = 0 if s[0] == 'echo' else subprocess.call(s, env=env)\n"  # echo kabuk yerlesigi, kabuksuz calismaz
     "        if s[0] == 'echo':\n"
     "            print(' '.join(s[1:]), flush=True)\n"
     "        if not rc:\n"
@@ -127,6 +128,9 @@ def _chain_argv(tokens: list) -> list:
     return [sys.executable, "-c", _CHAIN_RUNNER, json.dumps([_chain_step(s) for s in steps if s])]
 
 
+_ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
 def _chain_step(step: list):
     """Fix #277: `(A || B)` grubu kabuksuz calismaz ("(pnpm" bir program degil); alternatifler olarak sarmalayiciya verilir."""
     if len(step) > 2 and step[0].startswith("(") and step[-1].endswith(")") and "||" in step:
@@ -141,6 +145,14 @@ def _chain_step(step: list):
         alts.append(cur)
         if all(alts):
             return {"alt": [resolve_node_cmd(a) if a[0] != "echo" else a for a in alts]}
+    # Fix #330: zincirin ortasindaki `PORT=8301 pnpm exec ...` adiminin basindaki KEY=VALUE kabuksuz sarmalayicida
+    # program adi sayilip [WinError 2] ile dusuyordu (Nerimity/nerimity-server); env'e ayrilir, komut kalani calisir.
+    n = 0
+    while n < len(step) - 1 and _ENV_ASSIGN.match(step[n]):
+        n += 1
+    if n:
+        env = dict(t.split("=", 1) for t in step[:n])
+        return {"alt": [resolve_node_cmd(step[n:])], "env": env}
     return resolve_node_cmd(step)
 
 
