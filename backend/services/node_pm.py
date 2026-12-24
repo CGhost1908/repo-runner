@@ -128,6 +128,27 @@ def _chain_argv(tokens: list) -> list:
     return [sys.executable, "-c", _CHAIN_RUNNER, json.dumps([_chain_step(s) for s in steps if s])]
 
 
+def bun_copy_backend_tokens(tokens: list, repo_dir: Path) -> list:
+    """Fix #332: patch-package kullanan bir repoda `bun install` dosyalari kopyalayarak kurar (`--backend=copyfile`).
+
+    bun Windows'ta paketleri genel onbellekten sabit bagla (hardlink) kurar; postinstall'daki patch-package
+    node_modules dosyasini yerinde degistirinca kullanicinin `~/.bun/install/cache` kopyasi da bozulur ve ayni
+    paketin ikinci kurulumu "Failed to apply patch" ile duser (Saluana/or3-chat 606dd25.log:62). Baska komutlar,
+    zaten `--backend` verilmis ya da yamasiz repolar degismez.
+    """
+    if len(tokens) < 2 or tokens[0].lower() != "bun" or tokens[1] not in ("install", "i"):
+        return tokens
+    if any(t == "--backend" or t.startswith("--backend=") for t in tokens):
+        return tokens
+    uses_patches = any(repo_dir.joinpath("patches").glob("*.patch")) if repo_dir.joinpath("patches").is_dir() else False
+    if not uses_patches:
+        try:
+            uses_patches = "patch-package" in (repo_dir / "package.json").read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            uses_patches = False
+    return [*tokens, "--backend=copyfile"] if uses_patches else tokens
+
+
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 

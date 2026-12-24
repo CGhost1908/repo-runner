@@ -767,6 +767,8 @@ class EnvManager:
                 if log_cb:
                     log_cb(f"[WORKSPACE] `workspace:` protokolü kökten kurulum gerektiriyor: {ws[1][0]} install, kök '{ws[0].name}'.")
                 repo_dir, tokens = ws[0], ws[1]
+            from backend.services.node_pm import bun_copy_backend_tokens
+            tokens = bun_copy_backend_tokens(tokens, repo_dir)  # Fix #332
             node_cmd = resolve_node_cmd(tokens)
             if log_cb:
                 log_cb(f"Running Node installation in {repo_dir.name}: {' '.join(node_cmd)}")
