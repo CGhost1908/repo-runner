@@ -7,6 +7,7 @@ sonrasi esnek kurulum BUTUN sabitleri atti, `django==3.1.14` yerine yenisi geldi
 Yol: `uv pip install -r <dosya> --override <gevsetilenler>`. Yeni surum baska bir paketin istegiyle (awscli `PyYAML<5.4`)
 catissa da kurulabilir; pip'te bunun karsiligi yoktur. Kurulum her dustugunde adi gecen paket bir basamak ilerler:
   1. sabitteki surum ya da ustu, yalniz hazir tekerlek  2. ayni aralik, kaynaktan derleme de olur  3. paket atlanir
+     (kurulan baska bir paket onu zorunlu istiyorsa atlanmaz, #656)
 Adi okunamayan hata, korunacak baska sabit olmamasi, uv yoklugu ya da biten basamaklar -> None: eski esnek kurulum calisir.
 """
 import re
@@ -21,6 +22,8 @@ MAX_INCLUDE_DEPTH = 3
 WHEEL_ONLY, ANY_BUILD, SKIP = 1, 2, 3
 OVERRIDE_NAME = "repo-runner-fix623-overrides.txt"
 _PKG = r"([A-Za-z0-9][A-Za-z0-9._-]*)"
+# Tek okunusu var: `=` hem islec hem surum sayilabilseydi uzun kosullu satirda arama ustel surerdi.
+_SPECS = r"(?:[=<>~!]+[^\s,=<>~!]+(?:,\s*[=<>~!]+[^\s,=<>~!]+)*)"
 _FAILED = tuple(re.compile(p, re.M) for p in (
     rf"Failed to build '{_PKG}(?:==[^']*)?' when",  # pip >= 25
     rf"Failed building wheel for {_PKG}\s*$",
@@ -28,11 +31,14 @@ _FAILED = tuple(re.compile(p, re.M) for p in (
     rf"No matching distribution found for {_PKG}",
     rf"Failed to (?:download and )?build `{_PKG}(?:==[^`]*| @ [^`]*)?`",  # uv
     rf"Wheels are required for `{_PKG}`",
-    rf"\b{_PKG}(?:\[[^\]]*\])?(?:[=<>~!]=?[^\s,]*)? ha(?:s|ve) no (?:usable )?wheels",
+    # Fix #657: `ad>=2.18.4,<=2.34.1 has no usable wheels` araligin ucunu ad saniyordu; kosul butun okunur, satir kirilabilir
+    rf"(?<![\w.,<>=~!-]){_PKG}(?:\[[^\]]*\])?{_SPECS}?\s+ha(?:s|ve)\s+no\s+(?:usable\s+)?wheels",
     rf"there (?:is|are) no versions? of {_PKG}",
     rf"Because {_PKG} was not found in the package registry",
 ))
+_NOT_A_NAME = re.compile(r"v?\d+(?:[.-]\d+)*(?:[.-]?(?:a|b|rc|post|dev)\d*)*", re.I)  # Fix #657: surum numarasi
 _LINE = re.compile(rf"^{_PKG}\s*(\[[^\]]*\])?\s*([^;#]*)")
+_MISSING = re.compile(rf"The package `{_PKG}` requires `{_PKG}[^`]*`, but it's not installed")  # `uv pip check`
 _VERSION = re.compile(r"(?:==|~=|>=)\s*(\d[\w.]*?)(?:\.\*)?(?:\+[\w.]+)?\s*(?:,|$)")
 
 
@@ -41,8 +47,9 @@ def norm(name: str) -> str:
 
 
 def failed_packages(output: str) -> list[str]:
-    """pip/uv ciktisinda kurulamadigi adiyla yazan paketler (normallesmis); yerel yol ya da URL sayilmaz."""
-    return list(dict.fromkeys(norm(n.rstrip(".")) for rx in _FAILED for n in rx.findall(output)))
+    """pip/uv ciktisinda kurulamadigi adiyla yazan paketler (normallesmis); yerel yol, URL ya da surum sayilmaz."""
+    names = (n.rstrip(".") for rx in _FAILED for n in rx.findall(output))
+    return list(dict.fromkeys(norm(n) for n in names if not _NOT_A_NAME.fullmatch(n)))
 
 
 def requirements(req_file: Path, repo_dir: Path, depth: int = 0) -> dict[str, tuple[str, str]]:
@@ -85,10 +92,27 @@ def _command(python_bin: Path, req_name: str, extras: list[str], override: Path,
     return [*cmd, "--index-strategy", "unsafe-best-match"] if "--extra-index-url" in text else cmd
 
 
+def _drop_broken(python_bin: Path, skipped: list[str], run: Callable[[list[str], Callable[[str], None]], int],
+                 log: Callable[[str], None]) -> bool:
+    """Fix #656: atlanan paketi zorunlu isteyen kurulu paket var mi (pydantic -> pydantic-core)? Varsa o da kaldirilir:
+    kalirsa eski esnek kurulum onu "zaten kurulu" sayar ve ayni derlenemeyen surumu yine ister."""
+    seen: list[str] = []
+    run(["uv", "pip", "check", "--python", str(python_bin)], seen.append)
+    broken = {norm(owner): norm(dep) for owner, dep in _MISSING.findall("\n".join(seen)) if norm(dep) in skipped}
+    if not broken:
+        return False
+    log("[RETRY] Atlanan paket başka bir paketin zorunlu bağımlılığı, atlanamaz (Fix #656): "
+        + ", ".join(f"{owner} -> {dep}" for owner, dep in broken.items()))
+    run(["uv", "pip", "uninstall", "--python", str(python_bin), *broken], lambda _line: None)
+    return True
+
+
 def install(python_bin: Path, repo_dir: Path, req_name: str, extras: list[str], output: str,
             run: Callable[[list[str], Callable[[str], None]], int], log: Callable[[str], None],
-            unusable: Callable[[str], bool] = lambda _n: False) -> Optional[bool]:
-    """True: kuruldu. False: kullanici durdurdu. None: bu yol uygulanamadi, cagiran eski esnek kuruluma doner."""
+            unusable: Callable[[str], bool] = lambda _n: False,
+            recover: Callable[[str], Optional[bool]] = lambda _out: None) -> Optional[bool]:
+    """True: kuruldu. False: kullanici durdurdu. None: bu yol uygulanamadi, cagiran eski esnek kuruluma doner.
+    `recover`: dusen turun ciktisina sabit gevsetmeyen bir care (Fix #655); None disindaki sonucu kesindir."""
     req_file = repo_dir / req_name
     reqs = requirements(req_file, repo_dir)
     failed = failed_packages(output)
@@ -112,10 +136,15 @@ def install(python_bin: Path, repo_dir: Path, req_name: str, extras: list[str], 
         rc = run(_command(python_bin, req_name, extras, override, levels, text), seen.append)
         if rc == 0:
             if skipped := [n for n, level in levels.items() if level >= SKIP]:
+                needed = [n for n in skipped if not unusable(n)]  # dagitima bagli paket (#299) esnek yolda da kurulmaz
+                if needed and _drop_broken(python_bin, needed, run, log):
+                    return None
                 log(f"[WARN] Skipped incompatible package: {', '.join(skipped)}")
             return True
         if rc < 0 or rc == 15:
             return False
+        if (recovered := recover("\n".join(seen))) is not None:
+            return recovered
         failed = failed_packages("\n".join(seen))
         if not failed:
             return None
