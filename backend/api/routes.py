@@ -525,11 +525,12 @@ async def _start_sidecars_if_needed(
     explicit_env: Optional[dict] = None,
 ) -> list[str]:
     """Bring up compose-declared databases/caches before the app; containerized apps join their network."""
-    from backend.services import companion_sidecar, compose_native_env, symlink_clone
+    from backend.services import ci_services_sidecar, companion_sidecar, compose_native_env, symlink_clone
     cmd = symlink_clone.rewrite(cmd, target_dir)  # Fix #539: git baglari Windows'ta duz dosya; sinyal yoksa cmd ayni
     infra = sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir)
     if companions:  # Fix #496: the frontend's own backend; a multi-service run already starts it itself
         infra = infra + companion_sidecar.services(svc_dir, target_dir)
+    infra = infra + ci_services_sidecar.for_run(active_runs.get(run_key.split(":", 1)[0]), target_dir, infra)  # Fix #624
     if not infra or not await asyncio.to_thread(env_manager.ensure_docker_daemon, log):
         return cmd
     is_docker_app = bool(cmd) and cmd[0] == "docker"

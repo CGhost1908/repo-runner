@@ -21,7 +21,8 @@ from typing import Optional
 
 import yaml
 
-from backend.services import declared_env, local_secret, missing_env_retry, path_guard, prefixed_env, search_path_env, sidecars
+from backend.services import (ci_services_sidecar, declared_env, local_secret, missing_env_retry, path_guard, prefixed_env,
+                              search_path_env, sidecars)
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.stack_info import REPO_SKIP_DIRS
 
@@ -43,14 +44,14 @@ _PRODUCTION_RULE = re.compile(r"\b(?:for|in) production\b", re.IGNORECASE)
 _LOCAL_MODE = {"production": "development", "prod": "dev"}
 
 
-def named_variables(lines) -> list[str]:
-    """Gunluk sonunda sikayet cumlesinin andigi degisken adlari, gorulus sirasiyla."""
+def named_variables(lines, reserved: bool = False) -> list[str]:
+    """Gunluk sonunda sikayet cumlesinin andigi degisken adlari, gorulus sirasiyla (`reserved`: `DB_PORT` gibi adlar da)."""
     out: list[str] = []
     for line in list(lines or [])[-TAIL_LINES:]:
         text = str(line)
         if text.lstrip().startswith(("[HINT]", "[RETRY]", "[ENV]", "$ ")) or not _COMPLAINT.search(text):
             continue
-        out += [n for n in _NAME.findall(text) if not _RESERVED.match(n)]
+        out += [n for n in _NAME.findall(text) if reserved or not _RESERVED.match(n)]
     return list(dict.fromkeys(out))
 
 
@@ -126,6 +127,9 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
         return fresh, ("bu bilgisayarda üretilen rastgele değer (Fix #621; günlüğe yazılmaz, koşunun durum kaydında "
                        f"`{ENV_KEY}` altında okunur)")
     given = {**run.get(ENV_KEY, {}), **(run.get(missing_env_retry.ENV_KEY) or {})}
+    if ci := ci_services_sidecar.plan(run, list(lines or [])[-TAIL_LINES:], named_variables(lines, reserved=True), repo_dir):
+        run[RETRY_KEY] = [*tried, ci[1]]  # Fix #624
+        return ci[0], ".github/workflows (`services:` ile kurulan yan servis ve bağlantı değerleri, Fix #624)"
     if encoded := declared_env.base64_values(list(lines or [])[-TAIL_LINES:], _known_values(repo_dir, svc_dir, given)):
         if not any(set(encoded) <= set(t) for t in tried):  # Fix #533
             run[RETRY_KEY] = [*tried, list(encoded)]
