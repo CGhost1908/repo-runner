@@ -517,10 +517,11 @@ async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, targ
 
 
 async def _start_sidecars_if_needed(
-    cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None], companions: bool = True
+    cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None], companions: bool = True,
+    explicit_env: Optional[dict] = None,
 ) -> list[str]:
     """Bring up compose-declared databases/caches before the app; containerized apps join their network."""
-    from backend.services import companion_sidecar
+    from backend.services import companion_sidecar, compose_native_env
     infra = sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir)
     if companions:  # Fix #496: the frontend's own backend; a multi-service run already starts it itself
         infra = infra + companion_sidecar.services(svc_dir, target_dir)
@@ -536,7 +537,11 @@ async def _start_sidecars_if_needed(
         return sidecars.join_pod(cmd, target_dir, infra)
     native = sidecars.native_host_env(svc_dir, infra) or sidecars.native_host_env(target_dir, infra)  # Fix #292
     own_envs = [d / n for d in (svc_dir, target_dir) for n in (".env", ".env.example", ".env.sample", ".env.template")]
+    lead = [a.split("=", 1)[0] for a in cmd[:next((i for i, a in enumerate(cmd) if "=" not in a or a.startswith("-")), len(cmd))]]
+    declared = compose_native_env.app_environment(  # Fix #368: other `environment:` keys of the compose app (healthysync: API_TOKEN)
+        target_dir, infra, own_envs, [*lead, *(explicit_env or {}), *os.environ])
     native = {**sidecars.compose_env_file_env(target_dir, infra, own_envs),  # Fix #352
+              **declared,
               **sidecars.compose_app_host_env(target_dir, infra, own_envs), **native}  # Fix #355 (compose environment wins over env_file)
     native = {**{k: v for s in infra if s.get("native_env") for k, v in s["app_env"].items()}, **native}  # Fix #492
     if native:
@@ -1582,7 +1587,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     await asyncio.to_thread(env_manager.ensure_docker_daemon, log)
                 if idx == 0:
                     pre_sidecar_cmd = cmd
-                    cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False)
+                    cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False,
+                                                          explicit_env=svc_extra_env)
                     await _django_makemigrations_step(svc.run_command, pre_sidecar_cmd, cmd, svc_dir, target_dir,
                                                       stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
                     await _schema_step(proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
@@ -1785,7 +1791,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         cmd, svc_extra_env = named_env_retry.apply(  # Fix #466
             cmd, svc_extra_env, active_runs[run_id].get(named_env_retry.ENV_KEY, {}))
         pre_sidecar_cmd = cmd
-        cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log)
+        cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log, explicit_env=svc_extra_env)
         await _django_makemigrations_step(stack_info.run_command, pre_sidecar_cmd, cmd, svc_work_dir, target_dir,
                                           stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
         await _schema_step(run_id, stack_info.run_command, svc_work_dir, target_dir, stack_info.entrypoint, svc_extra_env,
