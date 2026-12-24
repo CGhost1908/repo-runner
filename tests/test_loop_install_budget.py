@@ -55,3 +55,15 @@ def test_short_install_keeps_the_old_base_limit():
 
     (_, _, timed_out, reason), end = _run(script)
     assert timed_out and reason == "base" and end < 730
+
+
+def test_multi_service_launch_line_also_opens_the_launch_budget():
+    """TruePPM/trueppm 3d901e0: iki kurulum 761 sn surdu, arka uc yeni baslamisken 903 sn'de kesildi."""
+    def script(t):
+        if t < 850:
+            return _installing(t)
+        logs = _installing(850)["logs"] + ["--> Step 4 [BACKEND :8308]: Launching $ python.exe manage.py runserver 0.0.0.0:8308"]
+        return {"status": "running", "logs": logs, "is_healthy": t >= 1200}
+
+    (st, _, timed_out, _), end = _run(script)
+    assert st["is_healthy"] and not timed_out and 1200 <= end < 1210

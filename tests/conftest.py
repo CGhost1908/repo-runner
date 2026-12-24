@@ -40,3 +40,15 @@ def _isolated_contribution_store(monkeypatch, tmp_path):
 def _min_free_space_zero(monkeypatch):
     """Birim testler gercek surucu bos alanina takilmasin; disk kontrolu testleri kendi esigini monkeypatch'ler."""
     monkeypatch.setenv("REPO_RUNNER_MIN_FREE_MB", "0")
+
+
+@pytest.fixture(autouse=True)
+def _loop_never_touches_real_folders(monkeypatch, tmp_path):
+    """Deneme dongusunun gercek onbellek klasorleri ve gunlugu testlere kapalidir.
+
+    2026-12-25: bir test `prune_caches(busy=False)`i gercek CACHE_DIRS ile cagiriyordu; her test kosusu bilgisayarin pnpm/pip
+    depolarini siliyor, o sirada suren deneme kurulumu ENOENT ile dusebiliyordu (Crossmint/crossmint-sdk 9bcc522)."""
+    from tools.trials import loop
+
+    monkeypatch.setattr(loop, "CACHE_DIRS", ())
+    monkeypatch.setattr(loop, "LOG_DIR", tmp_path)

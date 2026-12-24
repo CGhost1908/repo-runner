@@ -240,6 +240,7 @@ def test_sqlite_cannot_open_is_db_unreachable():
 
 def test_prune_caches_skips_package_manager_stores_while_busy(monkeypatch):
     from tools.trials import loop
+    monkeypatch.setattr(loop, "CACHE_DIRS", ())  # gercek pnpm/pip depolari silinmesin
     ran = []
     monkeypatch.setattr(loop, "log", lambda msg: None)
     monkeypatch.setattr(loop, "free_disk_gb", lambda: 3.0)

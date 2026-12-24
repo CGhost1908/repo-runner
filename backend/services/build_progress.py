@@ -31,6 +31,8 @@ _BUILD_LINE = re.compile(
     # Fix #404: imaj katmanlari ve JS derleyicileri (tsdown `ℹ`/`✔ Build complete in`, vite, next build). Gelistirme sunucusunun `Compiled`
     # satiri bilerek yok: izleme dongusu beklemeyi sinira kadar uzatirdi
     r"[0-9a-f]{12}: (?:Pulling|Download|Verifying|Extracting|Pull complete)|ℹ .*(?:Build start|entry: |\d (?:[kM]?B)\b)|"
+    # Fix #670: dx (Dioxus) `862.16s  INFO Compiled [114/396]: utf_types`; rust-ui/ui 980 sn'de derlenirken kesildi
+    r"[\d.]+s\s+INFO Compiled \[\s*\d+/\d+\]|"
     r"✔ Build complete in|✓ \d+ modules transformed|✓ built in|Creating an optimized production build)")
 
 
