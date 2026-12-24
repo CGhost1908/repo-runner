@@ -37,6 +37,7 @@ READY_FLOOR_S = 10
 POD_IMAGE = "alpine:3"
 DOCKER_SHORT_S = 30    # rm / exec / logs
 DOCKER_RUN_S = 600     # `docker run -d` may pull the image first
+DOCKER_BUILD_S = 900   # Fix #490: `docker build` of a repo-defined database image
 LOOPBACK = "127.0.0.1"  # pod ports are never published on 0.0.0.0 (Fix #48)
 
 
@@ -420,6 +421,9 @@ def infra_services(repo_dir: Path) -> list[dict]:
         }
         if entrypoint:
             entry["entrypoint"] = entrypoint[0]
+        if entry["image"] == svc["image"] and (build := compose_details.build_plan(  # Fix #490; #234 already swapped the rest
+                repo_dir, _compose_dir(repo_dir), svc, lambda img: _is_infra_image(_image_base(img)))):
+            entry["build"] = build
         if len(names) > 1:
             entry["aliases"] = names[1:]
         if files := compose_details.repo_files(repo_dir, _compose_dir(repo_dir), svc, variables):  # Fix #484
@@ -758,6 +762,17 @@ def _docker(args: list[str], timeout: float = DOCKER_SHORT_S) -> subprocess.Comp
         return subprocess.CompletedProcess(["docker", *args], 127, "", f"Docker bulunamadı (docker komutu PATH'te yok): {exc}")
 
 
+def _built_image(name: str, build: dict, log: Optional[Callable[[str], None]]) -> str:
+    """Fix #490: the locally built database image (gratis-gis: postgis + pg_partman) as compose builds it; on failure its base."""
+    tag = f"{name}:local"
+    res = _docker(["build", "-t", tag, "-f", build["dockerfile"], build["context"]], timeout=DOCKER_BUILD_S)
+    if res.returncode == 0:
+        return tag
+    if log:
+        log(f"[SIDECAR] {name}: imaj derlenemedi, taban imajı {build['base']} kullanılıyor: {(res.stderr or '').strip()[-200:]}")
+    return build["base"]
+
+
 def _run_with_files(name: str, spec: list[str], files: list, log: Optional[Callable[[str], None]]) -> subprocess.CompletedProcess:
     """Fix #484: create -> copy the repo's own init/config files in -> start. A copy, never a bind mount of a host folder."""
     res = _docker(["create", *spec], timeout=DOCKER_RUN_S)
@@ -1075,7 +1090,8 @@ def start_pod(
     for svc, name in zip(services, names):
         env_args = [a for e in svc["env"] for a in ("-e", e)]
         entry = ["--entrypoint", svc["entrypoint"]] if svc.get("entrypoint") else []
-        spec = ["--name", name, "--network", f"container:{pod}", *env_args, *entry, svc["image"], *svc["command"]]
+        image = _built_image(name, svc["build"], log) if svc.get("build") else svc["image"]
+        spec = ["--name", name, "--network", f"container:{pod}", *env_args, *entry, image, *svc["command"]]
         res = _run_with_files(name, spec, svc["files"], log) if svc.get("files") else _docker(["run", "-d", *spec], timeout=DOCKER_RUN_S)
         if log:
             log(f"[SIDECAR] {svc['name']} ({svc['image']}) " + ("started" if res.returncode == 0 else f"FAILED: {res.stderr.strip()[:200]}"))

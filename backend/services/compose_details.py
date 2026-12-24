@@ -146,3 +146,25 @@ def tar_bytes(files: list[tuple[Path, str]]) -> bytes:
             info.size, info.mode = len(data), 0o755 if script else 0o644
             tar.addfile(info, io.BytesIO(data))
     return buf.getvalue()
+
+
+def build_plan(repo_dir: Path, compose_dir: Path, svc: dict, is_infra) -> Optional[dict]:
+    """Fix #490: `build:` + kayit defterinde olmayan yerel imaj adi -> {context, dockerfile, base}; Dockerfile'in son `FROM`u
+    altyapi imaji degilse, baglam repo disindaysa ya da imaj adi bir kayit defteri adresiyse None."""
+    build = svc.get("build")
+    if build is None or "/" in str(svc.get("image", "")):
+        return None
+    spec = build if isinstance(build, dict) else {"context": build}
+    try:
+        root = repo_dir.resolve()
+        context = (compose_dir / str(spec.get("context") or ".")).resolve()
+        dockerfile = (context / str(spec.get("dockerfile") or "Dockerfile")).resolve()
+        context.relative_to(root)
+        dockerfile.relative_to(root)
+        text = dockerfile.read_text(encoding="utf-8", errors="ignore")
+    except (OSError, ValueError):
+        return None
+    bases = re.findall(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)", text, re.M | re.I)
+    if not bases or "$" in bases[-1] or not is_infra(bases[-1]):
+        return None
+    return {"context": str(context), "dockerfile": str(dockerfile), "base": bases[-1]}
