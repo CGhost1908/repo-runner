@@ -144,8 +144,9 @@ def _env(kind: str, login: dict) -> list[str]:
 
 def services(repo_dir: Path, existing: list[dict]) -> list[dict]:
     """`sidecars.infra_services` ile ayni bicimde yan servis girdileri; kosul yoksa []."""
+    from backend.services.disposable_db import under_other_compose
     from backend.services.env_loopback_sidecar import has_compose
-    data = None if has_compose(repo_dir) else config_file(repo_dir)
+    data = None if has_compose(repo_dir) or under_other_compose(repo_dir) else config_file(repo_dir)
     if data is None:
         return []
     manifest = "\n".join((repo_dir / n).read_text(encoding="utf-8", errors="ignore") for n in _MANIFESTS if (repo_dir / n).is_file())

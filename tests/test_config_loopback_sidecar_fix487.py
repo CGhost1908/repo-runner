@@ -81,3 +81,11 @@ def test_compose_or_production_file_means_no_change(tmp_path):
     _repo(tmp_path, SKELETON)
     (repo / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
     assert _names(repo) == []
+
+
+def test_parent_compose_decides_for_a_sub_folder(tmp_path):
+    """Alt klasordeki ayar dosyasi, ust klasordeki compose'un veritabanini golgelememeli."""
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "docker-compose.yml").write_text("services:\n  db: {image: 'mysql:8'}\n", encoding="utf-8")
+    (tmp_path / "server").mkdir()
+    assert _names(_repo(tmp_path / "server", SKELETON)) == [] and _names(tmp_path) == ["db"]
