@@ -324,6 +324,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#359", "8398fc3", ["openstax/openstax-cms"]),
     # #360 (Madde 10av): Laravel dump'ini yukleyen mariadb-client 11.8 TLS ister, yerel yan servis TLS sunmaz -> kapsayicida `[client] skip-ssl` (RAWeb: `ERROR 2026 (HY000): TLS/SSL error: SSL is required`)
     ("#360", "10127ea", ["RetroAchievements/RAWeb"]),
+    # #361 (Madde 10aw): `template.env` / `example.env` / `sample.env` / `env.*` da `.env` ornegi sayilir; yoksa `.env` hic uretilmiyordu (Nerimity: `PrismaConfigEnvError: Cannot resolve environment variable: DATABASE_URL`, repoda yalniz template.env var; yerel PostgreSQL yan servisi ayri aciktir)
+    ("#361", "a028a5b", ["Nerimity/nerimity-server"]),
+    # #362 (Madde 10aw): `nuxt start` / `next start` uretim derlemesi yokken `.nuxt/dist` hatasiyla dusuyordu -> deponun tek `nuxt build` betigi (build:nuxt) start'tan once calisir (open-fixture-library: `FATAL No build files found in /app/.nuxt/dist/server`)
+    ("#362", "e686e51", ["OpenLightingProject/open-fixture-library"]),
 ]
 
 

@@ -312,3 +312,9 @@ def test_madde_10p_rules_map_to_their_repos():
     assert rules["#307"] == ("1512100", ["usetrmnl/kuroshiro"])
     assert rules["#308"] == ("10d330d", ["Shmakov/Honeypot"])
     assert rules["#309"] == ("a22fa43", ["itpropro/nuxt-oidc-auth"])
+
+
+def test_madde_10aw_rules_map_to_their_repos():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#361"] == ("a028a5b", ["Nerimity/nerimity-server"])
+    assert rules["#362"] == ("e686e51", ["OpenLightingProject/open-fixture-library"])
