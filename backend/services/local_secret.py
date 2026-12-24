@@ -8,6 +8,11 @@ Kurallar:
     uretim komutlari sayilir; "guclu bir sifre secin" gibi cumleler yetmez.
   * Dis hizmet anahtari (saglayici adi, API anahtari, OAuth istemci sirri) ASLA uretilmez: uydurma deger orada ise yaramaz.
   * Deger cagirana doner; dosyaya ve gunluge yazilmaz.
+
+Fix #621: uygulama ornek dosyadan gelen degeri yer tutucu diye REDDEDIP yenisinin uretilmesini istiyorsa talimat
+uygulamanin kendi cumlesidir (gnacho/netpulse 132ac7d.log:542 `- AUTH_PASS: contains a placeholder value from
+.env.example; generate a real secret`). Burada ad kurali daha dardir: adin butun sozcukleri uygulamanin kendi oturum,
+parola ya da imza sozcugu (ya da deponun adi) olmali; `ADGUARD_PASS`, `DB_PASSWORD`, `*_TOKEN` baska bir seye aittir.
 """
 import base64
 import re
@@ -26,6 +31,14 @@ _EXTERNAL_NAME = re.compile(
     r"AUTH0|OKTA|VERCEL|NEON|PLANETSCALE|UPSTASH|ALGOLIA|MAPBOX|MAXMIND|CONTENTFUL|SANITY|SHOPIFY|SPOTIFY|TWITCH|TWITTER|"
     r"FACEBOOK|APPLE|MICROSOFT|NOTION|LINEAR|DATADOG|NPM|DOCKER)(?:_|$)")
 MIN_BYTES, MAX_BYTES, MAX_DOC = 16, 128, 400_000
+REPLACED_KEY = "local_secret_replaced"  # Fix #621: yerine rastgele deger uretilmis adlar (kosu basina bir kez)
+_REJECTED = re.compile(r"\b(?:placeholder|default|example|sample|insecure|weak)\b", re.IGNORECASE)
+_GENERATE = re.compile(r"\b(?:generate|random(?:ly)?|openssl rand)\b", re.IGNORECASE)
+_WORD = re.compile(r"(?<![A-Za-z0-9_$%{.])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![A-Za-z0-9_(])")
+_SECRET_WORDS = frozenset({"SECRET", "KEY", "SALT", "PASS", "PASSWORD", "PASSPHRASE", "PEPPER"})
+_OWN_WORDS = _SECRET_WORDS | {"APP", "APPLICATION", "SERVER", "WEB", "AUTH", "ADMIN", "ROOT", "MASTER", "USER", "INITIAL",
+                              "DEFAULT", "LOGIN", "SESSION", "COOKIE", "JWT", "CSRF", "HASH", "HMAC", "SIGNING", "SIGN",
+                              "ENCRYPTION", "ENCRYPT", "REFRESH", "BASE", "NEXTAUTH", "NUXTAUTH", "DJANGO", "FLASK"}
 
 
 def _b64(n: int) -> str:
@@ -42,6 +55,29 @@ _COMMANDS: tuple[tuple[re.Pattern, Callable[[int], str], int], ...] = (
     (re.compile(r"randomBytes\((\d{1,3})\)\.toString\([\\'\"]*base64[\\'\"]*\)"), _b64, 32),
     (re.compile(r"\b(?:rake|rails) secret\b()"), secrets.token_hex, 64),
 )
+
+
+def _is_own(name: str, repo_dir: Path) -> bool:
+    words = set(name.split("_"))
+    repo_words = {w.upper() for w in re.split(r"[^A-Za-z0-9]+", repo_dir.name) if w}
+    return bool(words & _SECRET_WORDS) and not _EXTERNAL_NAME.search(name) and words <= _OWN_WORDS | repo_words
+
+
+def rejected_placeholders(lines, repo_dir: Path) -> list[str]:
+    """Fix #621: ayni satirda hem yer tutucu diye reddedilen hem de uretilmesi istenen, uygulamaya ait gizli deger adlari."""
+    out = [n for line in map(str, lines or ()) if _REJECTED.search(line) and _GENERATE.search(line)
+           for n in _WORD.findall(line) if _is_own(n, repo_dir)]
+    return list(dict.fromkeys(out))
+
+
+def replace_rejected(run: dict, lines, repo_dir: Path, env_files) -> dict[str, str]:
+    """{ad: rastgele deger}; deponun kendi uretim komutu varsa onunla, yoksa 32 onaltilik karakter. Ayni ad iki kez uretilmez."""
+    done = run.get(REPLACED_KEY, [])
+    names = [n for n in rejected_placeholders(lines, repo_dir) if n not in done]
+    if not names:
+        return {}
+    run[REPLACED_KEY] = [*done, *names]
+    return {**{n: secrets.token_hex(MIN_BYTES) for n in names}, **generate(names, repo_dir, env_files)[0]}
 
 
 def _generator(text: str) -> Optional[Callable[[], str]]:

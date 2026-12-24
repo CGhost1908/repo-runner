@@ -118,6 +118,13 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
     tried = run.get(RETRY_KEY, [])
     if len(tried) >= MAX_ROUNDS:
         return None
+    fresh = local_secret.replace_rejected(run, list(lines or [])[-TAIL_LINES:], repo_dir, sample_env_files(repo_dir, svc_dir))
+    if fresh:  # Fix #621: ornek deger yer tutucu diye reddedildi; #441'in verdigi ayni ad da yeni degere birakilir
+        if earlier := run.get(missing_env_retry.ENV_KEY):
+            run[missing_env_retry.ENV_KEY] = {k: v for k, v in earlier.items() if k not in fresh}
+        run[RETRY_KEY] = [*tried, list(fresh)]
+        return fresh, ("bu bilgisayarda üretilen rastgele değer (Fix #621; günlüğe yazılmaz, koşunun durum kaydında "
+                       f"`{ENV_KEY}` altında okunur)")
     given = {**run.get(ENV_KEY, {}), **(run.get(missing_env_retry.ENV_KEY) or {})}
     if encoded := declared_env.base64_values(list(lines or [])[-TAIL_LINES:], _known_values(repo_dir, svc_dir, given)):
         if not any(set(encoded) <= set(t) for t in tried):  # Fix #533
