@@ -90,7 +90,7 @@ def embed_prelude(repo_dir: Path) -> str:
 # `mkdir -p` (eski davranis). Konteynerde Node apt ile kurulur (#250 kalibi); ana makineye dokunulmaz. Derleme
 # basarisiz olursa bos klasor kalir ve akis eskisi gibi surer.
 FRONTEND_NOTE = "Fix #263: rust-embed klasörünün ön yüz paketi cargo'dan önce konteynerde kurulup derlenir"
-_NODE_APT = ("(apt-get update && apt-get install -y --no-install-recommends nodejs npm"
+_NODE_APT = ("(apt-get update && apt-get install -y --no-install-recommends curl ca-certificates nodejs npm"
              " || echo 'UYARI: nodejs/npm kurulamadi, derlemeye devam ediliyor')")
 
 

@@ -25,7 +25,7 @@ _MAX_BYTES = 300_000
 _MAX_TARGETS = 8
 _MAX_FE_DEPTH = 3
 _PLACEHOLDER_TEXT = "Repo Runner yer tutucu: arayuz derlenmedi, //go:embed hedefi eksikti"
-_APT_NODE = ("(apt-get update && apt-get install -y --no-install-recommends nodejs npm"
+_APT_NODE = ("(apt-get update && apt-get install -y --no-install-recommends curl ca-certificates nodejs npm"
              " || echo 'UYARI: Node kurulamadi, arayuz derlenemeyebilir')")
 
 

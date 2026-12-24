@@ -1720,7 +1720,7 @@ _GRADLE_NODE_CALL = re.compile(
 _GRADLE_NODE_PLUGIN = re.compile(r"com\.github\.node-gradle|com\.moowork\.node|nodeVersion|nodeDownload")
 _MAVEN_NODE_CALL = re.compile(
     r"""<executable>\s*(?:npm|npx|node)(?:\.cmd)?\s*</executable>|<exec\s[^>]*executable\s*=\s*["'](?:npm|npx|node)(?:\.cmd)?["']""")
-JAVA_NODE_PRELUDE = ("(apt-get update && apt-get install -y --no-install-recommends nodejs npm"
+JAVA_NODE_PRELUDE = ("(apt-get update && apt-get install -y --no-install-recommends curl ca-certificates nodejs npm"
                      " || echo 'UYARI: nodejs/npm kurulamadi, derlemeye devam ediliyor')")
 JAVA_NODE_NOTE = "Fix #250: Java derlemesi npm/node çağırıyor; konteynerde nodejs ve npm kurulur"
 
