@@ -5,7 +5,7 @@ sonuncusunda `failed to copy: httpReadSeeker: failed open: failed to do request:
 "https://production.cloudfront.docker.com/...": context deadline exceeded`, ardindan cikis 1. Inen katmanlar Docker'da
 kalir, yani ikinci deneme yalniz eksigi indirir. Kimlik, kota (`toomanyrequests`) ve `not found` gecici degildir.
 
-Fix #643: Docker istemcisi motorla baglantisini kapsayici calisirken kaybederse (`level=error msg="error waiting for
+Fix #644: Docker istemcisi motorla baglantisini kapsayici calisirken kaybederse (`level=error msg="error waiting for
 container: unexpected EOF"`, cikis 125) uygulama hata vermemistir; motor yeniden baslamistir. Ayni komut bir kez yeniden
 denenir. Kanit (liberusoftware/project-real-estate-laravel-php-filament, 4dde2e7.log:1567-1568): composer indirirken
 motor koptu, kayit 120 sn'de `fail`; ayni satir iloveitaly/python-starter-template d90aca7.log:1352 icinde de var. Kimlik/kota/`not found` gibi kalici

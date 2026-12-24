@@ -1,4 +1,4 @@
-"""Fix #643: Docker motoru kapsayici beklenirken koptuysa ayni komut bir kez; imza yoksa davranis ayni (ağsız)."""
+"""Fix #644: Docker motoru kapsayici beklenirken koptuysa ayni komut bir kez; imza yoksa davranis ayni (ağsız)."""
 import asyncio
 
 from backend.api import routes
@@ -25,15 +25,15 @@ def test_engine_loss_retries_same_command_once(tmp_path, monkeypatch):
     monkeypatch.setattr(routes, "_execute_pipeline", fake_exec)
     stack = type("S", (), {"framework": "php_docker", "install_command": None,
                            "run_command": "docker run --rm -p 8308:8308 app"})()
-    routes.active_runs["t643"] = {"status": StatusEnum.RUNNING, "logs": list(LOG), "port": 8308}
+    routes.active_runs["t644"] = {"status": StatusEnum.RUNNING, "logs": list(LOG), "port": 8308}
     try:
-        args = ("t643", RunRequest(repo_url="https://example.invalid/o/r", port=8308), tmp_path, tmp_path, stack, logged.append)
+        args = ("t644", RunRequest(repo_url="https://example.invalid/o/r", port=8308), tmp_path, tmp_path, stack, logged.append)
         results = [asyncio.run(routes._retry_after_exit(*args)) for _ in range(2)]
     finally:
-        routes.active_runs.pop("t643", None)
+        routes.active_runs.pop("t644", None)
     assert results == [True, False] and len(seen) == 1
     assert seen[0].services[0].run_command == "docker run --rm -p 8308:8308 app"
-    assert seen[0].services[0].install_command is None and any("#643" in m for m in logged)
+    assert seen[0].services[0].install_command is None and any("#644" in m for m in logged)
 
 
 def test_signature_matches_only_the_engine_line_in_the_tail():
