@@ -46,6 +46,7 @@ LOOPBACK = "127.0.0.1"  # pod ports are never published on 0.0.0.0 (Fix #48)
 _PORT_LOCK = threading.Lock()
 _RESERVED_HOST_PORTS: set[int] = set()   # ports handed out to pods of this process that may not listen yet
 _POD_PORT_MAPS: dict[str, dict[int, int]] = {}   # pod name -> {wanted host port: host port actually used}
+_ENV_LOOPBACK_PODS: set[str] = set()             # Fix #363: pods that carry a `.env`-declared loopback Postgres/Redis sidecar
 _PORT_CONFLICT_MARKERS = ("already allocated", "ports are not available", "address already in use")
 POD_START_ATTEMPTS = 3
 
@@ -380,6 +381,8 @@ def infra_services(repo_dir: Path) -> list[dict]:
     from backend.services import mongo_sidecar  # Fix #312: Node uygulamasi yerel MongoDB bekliyor, compose mongo kurmuyor
     if mongo := mongo_sidecar.service(repo_dir, out):
         out.append(mongo)
+    from backend.services import env_loopback_sidecar  # Fix #363: compose'suz depoda .env yerel loopback Postgres/Redis bildiriyor
+    out.extend(env_loopback_sidecar.services(repo_dir, out))
     return out
 
 
@@ -749,8 +752,27 @@ def _free_host_port(exclude: set[int]) -> int:
     raise RuntimeError("no free loopback port")
 
 
+def has_env_loopback_pod(containers: list[str]) -> bool:
+    return any(c in _ENV_LOOPBACK_PODS for c in containers)
+
+
+_PORTLESS = {"postgres": 5432, "postgresql": 5432, "redis": 6379}
+
+
+def implicit_port_env(env: dict[str, str], moved: dict[int, int]) -> dict[str, str]:
+    """Fix #363: `postgresql://u:p@localhost/db` / `redis://localhost` carry the scheme's DEFAULT port implicitly; when that
+    sidecar port moved, the explicit new port is added (loopback hosts only; `remap_env` only handles explicit ports)."""
+    out: dict[str, str] = {}
+    for key, val in env.items():
+        m = re.fullmatch(r"([A-Za-z]+)://((?:[^@/]*@)?(?:localhost|127\.0\.0\.1|\[::1\]))(/.*|\?.*)?", str(val).strip().strip("\"'"))
+        if m and (dp := _PORTLESS.get(m.group(1).lower())) in moved:
+            out[key] = f"{m.group(1)}://{m.group(2)}:{moved[dp]}{m.group(3) or ''}"
+    return out
+
+
 def forget_pod(container: str) -> None:
     """Release the host ports of a pod once it is removed (called when its containers are removed)."""
+    _ENV_LOOPBACK_PODS.discard(container)
     with _PORT_LOCK:
         for port in _POD_PORT_MAPS.pop(container, {}).values():
             _RESERVED_HOST_PORTS.discard(port)
@@ -952,6 +974,10 @@ def start_pod(
         if not any(m in err.lower() for m in _PORT_CONFLICT_MARKERS):
             break  # not a port clash: another port would not help
     moved = {w: u for w, u in assigned.items() if w != u}
+    if any(s.get("env_loopback") for s in services):
+        _ENV_LOOPBACK_PODS.add(pod)
+    else:
+        _ENV_LOOPBACK_PODS.discard(pod)
     if moved:
         _POD_PORT_MAPS[pod] = moved
         if log:

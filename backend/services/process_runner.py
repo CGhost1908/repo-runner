@@ -426,6 +426,8 @@ class ProcessRunner:
         if moved:
             declared = {**sidecars.read_dotenv(Path(cwd) / ".env"), **(extra_env or {})}
             env.update(sidecars.remap_env(declared, moved))
+            if sidecars.has_env_loopback_pod(self._containers.get(run_id, [])):  # Fix #363: portsuz postgresql://localhost, redis://localhost
+                env.update({k: v for k, v in sidecars.implicit_port_env(declared, moved).items() if k not in env or env[k] == declared.get(k)})
             # Fix #345: ayar dosyasi portu `os.getenv("X", "5432")` gibi ESKI port varsayilaniyla okuyorsa (env/.env'de
             # bildirilmemisse) o degisken yeni porta baglanir.
             env.update(sidecars.getenv_port_env(Path(cwd), moved, exclude=set(declared) | set(env)))
