@@ -1,0 +1,107 @@
+"""Derlemesi BAGIMLILIK surumu/derleyici uyumsuzluguyla dusen Rust uygulamasi, nedeni gideren tek degisiklikle yeniden denenir.
+
+Fix #525 (mCaptcha/mCaptcha 4dde2e7): `the trait bound `!: FromRedisValue` is not satisfied` (redis 0.23.3). Rust 1.100.0
+surum notu: "The never type fallback was changed to `!` on all editions"; eski crate'ler yalniz onceki derleyiciyle derlenir.
+Derleyici iletisi degisikligi kendisi soyler (issue #148922). Ayni komut bir kez `rust:1.99` imajinda calisir.
+Fix #526 (duyet/glossary-rs 6c868ad): `unresolved import `actix_rt::net`` + `the item is gated behind the `net` feature`:
+Cargo.lock'taki actix-server 2.7.0, bagimliliginin yeni surumunun ozellik arkasina aldigi modulu istemeden kullaniyor.
+Kusur kayit defterindeki crate'te oldugundan yalniz O crate `cargo update -p ad@surum` ile uyumlu surume cikarilir.
+Depo kodundaki hata bu kurallara girmez. Yerel (Windows) derleme de resmi Linux imajinda yeniden denenir.
+"""
+import re
+import shutil
+from pathlib import Path
+from typing import Optional
+
+RETRY_KEY = "rust_build_retry"
+MAX_TRIES = 3
+PREVIOUS_RUST = "1.99"  # `!` geri dususu degismeden onceki son surum
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_NEVER_BOUND = re.compile(r"the trait bound `!: [^`]+` is not satisfied")
+_NEVER_NOTE = re.compile(r"changes to Rust's type-inference algorithm \(see issue #148922")
+_GATED = re.compile(r"the item is gated behind the `[\w-]+` feature")
+_UNRESOLVED = re.compile(r"^error\[E043[23]\]: ")
+_REGISTRY_SRC = re.compile(r"-->\s.*[\\/]registry[\\/]src[\\/][^\\/]+[\\/]([A-Za-z0-9_-]+?)-(\d+\.\d+\.\d+[\w.+-]*)[\\/]")
+_FAILED = re.compile(r"^error: could not compile `([\w-]+)` \(lib\)")
+_IMAGE = re.compile(r"(?<![\w./-])rust:1(?=\s)")
+_CARGO = re.compile(r"\bcargo (?:build|run)\b")
+
+
+def _last_attempt(lines) -> list[str]:
+    items = [_ANSI.sub("", str(x)).rstrip() for x in (lines or ())]
+    start = max((i for i, x in enumerate(items) if x.startswith("$ ")), default=-1) + 1
+    return items[start:]
+
+
+def never_type_signature(lines) -> bool:
+    text = "\n".join(_last_attempt(lines))
+    return bool(_NEVER_BOUND.search(text) and _NEVER_NOTE.search(text))
+
+
+def gated_crate(lines) -> Optional[str]:
+    """Kapali ozellige takilan KAYIT DEFTERI crate'i (`ad@surum`); depo kodu ise None."""
+    items = _last_attempt(lines)
+    failed = {m.group(1) for x in items if (m := _FAILED.match(x))}
+    if not failed or not any(_GATED.search(x) for x in items):
+        return None
+    for i, line in enumerate(items):
+        if _UNRESOLVED.match(line):
+            m = next((m for x in items[i + 1:i + 3] if (m := _REGISTRY_SRC.search(x))), None)
+            if m and m.group(1) in failed:
+                return f"{m.group(1)}@{m.group(2)}"
+    return None
+
+
+def _in_container(svc: dict, repo_dir: Path) -> Optional[dict]:
+    if str(svc.get("run_command") or "").startswith("docker run "):
+        return svc
+    if not shutil.which("docker") or svc.get("working_dir") not in (".", "", None):
+        return None
+    from backend.services import polyglot
+    info = polyglot.analyze_polyglot(repo_dir, int(svc.get("port") or 0), [], [], force_container=True)
+    if info is None or not str(info.framework).endswith("_docker") or not info.services or not info.run_command:
+        return None
+    return {**svc, **info.services[0]}
+
+
+def _published_app(tried: list, lines, svc: dict, repo_dir: Path) -> Optional[dict]:
+    from backend.services import node_pm, published_cli_app
+    if "npm" in tried or not shutil.which("docker"):
+        return None
+    app = published_cli_app.plan(_last_attempt(lines), repo_dir, int(svc.get("port") or 0))
+    if app is None:
+        return None
+    pkg_dir = app.pop("package_dir")
+    major = node_pm.declared_node_major(pkg_dir) or node_pm.native_node_major()
+    return node_pm.containerize_node_service(app, repo_dir, major) if major else None
+
+
+def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> Optional[tuple[dict, str]]:
+    """(yeni servis, gunluk aciklamasi) ya da None. Ayni duzeltme iki kez uygulanmaz, en cok MAX_TRIES deneme."""
+    tried = list(run.get(RETRY_KEY) or [])
+    if len(tried) >= MAX_TRIES or not str(svc.get("framework") or "").startswith("rust"):
+        return None
+    if site := _published_app(tried, lines, svc, repo_dir):  # Fix #529
+        run[RETRY_KEY] = [*tried, "npm"]
+        return site, ("Rust kaynağı depoda olmayan üretilmiş dosyayı istiyor; deponun talimatındaki uygulama aracın npm'de "
+                      "yayımlanan hazır sürümüyle çalıştırılıyor (Fix #529)")
+    crate = None if never_type_signature(lines) else gated_crate(lines)
+    key = crate or (PREVIOUS_RUST if never_type_signature(lines) else None)
+    if key is None or key in tried:
+        return None
+    base = _in_container(svc, repo_dir)
+    if base is None:
+        return None
+    cmd = base["run_command"]
+    if crate:
+        new = _CARGO.sub(lambda m: f"cargo update -p {crate} && {m.group(0)}", cmd, count=1)
+        note = f"{crate} kendi bağımlılığıyla uyumsuz; `cargo update -p {crate}` ile uyumlu sürüme çıkarılıyor (Fix #526)"
+    else:
+        new = _IMAGE.sub(f"rust:{PREVIOUS_RUST}", cmd, count=1)
+        if new != cmd and any((repo_dir / f).is_file() for f in ("rust-toolchain.toml", "rust-toolchain")):
+            new = new.replace("docker run ", f"docker run -e RUSTUP_TOOLCHAIN={PREVIOUS_RUST} ", 1)
+        note = f"bağımlılık Rust 1.100'ün `!` değişikliğiyle derlenmiyor; rust:{PREVIOUS_RUST} imajı kullanılıyor (Fix #525)"
+    if new == cmd:
+        return None
+    run[RETRY_KEY] = [*tried, key]
+    return {**base, "install_command": None, "run_command": new}, note

@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, late_health
+from backend.services import build_progress, documented_config, env_placeholders, late_health
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -190,12 +190,13 @@ def _sync_env_vars_to_files(dirs: list[Path], user_env: dict[str, str], log_cb=N
                 tpl_path = d / tpl_name
                 if tpl_path.exists() and not _outside(tpl_path):
                     try:
-                        env_path.write_text(
-                            tpl_path.read_text(encoding="utf-8", errors="ignore"),
-                            encoding="utf-8"
-                        )
+                        content, dropped = env_placeholders.neutralize(  # Fix #521, #522
+                            tpl_path.read_text(encoding="utf-8", errors="ignore"))
+                        env_path.write_text(content, encoding="utf-8")
                         if log_cb:
                             log_cb(f"[ENV] Provisioned {env_path.name} from {tpl_name} in '{d.name}'")
+                            if dropped:
+                                log_cb(f"[ENV] Yer tutucu değer kullanılmadı (Fix #521/#522): {', '.join(dropped)}")
                     except Exception:
                         pass
                     break
@@ -520,10 +521,11 @@ async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, targ
 
 
 async def _start_sidecars_if_needed(
-    cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None], companions: bool = True
+    cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None], companions: bool = True,
+    explicit_env: Optional[dict] = None,
 ) -> list[str]:
     """Bring up compose-declared databases/caches before the app; containerized apps join their network."""
-    from backend.services import companion_sidecar
+    from backend.services import companion_sidecar, compose_native_env
     infra = sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir)
     if companions:  # Fix #496: the frontend's own backend; a multi-service run already starts it itself
         infra = infra + companion_sidecar.services(svc_dir, target_dir)
@@ -539,9 +541,13 @@ async def _start_sidecars_if_needed(
         return sidecars.join_pod(cmd, target_dir, infra)
     native = sidecars.native_host_env(svc_dir, infra) or sidecars.native_host_env(target_dir, infra)  # Fix #292
     own_envs = [d / n for d in (svc_dir, target_dir) for n in (".env", ".env.example", ".env.sample", ".env.template")]
+    lead = [a.split("=", 1)[0] for a in cmd[:next((i for i, a in enumerate(cmd) if "=" not in a or a.startswith("-")), len(cmd))]]
+    declared = compose_native_env.app_environment(  # Fix #368: other `environment:` keys of the compose app (healthysync: API_TOKEN)
+        target_dir, infra, own_envs, [*lead, *(explicit_env or {}), *os.environ])
     native = {**sidecars.compose_env_file_env(target_dir, infra, own_envs),  # Fix #352
               **sidecars.compose_app_host_env(target_dir, infra, own_envs), **native}  # Fix #355 (compose environment wins over env_file)
     native = {**{k: v for s in infra if s.get("native_env") for k, v in s["app_env"].items()}, **native}  # Fix #492
+    native = {**declared, **native}  # Fix #368: lowest priority, every rule above keeps its value
     if native:
         log("[SIDECAR] yerel uygulama: yan servis adı 127.0.0.1'e çevrildi: " + ", ".join(native))
     return [f"{k}={v}" for k, v in native.items()] + cmd
@@ -688,8 +694,8 @@ async def _try_missing_env_retry(run_id: str, request: RunRequest, target_dir: P
         return False
     env, source = plan
     run[named_env_retry.ENV_KEY] = {**run.get(named_env_retry.ENV_KEY, {}), **env}
-    log(f"[RETRY] Eksik ortam değişkeni ({', '.join(run[named_env_retry.RETRY_KEY][-1])}): depodaki örnek değerle "
-        f"({source}) yeniden deneniyor (Fix #466).")
+    log(f"[RETRY] Eksik ortam değişkeni ({', '.join(run[named_env_retry.RETRY_KEY][-1])}): değer kaynağı {source}; "
+        "yeniden deneniyor (Fix #466).")
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({stack_info.framework})",
@@ -758,6 +764,37 @@ async def _try_rust_local_exit_retry(run_id: str, request: RunRequest, target_di
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
                                         framework=out["framework"], working_dir=".", install_command=out.get("install_command"),
+                                        run_command=out["run_command"], port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
+async def _try_rust_build_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                stack_info, log) -> bool:
+    """Fix #525/#526: bagimliligin derleyici ya da ozellik uyumsuzluguyla dusen Rust derlemesi, nedeni gideren
+    degisiklikle resmi imajda yeniden denenir (rust_build_retry.plan_retry)."""
+    if not str(stack_info.framework).startswith("rust"):
+        return False
+    from backend.services import rust_build_retry
+    try:
+        wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
+    except ValueError:
+        return False
+    svc = {"framework": stack_info.framework, "install_command": stack_info.install_command,
+           "run_command": stack_info.run_command, "port": request.port, "working_dir": wd}
+    run = active_runs[run_id]
+    plan = await asyncio.to_thread(rust_build_retry.plan_retry, run, run.get("logs", []), svc, target_dir)
+    if plan is None:
+        return False
+    out, note = plan
+    if command_risk.gate([out["run_command"]], request.approved_risky):
+        return False
+    log(f"[RETRY] Rust derlemesi: {note}; yeniden deneniyor.")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
+                                        framework=out["framework"], working_dir=wd, install_command=None,
                                         run_command=out["run_command"], port=request.port)]
     run["status"] = StatusEnum.CLONING
     await _execute_pipeline(run_id, retry_req)
@@ -1055,6 +1092,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_hugo_version_retry,  # Fix #251
         _try_go_runtime_retry,  # Fix #283/#284: golang:1.X
         _try_go_app_env_retry,  # Fix #287: config/<local|dev> dizini APP_ENV ile
+        _try_rust_build_retry,  # Fix #525/#526
         _try_rust_local_exit_retry,  # Fix #342: port acmadan cikan yerel cargo uygulamasi
         _try_log_dir_retry,  # Fix #254
         _try_ruby_ffi_retry,  # Fix #255
@@ -1651,7 +1689,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     await asyncio.to_thread(env_manager.ensure_docker_daemon, log)
                 if idx == 0:
                     pre_sidecar_cmd = cmd
-                    cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False)
+                    cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False, explicit_env=svc_extra_env)
                     await _django_makemigrations_step(svc.run_command, pre_sidecar_cmd, cmd, svc_dir, target_dir,
                                                       stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
                     await _schema_step(proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
@@ -1785,8 +1823,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 _env_hint = pick_install_hint(active_runs[run_id]["logs"][-40:])
                 if _env_hint:
                     log(f"[HINT] {_env_hint}")
-                if len(enabled_services) <= 1 and await _try_container_retry(
-                        run_id, request, target_dir, svc_work_dir, stack_info, log):
+                if len(enabled_services) <= 1 and (
+                        await _try_container_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)
+                        or await _try_rust_build_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
                     return
                 active_runs[run_id]["status"] = StatusEnum.FAILED
                 ProjectMetaManager.record_run_result(
@@ -1854,7 +1893,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         cmd, svc_extra_env = named_env_retry.apply(  # Fix #466
             cmd, svc_extra_env, active_runs[run_id].get(named_env_retry.ENV_KEY, {}))
         pre_sidecar_cmd = cmd
-        cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log)
+        cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log, explicit_env=svc_extra_env)
         await _django_makemigrations_step(stack_info.run_command, pre_sidecar_cmd, cmd, svc_work_dir, target_dir,
                                           stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
         await _schema_step(run_id, stack_info.run_command, svc_work_dir, target_dir, stack_info.entrypoint, svc_extra_env,

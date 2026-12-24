@@ -23,7 +23,7 @@ from backend.services import compose_details
 COMPOSE_FILES = ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")
 INFRA_KEYWORDS = ("mysql", "mariadb", "postgres", "postgis", "pgvector", "redis", "mongo", "rabbitmq", "elasticsearch",
                   "memcached", "minio", "kafka", "zookeeper", "nats", "mailhog", "mailpit", "valkey", "keydb",
-                  "mssql", "azure-sql-edge", "openldap")
+                  "mssql", "azure-sql-edge", "openldap", "solr")  # Fix #520: solr
 # Fix #90: admin UIs and metric exporters often embed DB/broker names (mongo-express, redisinsight, kafka-ui,
 # postgres-exporter) and would otherwise spin up as sidecars, eating RAM and stalling readiness for 90s.
 _TOOL_IMAGE_TOKENS = frozenset({
@@ -225,7 +225,7 @@ def resolve_vars(value: str, variables: dict[str, str]) -> Optional[str]:
 # service's well-known container port is used instead (the image decides the port, no repo-specific value).
 _DEFAULT_PORTS = (("postgis", 5432), ("postgres", 5432), ("pgvector", 5432), ("mariadb", 3306), ("mysql", 3306), ("valkey", 6379),
                   ("keydb", 6379), ("redis", 6379), ("memcached", 11211), ("mssql", 1433), ("azure-sql-edge", 1433),
-                  ("openldap", 389))
+                  ("openldap", 389), ("solr", 8983))
 
 
 def default_port(image_base: str) -> Optional[int]:

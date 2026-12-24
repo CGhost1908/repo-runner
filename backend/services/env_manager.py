@@ -597,6 +597,11 @@ class EnvManager:
                 for minor in range(13, 7, -1):
                     if self.python_in_range(f"3.{minor}", spec):
                         return f"3.{minor}"
+                # Fix #535: aralik 3.13'un ustunden basliyorsa (`>=3.15`, builtin frozendict) asagida uyan surum
+                # yoktur; araligin kabul ettigi en dusuk ust surum alinir, uv onu indirir.
+                for minor in range(14, 17):
+                    if self.python_in_range(f"3.{minor}", spec):
+                        return f"3.{minor}"
         return era
 
     def _deployed_python_version(self, repo_dir: Path) -> Optional[str]:

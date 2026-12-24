@@ -19,7 +19,9 @@ from typing import Optional
 
 RETRY_KEY = "container_web_port_retry"
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-_WEB_ADDR = re.compile(r"(https?)://(?:0\.0\.0\.0|\[::\]):(\d{2,5})\b", re.IGNORECASE)
+# Fix #532: vite `Network: https://172.17.0.3:5173/` satirini yalniz tum arayuzleri dinlerken yazar (0.0.0.0 ile ayni anlam).
+_WEB_ADDR = re.compile(r"(?:(?<=Network: )|(?=\S+//(?:0\.0\.0\.0|\[::\])))(https?)://(?:\d{1,3}(?:\.\d{1,3}){3}|\[::\]):(\d{2,5})\b",
+                       re.IGNORECASE)
 _PUBLISH = re.compile(r"(?<!\S)-p\s+(\d{2,5}):(\d{2,5})(?=\s|$)")
 _PORT_ENV = re.compile(r"(?<!\S)-e\s+PORT=(\d{2,5})(?=\s|$)")
 

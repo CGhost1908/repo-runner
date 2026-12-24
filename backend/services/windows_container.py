@@ -16,6 +16,8 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from backend.services import case_safe_container, wasm_pack_step
+
 RETRY_KEY = "container_retry"
 TAIL_LINES = 150
 
@@ -159,6 +161,8 @@ def _is_windows() -> bool:
 def windows_signature(lines) -> Signature | None:
     """Calisma gunlugunun son satirlarindan Windows'a ozgu imzayi okur; yoksa None. Saf ve deterministik."""
     text = "\n".join(str(x) for x in list(lines or [])[-TAIL_LINES:])
+    if case_safe_container.SIGNATURE.search(text):  # tek careyi (kaynagin tasinmasi) gerektirdigi icin once bakilir
+        return Signature("case_collision", "#530")
     if _PNPM_STORE.search(text):
         return Signature("pnpm_store", "#225")
     if _POSIX_GUARD.search(text):
@@ -177,6 +181,8 @@ def windows_signature(lines) -> Signature | None:
         return Signature("geo_library", "#462")
     if _ESM_DRIVE_PATH.search(text):
         return Signature("esm_drive_path", "#463")
+    if wasm_pack_step.SIGNATURE.search(text):
+        return Signature("wasm_pkg", "#531")
     return None
 
 
@@ -214,7 +220,14 @@ def _node_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
     pm = _first(svc.get("install_command")) if _first(svc.get("install_command")) in _PM else _first(svc.get("run_command"))
     pre = "npm i -g bun; " if pm == "bun" else ""
     pre += _apt_prefix(sig.tool) if sig.tool else ""
-    return node_pm.containerize_node_service(svc, repo_dir, major, pre=pre)
+    wasm = wasm_pack_step.prelude(repo_dir)  # Fix #531
+    if sig.family == "wasm_pkg" and not wasm:
+        return None
+    out = node_pm.containerize_node_service(svc, repo_dir, major, pre=pre + wasm)
+    if sig.family != "case_collision":
+        return out
+    command = case_safe_container.clone_inside(out.get("run_command") or "", repo_dir)
+    return {**out, "run_command": command} if command else None
 
 
 def _is_python_service(svc: dict) -> bool:
@@ -269,6 +282,8 @@ def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> tuple[dict, Signa
     if run.get(RETRY_KEY) or not _is_windows() or not shutil.which("docker"):
         return None
     sig = windows_signature(lines)
+    if sig is None and _is_node_service(svc) and case_safe_container.tree_collides(repo_dir):  # Fix #530
+        sig = Signature("case_collision", "#530")
     if sig is None:
         return None
     out = container_service(svc, repo_dir, sig)

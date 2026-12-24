@@ -123,3 +123,18 @@ def test_real_stop_without_children_keeps_other_services(monkeypatch):
     pr._containers = {"r:frontend": ["c2"]}
     assert pr.stop("r", False) is True
     assert list(pr._processes) == ["r:frontend"] and pr._containers == {"r:frontend": ["c2"]}
+
+
+@pytest.mark.parametrize("children,swept", [(False, 0), (True, 2)])
+def test_orphan_sweep_spares_services_that_keep_running(monkeypatch, tmp_path, children, swept):
+    """steponeerror/ip-radar (d93fd1b): arka uc konteynere gecerken #139 temizligi repo klasorundeki on yuzu de kapatti."""
+    from types import SimpleNamespace
+    from backend.services import orphan_sweep, process_runner as pr
+    calls, runner = [], pr.ProcessRunner()
+    monkeypatch.setattr(orphan_sweep, "sweep", lambda *a: calls.append(a))
+    monkeypatch.setattr(pr.subprocess, "run", lambda *a, **k: None)
+    for key in ("r", "r:frontend"):
+        runner._processes[key] = SimpleNamespace(pid=0, terminate=lambda: None, wait=lambda timeout: None, kill=lambda: None)
+        runner._started[key] = (tmp_path, 1.0)
+    runner.stop("r", children=children)
+    assert len(calls) == swept and ("r:frontend" in runner._processes) is (not children)

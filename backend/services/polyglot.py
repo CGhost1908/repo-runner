@@ -17,8 +17,8 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from backend.services import php_package
-from backend.services import gradle_library, maven_build, maven_modules, module_env, sibling_build
+from backend.services import (gradle_library, maven_build, maven_modules, module_env, php_package, rust_system_libs,
+                              sibling_build)
 from backend.services.detector import StackInfo
 from backend.services.stack_info import REPO_SKIP_DIRS, dockerfile_serves, iter_repo_files, read_text_any
 
@@ -2551,6 +2551,9 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         return dict(health_port=hp, health_note=note) if hp else {}
 
     if has("Cargo.toml"):
+        from backend.services import dioxus_web
+        if shutil.which("docker") and (dioxus := dioxus_web.plan(repo_dir, port)):  # Fix #528
+            return dict(framework="rust", tool="cargo", image="rust:1", **dioxus)
         from backend.services.readme_args import readme_cli_plan, binary_names
         cargo_cmd = _cargo_run(repo_dir)
         # Fix #70: birden cok [[bin]] varsa yalniz secilen binary'nin README argumani alinir (orn. clippy-driver -> cargo-clippy degil)
@@ -2854,6 +2857,14 @@ def _aws_lc_sys_builds_locally(lock_text: str) -> bool:
     return bool(versions) and all(tuple(int(x) for x in v) >= AWS_LC_SYS_LOCAL_MIN for v in versions)
 
 
+def _needs_system_libpq(lock_text: str) -> bool:
+    """Fix #527 (duyet/glossary-rs, diesel postgres): pq-sys sistemdeki libpq'ya baglanir; Windows'ta PostgreSQL gelistirme
+    dosyalari yoksa baglayici durur, resmi rust imajinda (buildpack-deps) hazirdir. `pq-src` libpq'yu kaynaktan derler."""
+    if 'name = "pq-sys"' not in lock_text or 'name = "pq-src"' in lock_text:
+        return False
+    return not (shutil.which("pg_config") or os.environ.get("PQ_LIB_DIR"))
+
+
 def _needs_linux(repo_dir: Path, plan: dict) -> bool:
     """Native Windows build is doomed when the dependency tree has Unix-only native crates: use the container."""
     if os.name != "nt" or plan["framework"] != "rust":
@@ -2864,6 +2875,8 @@ def _needs_linux(repo_dir: Path, plan: dict) -> bool:
         return True
     if not shutil.which("docker"):
         return False
+    if _needs_system_libpq(text):  # Fix #527
+        return True
     if 'name = "openssl-src"' not in text and _aws_lc_sys_builds_locally(text):  # Fix #335
         return False
     return any(f'name = "{c}"' in text for c in WINDOWS_TOOL_CRATES)
@@ -3295,6 +3308,11 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         if plan["framework"] == "rust" and _rust_needs_libclang(repo_dir):  # Fix #192
             docker_pre = f"{docker_pre}; {RUST_LIBCLANG_PRELUDE}" if docker_pre else RUST_LIBCLANG_PRELUDE
             found_markers = list(found_markers) + [RUST_LIBCLANG_NOTE]
+        if plan["framework"] == "rust":  # Fix #536
+            gtk_pre, gtk_note = rust_system_libs.prelude(repo_dir)
+            if gtk_pre:
+                docker_pre = f"{docker_pre}; {gtk_pre}" if docker_pre else gtk_pre
+                found_markers = list(found_markers) + [gtk_note]
         if plan["framework"] == "rust" and _rust_wants_musl(repo_dir):  # Fix #316
             docker_pre = f"{docker_pre}; {RUST_MUSL_PRELUDE}" if docker_pre else RUST_MUSL_PRELUDE
             found_markers = list(found_markers) + [RUST_MUSL_NOTE]
