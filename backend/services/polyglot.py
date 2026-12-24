@@ -2813,6 +2813,14 @@ def _aws_lc_sys_builds_locally(lock_text: str) -> bool:
     return bool(versions) and all(tuple(int(x) for x in v) >= AWS_LC_SYS_LOCAL_MIN for v in versions)
 
 
+def _needs_system_libpq(lock_text: str) -> bool:
+    """Fix #527 (duyet/glossary-rs, diesel postgres): pq-sys sistemdeki libpq'ya baglanir; Windows'ta PostgreSQL gelistirme
+    dosyalari yoksa baglayici durur, resmi rust imajinda (buildpack-deps) hazirdir. `pq-src` libpq'yu kaynaktan derler."""
+    if 'name = "pq-sys"' not in lock_text or 'name = "pq-src"' in lock_text:
+        return False
+    return not (shutil.which("pg_config") or os.environ.get("PQ_LIB_DIR"))
+
+
 def _needs_linux(repo_dir: Path, plan: dict) -> bool:
     """Native Windows build is doomed when the dependency tree has Unix-only native crates: use the container."""
     if os.name != "nt" or plan["framework"] != "rust":
@@ -2823,6 +2831,8 @@ def _needs_linux(repo_dir: Path, plan: dict) -> bool:
         return True
     if not shutil.which("docker"):
         return False
+    if _needs_system_libpq(text):  # Fix #527
+        return True
     if 'name = "openssl-src"' not in text and _aws_lc_sys_builds_locally(text):  # Fix #335
         return False
     return any(f'name = "{c}"' in text for c in WINDOWS_TOOL_CRATES)

@@ -762,6 +762,37 @@ async def _try_rust_local_exit_retry(run_id: str, request: RunRequest, target_di
     return True
 
 
+async def _try_rust_build_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                stack_info, log) -> bool:
+    """Fix #525/#526: bagimliligin derleyici ya da ozellik uyumsuzluguyla dusen Rust derlemesi, nedeni gideren
+    degisiklikle resmi imajda yeniden denenir (rust_build_retry.plan_retry)."""
+    if not str(stack_info.framework).startswith("rust"):
+        return False
+    from backend.services import rust_build_retry
+    try:
+        wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
+    except ValueError:
+        return False
+    svc = {"framework": stack_info.framework, "install_command": stack_info.install_command,
+           "run_command": stack_info.run_command, "port": request.port, "working_dir": wd}
+    run = active_runs[run_id]
+    plan = await asyncio.to_thread(rust_build_retry.plan_retry, run, run.get("logs", []), svc, target_dir)
+    if plan is None:
+        return False
+    out, note = plan
+    if command_risk.gate([out["run_command"]], request.approved_risky):
+        return False
+    log(f"[RETRY] Rust derlemesi: {note}; yeniden deneniyor.")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
+                                        framework=out["framework"], working_dir=wd, install_command=None,
+                                        run_command=out["run_command"], port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 async def _try_container_web_port_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                         stack_info, log) -> bool:
     """Fix #308: konteynerdeki uygulama gunlukte kesin bir `http(s)://0.0.0.0:P` dinleme adresi bildiriyor ve P yayimlanan
@@ -1053,6 +1084,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_hugo_version_retry,  # Fix #251
         _try_go_runtime_retry,  # Fix #283/#284: golang:1.X
         _try_go_app_env_retry,  # Fix #287: config/<local|dev> dizini APP_ENV ile
+        _try_rust_build_retry,  # Fix #525/#526
         _try_rust_local_exit_retry,  # Fix #342: port acmadan cikan yerel cargo uygulamasi
         _try_log_dir_retry,  # Fix #254
         _try_ruby_ffi_retry,  # Fix #255
@@ -1717,8 +1749,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 _env_hint = pick_install_hint(active_runs[run_id]["logs"][-40:])
                 if _env_hint:
                     log(f"[HINT] {_env_hint}")
-                if len(enabled_services) <= 1 and await _try_container_retry(
-                        run_id, request, target_dir, svc_work_dir, stack_info, log):
+                if len(enabled_services) <= 1 and (
+                        await _try_container_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)
+                        or await _try_rust_build_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
                     return
                 active_runs[run_id]["status"] = StatusEnum.FAILED
                 ProjectMetaManager.record_run_result(
