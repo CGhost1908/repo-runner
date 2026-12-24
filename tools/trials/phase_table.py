@@ -350,6 +350,78 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#533", "6fad486", ["All-Rated-Extreme-Demon-List/aredl-backend-v2"]),  # #533/#534
     # #535 (Madde 10bb): requires-python alt siniri 3.13'un ustundaysa (">=3.15") venv o surumle kurulur; redirectioneaza backend/admin.py builtin frozendict (3.15) -> NameError
     ("#535", "d8c67a7", ["code4romania/redirectioneaza"]),
+    # Madde 10bc: #368-#535 arasi yonetici/ajan urun commit'lerinin tamami (commit govdelerindeki kanit repolari; repo yoksa liste bos)
+    ("#400", "02843d8", ["BenLorantfy/nestjs-zod"]),  # dev betigi araci kurulmayan paket uygulama sayilmaz, nest start ornegi calisir
+    ("#401", "36789ac", ["nuxt-content/nuxt-llms", "nuxt-modules/mcp-toolkit"]),  # derlenmis runtime acan Nuxt modulu stub'tan sonra tam derlenir
+    ("#402", "fbfa822", ["pimoludev/ui"]),  # build betigi olmayan workspace bagimliligi prepack ile uretilir
+    ("#403", "d3b26c5", ["Hikarinagi/web"]),  # yalniz tsc calistiran bagimliligin tur hatasi uygulamayi durdurmaz
+    ("#404", "d21e912", ["openwaka/openwaka", "vivliostyle/vivliostyle-cli"]),  # konteynerdeki pnpm kurulum ciktisi akitilir, JS derleme satirlari ilerleme sayilir
+    ("#405", "c4be0c5", ["openwaka/openwaka"]),  # uyeye devreden kok start betiginden once uretim derlemesi
+    ("#406", "74b104d", ["Crossmint/crossmint-sdk"]),  # acik npm aynasi 401 verirse kurulum asil npm deposundan bir kez denenir
+    ("#407", "4774dfb", ["Crossmint/crossmint-sdk"]),  # iki ustten uzak workspace kokunun paket yoneticisi taninir
+    ("#408", "b60fa36", ["shipkeepdev/shipkeep"]),  # ilk beklemeden sonra dusen surec de yeniden deneme zincirinden gecer
+    ("#409", "3abdc3d", ["shipkeepdev/shipkeep"]),  # imaj indirmesi gecici ag hatasiyla kesilirse ayni komut bir kez denenir
+    ("#410", "55b09f4", ["golevelup/nestjs"]),  # esit uygulama adaylarinda bulut hesabi isteyen sona birakilir
+    ("#411", "15b9760", ["euanwm/OpenWeightlifting"]),  # on yuzun baglandigi yerel arka uc compose'tan bulunup birlikte acilir
+    ("#412", "1a6675b", ["Crossmint/crossmint-sdk"]),  # esit adaylarda bos API anahtari isteyen uygulama sona birakilir
+    ("#420", "6ee3b30", ["ghosthack/turismo", "ChoMinGi/langfuse-otel-java"]),  # mvnw ozeti zip'e aitken konteynere unzip kurulur
+    ("#421", "05ed3d3", ["rajadilipkolli/spring-boot-microservices-series-v2", "terrakube-io/terrakube", "geoserver/geoserver-cloud", "citrusframework/citrus", "ghosthack/turismo", "ChoMinGi/langfuse-otel-java", "entur/anshar", "mateaix/mateclaw"]),  # cok modullu Maven'da calistirilacak modul secilir, uygulamasi olmayan depo kutuphane; c79a78c ek: satir ortasindaki /** yorum sayilmaz
+    ("#422", "71ca6f0", ["citrusframework/citrus", "terrakube-io/terrakube"]),  # Maven derlemesi ilerleme olarak gorulur
+    ("#423", "bffae9b", ["joinfaces/joinfaces"]),  # uygulamasi yalniz test projelerinde olan Gradle deposu kutuphane sayilir
+    ("#424", "a46b3d9", ["liberusoftware/project-real-estate-laravel-php-filament"]),  # istegi 30 sn'yi asan tek is parcacikli sunucu beklenir
+    ("#425", "05b3d77", ["terrakube-io/terrakube"]),  # Maven modulunun zorunlu ayarlari deponun <modul>.env ornegiyle verilir
+    ("#426", "163bf7c", ["geoserver/geoserver-cloud"]),  # bagimliligi git alt modulunde uretilen Maven deposunda make hedefi once calisir
+    ("#427", "40c949d", ["penguin-statistics/widget-backend"]),  # ayar sablonunun gosterdigi kardes depo konteynerde derlenir
+    ("#428", "b1dd9de", ["baotoq/micro-commerce"]),  # Aspire AppHost'taki yan servisler kurulur
+    ("#440", "bfdfc5a", ["myokoym/aozorasearch", "axelixlabs/axelix"]),  # alt modul alinamayinca ana depo korunur
+    ("#441", "2283c40", ["iamngoni/veyra", "katayama8000/axum-ddd-rust", "Koimsurai/sora-to-ki"]),  # eksik ortam degiskeni reponun kendi dosyasindan verilip yeniden denenir
+    ("#442", "a88ff68", ["katayama8000/axum-ddd-rust"]),  # varyant adli compose ve build ile kurulan veritabani taninir
+    ("#443", "baf6f70", ["OregonDigital/OD2", "ElixirTeSS/TeSS"]),  # konteynerdeki uygulama compose servisinin tum ortamini alir
+    ("#444", "ac7e12e", ["sh1nj1/collavre", "DFE-Digital/early-years-foundation-recovery", "manyfold3d/manyfold", "ElixirTeSS/TeSS"]),  # Rails JS on kosulu dogru Node surumu ve paket yoneticisiyle kurulur
+    ("#445", "eb9dc68", ["manyfold3d/manyfold"]),  # gelistirme blogu SQLite ise db:prepare eklenir
+    ("#446", "0980b6f", ["metaflop/metaflop-www"]),  # eski imajda kilitteki Bundler, kaynak gem ve Node yedegi
+    ("#447", "5fe9771", ["metaflop/metaflop-www"]),  # config/db.yml orneginden yerel MySQL/PostgreSQL yan servisi
+    ("#460", "b8ea44b", ["therealpan/scout", "DerRobin99/smart-drink-fridge", "steponeerror/ip-radar"]),  # POSIX modulu isteyen Python uygulamasi Linux imajinda denenir
+    ("#462", "7ec369d", ["letsrevel/revel-backend"]),  # GDAL eksigi Linux imajinda yeniden denenir
+    ("#463", "7ec369d", ["exa-studio/ApiVault"]),  # Windows mutlak yolu ESM adresi sanilmaz
+    ("#464", "169614a", ["letsrevel/revel-backend", "code4romania/redirectioneaza"]),  # compose extends cozulur
+    ("#465", "169614a", ["code4romania/redirectioneaza"]),  # compose container_name cozulur
+    ("#466", "fe7f7f9", ["gnacho/netpulse", "polius/FileSync", "code4romania/redirectioneaza"]),  # eksik ortam degiskeni depodaki ornek degerle yeniden denenir
+    ("#467", "43fa203", []),  # Streamlit betiginin gercekten calistigi dogrulanir (repo kaniti yok)
+    ("#468", "7955628", ["dj-bolt/django-bolt"]),  # NASM'siz Windows'ta aws-lc-sys hazir nesneleri
+    ("#469", "b382d48", ["dj-bolt/django-bolt"]),  # kaynakta olmayan `<betik> start` komutu uretilmez
+    ("#470", "79a60df", ["jiahuang-ai/PVI-DPO", "shlokchorge/Fine-Tuning-QWEN2vl"]),  # kok betigin istedigi gradio/streamlit kurulur
+    ("#471", "0c7aafc", ["mason369/AI-RVC"]),  # Python surumu deponun dagitim dosyalarindan secilir
+    ("#472", "13158e2", ["opendatateam/udata"]),  # belgede tam ornegi verilen eksik yapilandirma dosyasi uretilir
+    ("#473", "e355fce", ["ChurtLabs/FlintTrade"]),  # Flask giris dosyasi yoksa depodaki Dockerfile kullanilir
+    ("#474", "b7843b1", ["opendatateam/udata"]),  # Django olmayan manage.py kendi sunucu komutuyla baslar
+    ("#480", "8c0d33d", ["juntagrico/juntagrico"]),  # migrate surerken app_error isareti kosuyu kestirmez
+    ("#481", "7bc7a1c", ["hhandhuan/ku-bbs", "OpenReservation/OpenReservation"]),  # baglanti ayari adina degil degerine gore tasinir
+    ("#482", "ad36c51", ["rafaelfgx/Architecture", "safe-global/safe-client-gateway"]),  # SQL Server yan servisi; ayni porttaki test veritabani atlanir
+    ("#483", "2da3193", ["hhandhuan/ku-bbs"]),  # compose komutundaki $$, ${VAR} ve entrypoint islenir
+    ("#484", "a1e3aaf", ["hhandhuan/ku-bbs", "ardinbig/storm-api", "safe-global/safe-client-gateway"]),  # compose'un bagladigi repo ici baslangic dosyalari kopyalanir
+    ("#485", "0fb09ed", ["safe-global/safe-client-gateway"]),  # compose ports icindeki ${VAR} cozulur
+    ("#486", "8c20984", ["booklore-app/booklore", "marinasundstrom/YourBrand", "palavido-dev/gratis-gis", "opsre/go-ldap-admin"]),  # gorevine gore adlandirilmis compose dosyalari okunur
+    ("#487", "e997f81", ["MQEnergy/go-skeleton"]),  # ayar dosyasindaki yerel DB/Redis adresinden yan servis
+    ("#488", "0538fbb", ["vulnwatch/sentinel", "palavido-dev/gratis-gis"]),  # commit'li Alembic/Prisma gocu yan servis veritabaninda uygulanir
+    ("#489", "c1c6b16", ["palavido-dev/gratis-gis"]),  # README'deki cp .env.example apps/x/.env kopyalari yapilir
+    ("#490", "cb28534", ["palavido-dev/gratis-gis"]),  # compose'un yerelde derledigi veritabani imaji derlenir
+    ("#491", "89187f2", ["sbaerlocher/savvy"]),  # compose'ta tanimlanmayan veritabani adi icin yan servis
+    ("#492", "1a3d221", ["mukulmantosh/go-ecommerce-app"]),  # os.Getenv ile DB_* okuyan Go uygulamasina yan servis
+    ("#493", "06466a9", ["eusonlito/GPS-Tracker"]),  # DB_CONNECTION yazmayan Laravel deposuna yan servis ve PDO surucusu
+    ("#494", "770043d", ["Gaeuly/shorty-api"]),  # deponun SQLite kurulum betigi sunucudan once calisir
+    ("#495", "974a28b", ["safe-global/safe-client-gateway"]),  # .env.sample.json listesinden zorunlu .env uretilir
+    ("#496", "e3d242a", ["klinux/gocdnext", "euanwm/OpenWeightlifting"]),  # on yuzun compose'taki kendi arka ucu pod'da calisir
+    ("#497", "35a9ef7", []),  # alt klasor ayar dosyasi ust compose'u golgelemez (repo kaniti yok)
+    ("#520", "313735e", ["ElixirTeSS/TeSS"]),  # compose'taki Solr yan servis olarak baslatilir
+    ("#521", "1116658", ["Shmakov/Honeypot"]),  # sablondaki gecersiz sertifika yolu .env'e etkin yazilmaz
+    ("#522", "1116658", ["DFE-Digital/early-years-foundation-recovery"]),  # Rails anahtari .env'e etkin yazilmaz
+    ("#524", "2ff5f76", ["arumes31/whois"]),  # yayin kipi sikayeti gelistirme kipiyle denenir
+    ("#526", "9f43e87", ["duyet/glossary-rs"]),  # registry'den dusen crate cargo update -p ile cikarilir
+    ("#527", "9f43e87", ["duyet/glossary-rs"]),  # pq-sys icin konteyner yolu
+    ("#531", "46b60d7", ["green-ecolution/green-ecolution"]),  # tarifteki wasm-pack adimi calisir
+    ("#532", "46b60d7", ["green-ecolution/green-ecolution"]),  # vite Network portu okunur
+    ("#534", "6fad486", ["All-Rated-Extreme-Demon-List/aredl-backend-v2"]),  # compose'un degersiz biraktigi adlar compose gibi verilir
 ]
 
 
