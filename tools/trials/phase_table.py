@@ -498,7 +498,19 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#651", "da8dee7", ["mCaptcha/mCaptcha"]),
     ("#652", "c89284e", ["openwaka/openwaka"]),
     ("#653", "a2cb7a9", ["Crossmint/crossmint-sdk"]),
-    ("#654", "d87c0b7", ["duyet/glossary-rs", "openwaka/openwaka"]),
+    ("#654", "d87c0b7", ["duyet/glossary-rs", "openwaka/openwaka"]),    # Madde 10bh (devam): sonradan inen ajan Fix'leri; repolar commit govdesinin "Neden" satirindan; #607 govdesinde repo adi YOK, #600 govdesinin cok servisli repolari (TruePPM, metton-app) varsayildi
+    ("#606", "8102628", ["davidefiocco/streamlit-fastapi-model-serving"]),
+    ("#607", "e9558c3", ["TruePPM/trueppm", "Monamoxie/metton-app"]),
+    ("#608", "dc83038", ["yfge/ai-video-studio"]),
+    ("#609", "2286aaa", ["pretalx/pretalx"]),
+    ("#610", "3993a90", ["MQEnergy/go-skeleton"]),
+    ("#655", "5cbc5d9", ["Monamoxie/metton-app"]),
+    ("#656", "2e755f6", ["Monamoxie/metton-app"]),
+    ("#657", "2d49e9f", ["Monamoxie/metton-app"]),
+    ("#658", "ccb28f9", ["Crossmint/crossmint-sdk"]),
+    ("#659", "0bf1ced", ["usetrmnl/kuroshiro"]),
+    ("#660", "eb22e0f", ["shipkeepdev/shipkeep"]),
+    ("#670", "efe28c8", ["rust-ui/ui"]),
 ]
 
 
