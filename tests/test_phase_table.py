@@ -409,6 +409,6 @@ def test_madde_10bf_rules_include_640_for_daiv():
 
 def test_madde_10bg_rules_include_643_and_620():
     rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
-    assert rules["#643"][0] == "d3c9b48" and "iloveitaly/python-starter-template" in rules["#643"][1]
+    assert rules["#644"][0] == "d3c9b48" and "iloveitaly/python-starter-template" in rules["#644"][1]
     assert rules["#620"] == ("776b2f0", ["mason369/AI-RVC"])
     assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
