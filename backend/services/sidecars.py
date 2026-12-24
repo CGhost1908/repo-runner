@@ -111,7 +111,9 @@ def official_image(svc: dict, image_base: str) -> str:
 # does: from the repo's own .env, else its .env.example/.sample/.template, else the `:-default`. Only repo files are
 # read (never the host environment), so no host secret can reach a container; unresolved values stay dropped.
 _VAR_FILES = (".env.template", ".env.sample", ".env.example", ".env")  # later wins
-_VAR_REF = re.compile(r"\$\{([A-Za-z_]\w*)(?::?-([^}$]*))?\}")
+# Fix #355: the required form `${VAR:?message}` / `${VAR?message}` resolves like `${VAR}` (healthysync: `POSTGRES_PASSWORD:?...`
+# stayed literal, so the db sidecar and the app URL lost the password). Not set in the repo files -> still unresolved.
+_VAR_REF = re.compile(r"\$\{([A-Za-z_]\w*)(?:(?::?-([^}$]*))|:?\?[^}]*)?\}")
 
 
 # Fix #352: a compose app service's `env_file:` (activist: `.env.dev` holds DATABASE_USER/NAME/HOST/PORT) is where the stack
@@ -1034,6 +1036,27 @@ def compose_env_file_env(repo_dir: Path, services: list[dict], own_envs: list[Pa
         text = str(val).strip().strip("\"'")
         m = re.fullmatch(r"([A-Za-z][\w+.-]*://(?:[^@/]*@)?)([^:/?#@]+)(.*)", text)
         out[key] = LOOPBACK if text in names else f"{m.group(1)}{LOOPBACK}{m.group(3)}" if m and m.group(2) in names else text
+    return out
+
+
+def compose_app_host_env(repo_dir: Path, services: list[dict], own_envs: list[Path]) -> dict[str, str]:
+    """Fix #355: connection keys of the compose app service's `environment:` whose host is a started sidecar's service name
+    (healthysync: `DATABASE_URL=postgresql+psycopg://...@db:5432/...`, read from os.environ only) for a natively run app,
+    host turned into 127.0.0.1. Keys the app's own .env files define, and keys with no sidecar host, are not taken."""
+    names = {str(s["name"]) for s in services}
+    if not names:
+        return {}
+    own = {k for p in own_envs for k in read_dotenv(p)}
+    out: dict[str, str] = {}
+    for key, val in compose_app_env(repo_dir).items():
+        if key in own:
+            continue
+        text = str(val).strip().strip("\"'")
+        m = re.fullmatch(r"([A-Za-z][\w+.-]*://(?:[^@/]*@)?)([^:/?#@]+)(.*)", text)
+        if text in names:
+            out[key] = LOOPBACK
+        elif m and m.group(2) in names:
+            out[key] = f"{m.group(1)}{LOOPBACK}{m.group(3)}"
     return out
 
 
