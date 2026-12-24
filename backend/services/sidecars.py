@@ -448,6 +448,8 @@ def infra_services(repo_dir: Path) -> list[dict]:
     out.extend(env_loopback_sidecar.services(repo_dir, out))
     from backend.services import config_loopback_sidecar  # Fix #487: ayni durum, ama adres ayar dosyasinda (configs/config.dev.yaml)
     out.extend(config_loopback_sidecar.services(repo_dir, out))
+    from backend.services import undefined_host_sidecar  # Fix #491: veritabani adi compose'ta yok, yazarin harici aginda
+    out.extend(undefined_host_sidecar.services(repo_dir, out))
     return out
 
 
