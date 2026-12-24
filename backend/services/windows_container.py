@@ -79,6 +79,42 @@ def _python_build_tool(text: str) -> str:
     return ""
 
 
+# Fix #341: pip, kaynaktan derledigi C/C++ eklentisinin sistem basligini (`poppler/cpp/x.h` gibi) Windows'ta bulamaz
+# (MSVC C1083); Linux imajinda ayni paket apt ile gelir. Apt paket adlari YALNIZ deponun kendi `packages.txt`
+# (Streamlit Cloud / Hugging Face kuralı: her satir bir Debian paketi) dosyasindan okunur; baslik->paket tahmini yapilmaz.
+_C_HEADER = re.compile(r"fatal error C1083: Cannot open include file: '([^']+\.h(?:pp|xx)?)'", re.IGNORECASE)
+_WHEEL_FAILED = re.compile(r"Failed building wheel for|failed-wheel-build-for-install|Failed to build ", re.IGNORECASE)
+_DEB_NAME = re.compile(r"[a-z0-9][a-z0-9+.\-]{0,63}")
+PACKAGES_FILE = "packages.txt"
+MAX_APT_PACKAGES = 40
+
+
+def _apt_packages_file(repo_dir: Path, wd: str) -> list[str]:
+    """Calisma dizinindeki (yoksa kokteki) packages.txt'den gecerli Debian paket adlari; yoksa bos."""
+    for base in dict.fromkeys([repo_dir / wd if wd else repo_dir, repo_dir]):
+        f = base / PACKAGES_FILE
+        try:
+            if not f.is_file():
+                continue
+            lines = f.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            continue
+        names = [t for t in (ln.split("#")[0].strip() for ln in lines) if _DEB_NAME.fullmatch(t)]
+        return list(dict.fromkeys(names))[:MAX_APT_PACKAGES]
+    return []
+
+
+def _python_image(pkg_dir: Path) -> str:
+    """Bildirilen requires-python araligina uyan en yuksek 3.x etiketi (3.8-3.13); aralik yoksa `python:3`."""
+    from backend.services.env_manager import EnvManager
+    bounds = EnvManager.declared_python_range(pkg_dir)
+    if bounds:
+        for minor in range(13, 7, -1):
+            if EnvManager.python_in_range(f"3.{minor}", bounds):
+                return f"python:3.{minor}"
+    return "python:3"
+
+
 def _is_windows() -> bool:
     return os.name == "nt"
 
@@ -96,6 +132,8 @@ def windows_signature(lines) -> Signature | None:
         return Signature("cmd_resolution", "#226")
     if tool := _python_build_tool(text):
         return Signature("python_build_tool", "#229", tool)
+    if _C_HEADER.search(text) and _WHEEL_FAILED.search(text):
+        return Signature("system_header", "#341")
     return None
 
 
@@ -139,16 +177,24 @@ def _is_python_service(svc: dict) -> bool:
 
 
 def _python_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
-    """Resmi `python:3` imaji; ayni pip kurulumu ve calistirma komutu, eksik arac yalniz konteynerde apt ile."""
+    """Resmi `python:3` imaji; ayni pip kurulumu ve calistirma komutu, eksik arac yalniz konteynerde apt ile.
+    Fix #341 (`system_header`): paketler deponun packages.txt'sinden, imaj requires-python'a uyan surumden."""
     from backend.services import node_pm, polyglot
     wd = node_pm._container_workdir(svc.get("working_dir"))
+    image, extra = "python:3", ()
+    if sig.family == "system_header":
+        extra = tuple(_apt_packages_file(repo_dir, wd or ""))
+        if not extra:
+            return None  # packages.txt yok: hangi Debian paketinin gerektigi tahmin edilmez
+        image = _python_image(repo_dir / wd if wd else repo_dir)
     cd = f"cd {wd} && " if wd else ""
     install = svc.get("install_command")
     run = _strip_env(svc["run_command"])
     if install and not re.fullmatch(r"[\w .,=:/\\@+<>~*-]+", install):
         return None  # kabuk metakarakteri: komut aynen tasinamaz
-    cmd = polyglot._containerize(repo_dir, svc["port"], "python:3", f"{cd}{install}" if install else None,
-                                 f"{cd}{run}" if not install else run, app_port=svc["port"], pre=_apt_prefix(sig.tool).rstrip("; "))
+    cmd = polyglot._containerize(repo_dir, svc["port"], image, f"{cd}{install}" if install else None,
+                                 f"{cd}{run}" if not install else run, app_port=svc["port"],
+                                 pre=_apt_prefix(sig.tool, extra).rstrip("; "))
     return {**svc, "framework": f"{svc.get('framework', 'python')}_docker", "install_command": None, "run_command": cmd}
 
 
@@ -158,7 +204,7 @@ def container_service(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
         return None
     if _first(svc.get("run_command")) == "docker" or _first(svc.get("install_command")) == "docker":
         return None
-    if sig.family == "python_build_tool":
+    if sig.family in ("python_build_tool", "system_header"):
         return _python_container(svc, repo_dir, sig) if _is_python_service(svc) else None
     if _is_node_service(svc):
         return _node_container(svc, repo_dir, sig)
