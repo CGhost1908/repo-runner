@@ -86,3 +86,34 @@ def test_trial_loop_follows_the_products_extension():
     assert not timed_out and st["is_healthy"]
     _, _, timed_out, _ = run(Fake(start + noisy(3000)))
     assert timed_out  # uzatma satiri yoksa eski sinir
+
+
+# Fix #422: Maven satirlari `[INFO] ...` onekiyle Repo Runner'in kendi satiri sanilip hic sayilmiyordu
+@pytest.mark.asyncio
+async def test_maven_reactor_lines_are_progress():
+    w = World([(t, f"[INFO] Building citrus-module{t} 5.0.0-SNAPSHOT                 [{t}/100]") for t in range(0, 1500, 30)], healthy_at=1600)
+    assert await w.wait()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("last_line", [
+    "[INFO] Compiling 612 source files with javac [debug parameters release 25] to target/classes",
+    "[INFO] --- compiler:3.14.0:compile (default-compile) @ api ---",
+    "[INFO] --- maven-compiler-plugin:3.8.1:testCompile (default-testCompile) @ api ---",
+])
+async def test_silent_maven_goal_is_still_building(last_line):
+    # terrakube: derleme [WARNING] satirlari disinda 5 dakikadan uzun susuyor
+    w = World([(500, last_line), (501, "[WARNING] Generating equals/hashCode implementation but without a call to superclass")], healthy_at=2000)
+    assert await w.wait()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("events", [
+    [(10, "[INFO] --- spring-boot:3.5.0:run (default-cli) @ api ---")],
+    [(10, "[INFO] --- exec:3.1.0:java (default-cli) @ api ---")],
+    [(10, "[INFO] Compiling 3 source files with javac to target/classes"), (20, "[INFO] BUILD SUCCESS")],
+    [(t, "[INFO] Process spawned (PID active). Awaiting port response: http://localhost:8308") for t in range(0, 3000, 5)],
+])
+async def test_started_maven_app_and_own_info_lines_do_not_extend(events):
+    w = World(events)
+    assert not await w.wait() and w.t <= 903

@@ -17,6 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple, Optional
 
+from backend.services import gradle_library, maven_build, maven_modules, module_env, sibling_build
 from backend.services.detector import StackInfo
 from backend.services.stack_info import REPO_SKIP_DIRS, dockerfile_serves, iter_repo_files, read_text_any
 
@@ -2557,12 +2558,27 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
                     note="Go modül öncesi (dep) → go.mod üretilecek", readme_note=readme_note, **_health(extra))
     if has("pom.xml"):
         mvn = "./mvnw" if has("mvnw") else "mvn"
+        module = maven_modules.select_module(repo_dir)
+        if module:  # Fix #421: toplayici kok pom; yalniz secilen modul ve bagimliliklari derlenir
+            profile = maven_modules.local_profile(repo_dir / module)
+            extras = maven_build.prepare(repo_dir, _java_node_extras(repo_dir))
+            note = maven_modules.module_note(module, profile)
+            sample_env, env_source = module_env.module_env(repo_dir, module)  # Fix #425
+            if sample_env:
+                note += f" | Fix #425: `{module}` modülünün zorunlu ayarları deponun {env_source} örneğinden verildi"
+            # `install` yalniz konteynerin gecici ~/.m2'sine yazsin: Docker varken yerel mvn kullanilmaz
+            return dict(framework="java_maven", tool="mvn", image=_java_image(repo_dir, "maven"),
+                        install=f"{mvn} {maven_build.BUILD_FLAGS} -pl {module} -am install",
+                        run=f"{mvn} -q -pl {module} {maven_modules.run_goal(repo_dir)} -Dspring-boot.run.arguments=--server.port={port}"
+                            + (f" -Dspring-boot.run.profiles={profile}" if profile else ""),
+                        docker_only=bool(shutil.which("docker")), extra_env=sample_env, **_spring_headless_extras(repo_dir / module),
+                        **{**extras, "note": " | ".join(x for x in (note, extras.get("note")) if x)})
         spring = "spring-boot" in read("pom.xml")
         run = f"{mvn} -q spring-boot:run -Dspring-boot.run.arguments=--server.port={port}" if spring \
             else f"{mvn} -q exec:java"
         return dict(framework="java_maven", tool="mvn", image=_java_image(repo_dir, "maven"),
-                    install=f"{mvn} -q -DskipTests package", run=run, **(_spring_headless_extras(repo_dir) if spring else {}),
-                    **_java_node_extras(repo_dir))
+                    install=f"{mvn} {maven_build.BUILD_FLAGS} package", run=run, **(_spring_headless_extras(repo_dir) if spring else {}),
+                    **maven_build.prepare(repo_dir, _java_node_extras(repo_dir)))
     if has("build.gradle") or has("build.gradle.kts"):
         if "com.android" in read("build.gradle") + read("build.gradle.kts") or has("app/src/main/AndroidManifest.xml"):
             return None  # Android app/library: needs an emulator, nothing to serve
@@ -3096,7 +3112,7 @@ def _gradle_library_reason(repo_dir: Path) -> Optional[str]:
             continue
         try:
             if _GRADLE_SERVES_RE.search(read_text_any(f)[:200_000]):
-                return None
+                return gradle_library.test_projects_only_reason(repo_dir)  # Fix #423
         except OSError:
             return None
     return ("library: Gradle'da application/war/Spring Boot/Quarkus/Micronaut/Ktor eklentisi yok (kök ve alt projeler); "
@@ -3145,10 +3161,10 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         return None
 
     # Fix #240: EXPOSE'suz, sunucu komutsuz Dockerfile (yalniz test/derleme asamalari) kutuphane kararini engellemez
-    if plan and plan["framework"] in ("go", "rust", "ruby_rack", "ruby_rails", "java_gradle", "php") and not dockerfile_serves(repo_dir):
+    if plan and plan["framework"] in ("go", "rust", "ruby_rack", "ruby_rails", "java_gradle", "java_maven", "php") and not dockerfile_serves(repo_dir):
         lib_reason = {"go": _go_library_reason, "rust": _rust_library_reason,
                       "ruby_rack": _ruby_gem_library_reason, "ruby_rails": _ruby_gem_library_reason,
-                      "java_gradle": _gradle_library_reason, "php": _php_library_reason}[plan["framework"]](repo_dir)
+                      "java_gradle": _gradle_library_reason, "java_maven": maven_modules.library_reason, "php": _php_library_reason}[plan["framework"]](repo_dir)
         if lib_reason:
             return StackInfo(
                 framework="library", is_standard=True, install_command=None, run_command=None,
@@ -3175,7 +3191,7 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
     elif plan and shutil.which("docker"):
         framework = plan["framework"] + "_docker"
         install = None  # install runs inside the container, before the app
-        extra_env = ()
+        extra_env = tuple(plan.get("extra_env") or ())  # Fix #425
         if plan["framework"] == "rust" and _needs_c_noerror(repo_dir):
             extra_env = C_NOERROR_ENV
             found_markers = list(found_markers) + [C_NOERROR_NOTE]
@@ -3227,6 +3243,10 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
                 if fe_pre:
                     docker_pre = f"{docker_pre}; {fe_pre}"
                     found_markers = list(found_markers) + [rust_embed.FRONTEND_NOTE]
+        sibling_pre, sibling_note = sibling_build.sibling_prelude(repo_dir)  # Fix #427
+        if sibling_pre:
+            docker_pre = f"{docker_pre}; {sibling_pre}" if docker_pre else sibling_pre
+            found_markers = list(found_markers) + [sibling_note]
         docker_run = plan.get("docker_run") or plan["run"]
         if plan["framework"] == "php" and "artisan serve" in docker_run:  # Fix #296
             docker_run = laravel_serve_keep_env(docker_run)

@@ -17,13 +17,16 @@ EXTEND_MARKER = "[WAIT] Derleme sürüyor"  # deneme dongusu da kendi sinirini b
 
 _PREFIX = re.compile(r"^\s*\[[A-Z_]+ :(\d+)\]\s*")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-_OWN_LINE = re.compile(r"^(?:\[[A-Z]+\]|-->|\$ )")  # Repo Runner'in kendi satirlari ilerleme sayilmaz
+# Repo Runner'in kendi satirlari ilerleme sayilmaz. Fix #422: Maven de `[INFO] ...` yazar; onun satirlari ayirt edilir
+_OWN_LINE = re.compile(r"^(?:\[(?!INFO\] (?:---|Building |Compiling |BUILD |Reactor ))[A-Z]+\]|-->|\$ )")
+_MAVEN_SILENT = r"\[INFO\] (?:Compiling \d+ source files?\b.*|--- \S+:(?!(?:run|java|dev|start)\b)[\w-]+ .*)"
 # Uzun sure cikti vermeden calisan adimlar: son satir buysa derleme hala suruyor demektir
 # (cargo buyuk bir paketi ya da baglamayi dakikalarca sessiz surdurur; bitince `Finished` yazar)
-_SILENT_BUILD = re.compile(r"^\s*(?:Compiling \S+ v.*|> Task :(?!\S*(?:bootRun|:run)\b)\S+.*|Building\.\.\.|Building wheels? for .*|Preparing metadata .*|Determining projects to restore\.\.\.)\s*$")
+_SILENT_BUILD = re.compile(r"^\s*(?:Compiling \S+ v.*|> Task :(?!\S*(?:bootRun|:run)\b)\S+.*|Building\.\.\.|Building wheels? for .*|Preparing metadata .*|Determining projects to restore\.\.\.|"
+                           + _MAVEN_SILENT + r")\s*$")
 _BUILD_LINE = re.compile(
     r"^\s*(?:Compiling |Downloading |Downloaded |Checking |Fresh |Building |Installing |Collecting |Restored |Unpacking |"
-    r"Setting up |Get:\d+ |> Task :|\[\d+/\d+\]|\[INFO\] (?:Building|Compiling|Downloading|---)|go: downloading |"
+    r"Setting up |Get:\d+ |> Task :|\[\d+/\d+\]|\[INFO\] (?:Building|Compiling|--- \S+:(?!(?:run|java|dev|start)\b)[\w-]+ )|go: downloading |"
     r"Progress: resolved|Done in [\d.]+|added \d+ packages|Resolved, downloaded and extracted|Status: Downloaded newer image|.*\.(?:csproj|cs)\b.*(?:warning|->)|.*-> .*\.dll)")
 
 

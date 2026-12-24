@@ -320,7 +320,8 @@ def dev_compose(repo_dir: Path) -> Optional[Path]:
     db_base = [f for f in base if _defines_db(f)]
     if db_base:
         return db_base[0] if len(db_base) == 1 else None
-    return _role_compose(repo_dir)
+    from backend.services.module_env import module_compose  # Fix #425: `<maven modulu>.env` dosyalarinin yanindaki compose
+    return _role_compose(repo_dir) or module_compose(repo_dir)
 
 
 def _nested_compose(repo_dir: Path) -> Optional[Path]:
@@ -454,6 +455,9 @@ def infra_services(repo_dir: Path) -> list[dict]:
     out.extend(undefined_host_sidecar.services(repo_dir, out))
     from backend.services import go_getenv_sidecar  # Fix #492: giris yalniz os.Getenv("DB_HOST") ... ile okunuyor, deger yok
     out.extend(go_getenv_sidecar.services(repo_dir, out))
+    if not out and not env_loopback_sidecar.has_compose(repo_dir):  # Fix #428: compose'suz .NET Aspire deposu
+        from backend.services import aspire_apphost
+        out.extend(aspire_apphost.services(repo_dir))
     return out
 
 

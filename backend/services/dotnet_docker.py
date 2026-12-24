@@ -29,6 +29,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from backend.services import aspire_apphost
 from backend.services.stack_info import StackInfo, iter_repo_files, read_text_any
 
 SDK_IMAGE = "mcr.microsoft.com/dotnet/sdk:{major}.0"
@@ -291,9 +292,24 @@ def shares_project_reference(repo_dir: Path, projects: list[str]) -> bool:
     return any(n >= 2 for n in owners.values())
 
 
+def _with_aspire(info: StackInfo, repo_dir: Path) -> StackInfo:
+    """Fix #428: yerel `dotnet run` komutuna AppHost'taki yan servislerin adresleri eklenir; AppHost yoksa info aynen doner."""
+    services, changed = [], False
+    for svc in info.services or []:
+        m = _RUN.match(svc.get("run_command") or "") if svc.get("framework") == "dotnet" else None
+        args = aspire_apphost.app_args(repo_dir, m.group(1)) if m else []
+        changed = changed or bool(args)
+        services.append({**svc, "run_command": " ".join([svc["run_command"], *args])} if args else svc)
+    if not changed:
+        return info
+    primary = next((s["run_command"] for s in services if s.get("framework") == "dotnet"), info.run_command)
+    return replace(info, services=services, run_command=primary, detected_files=list(info.detected_files or []) + [aspire_apphost.NOTE])
+
+
 def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
     if info.framework != "dotnet" or not shutil.which("docker"):
         return info
+    info = _with_aspire(info, repo_dir)
     have = installed_sdk_majors()
     have_versions = installed_sdk_versions()
     plans = []  # (servis, port, proje, imaj|None, ana surum); dotnet olmayan servis: (servis, None, None, None, None)
@@ -335,8 +351,10 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
             ver = node_version_for(repo_dir)
             pre = node_prelude(ver, sig[1])
             node_notes.append(f"Fix #334: {sig[0]} npm/yarn çağırıyor; konteynerde Node {ver} kurulur")
+        aspire = "".join(f" {a}" for a in aspire_apphost.app_args(repo_dir, project))  # Fix #428
+        cmd += aspire
         if shared:
-            cmd = f"dotnet run --no-build --project {project} --urls http://0.0.0.0:{port}"
+            cmd = f"dotnet run --no-build --project {project} --urls http://0.0.0.0:{port}{aspire}"
             install = _containerize(repo_dir, port, image, None, f"dotnet build {project}",
                                     extra_env=DOTNET_CONTAINER_ENV, app_port=port, **({"pre": pre} if pre else {}))
         services.append({**svc, "framework": "dotnet_docker", "install_command": install,
