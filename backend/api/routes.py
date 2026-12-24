@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, env_placeholders, late_health
+from backend.services import build_progress, documented_config, early_verdict, env_placeholders, late_health
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -706,7 +706,7 @@ async def _try_missing_env_retry(run_id: str, request: RunRequest, target_dir: P
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({stack_info.framework})",
-                                        framework=stack_info.framework, working_dir=wd,
+                                        framework=_running_framework(request, stack_info), working_dir=wd,
                                         install_command=stack_info.install_command,
                                         run_command=stack_info.run_command, port=request.port)]
     run["status"] = StatusEnum.CLONING
@@ -808,11 +808,18 @@ async def _try_rust_build_retry(run_id: str, request: RunRequest, target_dir: Pa
     return True
 
 
+def _running_framework(request: RunRequest, stack_info) -> str:
+    """Fix #574: tek servisli yeniden denemede kosan servisin catisi (`node_docker`); saglik bekleme suresi ona bagli."""
+    services = request.services or []
+    return str(services[0].framework or stack_info.framework) if len(services) == 1 else str(stack_info.framework)
+
+
 async def _try_container_web_port_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                         stack_info, log) -> bool:
     """Fix #308: konteynerdeki uygulama gunlukte kesin bir `http(s)://0.0.0.0:P` dinleme adresi bildiriyor ve P yayimlanan
     konteyner portu degilse, yayim/PORT P'ye cevrilip ayni komut bir kez yeniden denenir (container_web_port_retry)."""
-    if not str(stack_info.framework).endswith("_docker"):
+    # Fix #574: kapsayiciya tasinan servis yeniden denemede algilanan yerel catiyla ("node") gelir; komuta bakilir
+    if not str(stack_info.run_command or "").startswith("docker run "):
         return False
     from backend.services import container_web_port_retry
     try:
@@ -822,7 +829,8 @@ async def _try_container_web_port_retry(run_id: str, request: RunRequest, target
     svc = {"framework": stack_info.framework, "install_command": stack_info.install_command,
            "run_command": stack_info.run_command, "port": request.port, "working_dir": wd}
     run = active_runs[run_id]
-    plan = await asyncio.to_thread(container_web_port_retry.plan_retry, run, run.get("logs", []), svc)
+    plan = await asyncio.to_thread(container_web_port_retry.plan_retry, run,
+                                   early_verdict.last_launch(run.get("logs", [])), svc)
     if plan is None:
         return False
     out, app_port = plan
@@ -834,7 +842,7 @@ async def _try_container_web_port_retry(run_id: str, request: RunRequest, target
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({stack_info.framework})",
-                                        framework=stack_info.framework, working_dir=wd, install_command=out.get("install_command"),
+                                        framework=_running_framework(request, stack_info), working_dir=wd, install_command=out.get("install_command"),
                                         run_command=out["run_command"], port=request.port)]
     run["status"] = StatusEnum.CLONING
     await _execute_pipeline(run_id, retry_req)
@@ -1257,7 +1265,8 @@ async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str]
                 and not (server_error and server_error(run_id)))
 
     progress = build_progress.BuildProgress(lambda: list(run.get("logs") or []), port)
-    return await build_progress.wait_healthy(check, progress, timeout, alive, log)
+    settled = early_verdict.watcher(run) if len(run.get("services") or []) <= 1 else None  # Fix #574/#575
+    return await build_progress.wait_healthy(check, progress, timeout, alive, log, settled=settled)
 
 
 async def _health_with_port_discovery(

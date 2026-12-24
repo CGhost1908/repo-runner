@@ -66,23 +66,33 @@ class BuildProgress:
 
 async def wait_healthy(check: Callable[[float], Awaitable[bool]], progress: BuildProgress, base_s: float,
                        alive: Callable[[], bool], log: Callable[[str], None],
-                       clock: Callable[[], float] = time.monotonic, cap_s: float = BUILD_CAP_S) -> bool:
+                       clock: Callable[[], float] = time.monotonic, cap_s: float = BUILD_CAP_S,
+                       settled: Optional[Callable[[], bool]] = None) -> bool:
     """`check(sure)` ile base_s bekler; derleme ilerledikce STEP_S'lik dilimlerle, en cok cap_s'ye kadar surdurur.
 
-    `alive()` False ise (surec bitti, kullanici durdurdu, sunucu 500 donuyor) uzatilmaz."""
+    `alive()` False ise (surec bitti, kullanici durdurdu, sunucu 500 donuyor) uzatilmaz.
+    `settled()` True ise (Fix #574/#575: port hicbir zaman acilmayacak) bekleme hemen False ile biter."""
     async def sample() -> None:
-        while True:
+        while not (settled and settled()):
             progress.observe()
             await asyncio.sleep(SAMPLE_S)
+
+    async def wait(seconds: float) -> bool:
+        probe = asyncio.create_task(check(seconds))
+        try:
+            await asyncio.wait({probe, sampler}, return_when=asyncio.FIRST_COMPLETED)
+            return probe.done() and probe.result()
+        finally:
+            probe.cancel()
 
     start = clock()
     sampler = asyncio.create_task(sample())
     try:
-        ok = await check(base_s)
-        while not ok and alive() and progress.active() and clock() - start + STEP_S <= cap_s:
+        ok = await wait(base_s)
+        while not ok and not sampler.done() and alive() and progress.active() and clock() - start + STEP_S <= cap_s:
             log(f"{EXTEND_MARKER}: {int(clock() - start)} sn geçti, bekleme uzatılıyor (en çok {int(cap_s)} sn). / "
                 "Still building; waiting longer.")
-            ok = await check(STEP_S)
+            ok = await wait(STEP_S)
         return ok
     finally:
         sampler.cancel()

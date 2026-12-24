@@ -9,6 +9,8 @@ import asyncio
 import re
 from typing import Awaitable, Callable, Optional
 
+from backend.services.early_verdict import workers_keep_dying
+
 LATE_HEALTH_S = 300.0  # ilk kontrolden sonra ek izleme suresi
 CHECK_WINDOW_S = 10.0
 EXIT0_PORT_GRACE_S = 60.0  # 0 ile cikan baslatici (start /b, -d) icin portun acilmasini bekleme suresi
@@ -79,6 +81,10 @@ async def watch(
         if line:
             on_failed(f"[ERROR] Uygulama çöktü; izleyici süreç dosya değişikliği bekliyor: {line[:200]} / The app "
                       "crashed and its watcher is waiting for file changes.")
+            return "crashed"
+        if workers_keep_dying(run.get("logs")):  # Fix #575
+            on_failed("[ERROR] Sunucu ayakta ama işçi süreçleri açılışta sürekli hata ile kapanıyor; yukarıdaki hataya bakın. / "
+                      "The server's worker processes keep exiting at start-up.")
             return "crashed"
         # 0 ile cikan baslaticida surec yok: run_id verilirse check_health hemen False doner
         if await check_health(port, timeout_seconds=window_s, run_id=None if code == 0 else run_id):
