@@ -28,6 +28,7 @@ def _start(tmp_path, monkeypatch, app_ports, moved=False):
 def test_empty_key_gets_sidecar_uri_for_native_app(tmp_path, monkeypatch):
     pod = _start(_repo(tmp_path, "MONGODB_URL=\nMONGODB_DB_NAME=chat-ui\n"), monkeypatch, [])
     try:
+        assert sidecars.has_native_mongo_pod(pod) and not sidecars.has_native_mongo_pod([])
         assert sidecars.empty_mongo_url_env({"MONGODB_URL": ""}, pod) == {"MONGODB_URL": "mongodb://127.0.0.1:27017"}
     finally:
         sidecars.forget_pod(pod[0])

@@ -763,6 +763,10 @@ def empty_mongo_url_env(declared: dict[str, str], containers: list[str]) -> dict
     return {**out, **remap_env(out, port_overrides(containers))} if out else {}
 
 
+def has_native_mongo_pod(containers: list[str]) -> bool:
+    return any(c in _POD_NATIVE_MONGO_ENV for c in containers)
+
+
 def has_env_loopback_pod(containers: list[str]) -> bool:    return any(c in _ENV_LOOPBACK_PODS for c in containers)
 
 

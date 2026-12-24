@@ -435,8 +435,9 @@ class ProcessRunner:
                 env.update(sidecars.dotnet_connection_env(Path(cwd), moved))
 
         # Fix #367: bos `MONGO*_URL=` + pod'daki mongo yan servisi -> yerel uygulama bellek ici mongod'a dusmesin
-        pod_env = sidecars.empty_mongo_url_env({**sidecars.read_dotenv(Path(cwd) / ".env"), **(extra_env or {})}, self._containers.get(run_id, []))
-        env.update({k: v for k, v in pod_env.items() if not env.get(k)})
+        if sidecars.has_native_mongo_pod(self._containers.get(run_id, [])):
+            pod_env = sidecars.empty_mongo_url_env({**sidecars.read_dotenv(Path(cwd) / ".env"), **(extra_env or {})}, self._containers.get(run_id, []))
+            env.update({k: v for k, v in pod_env.items() if not env.get(k)})
 
         # Strip leading KEY=VALUE env assignments (e.g. PORT=3000 npm start)
         actual_cmd = list(cmd)
