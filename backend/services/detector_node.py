@@ -318,6 +318,7 @@ def _with_build_step(pkg_dir: Path, pm: str, run_cmd: Optional[str]) -> Optional
 
 
 _WS_PKG_NAME = re.compile(r"^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$")
+_PUBLISH_RE = re.compile(r"\b(?:publish|git|gh|changeset|np|semantic-release)\b")
 _SOURCE_EXT = (".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte")
 
 
@@ -406,8 +407,18 @@ def _ws_resolves_from_source(data: dict, root: Path, conditions: frozenset) -> b
     return False
 
 
+def _ws_build_script(scripts: dict) -> Optional[str]:
+    """Uye paketin dist'ini ureten betik: `build`, o yoksa `prepack` (Fix #402: pimoludev/ui `@pimolu/themes` yalniz
+    build:default/presets/visuals tasir; ucunu birden `prepack` calistirir). prepack yayim araci cagiriyorsa sayilmaz."""
+    for name in ("build", "prepack"):
+        body = scripts.get(name)
+        if isinstance(body, str) and body.strip() and not (name == "prepack" and _PUBLISH_RE.search(body)):
+            return name
+    return None
+
+
 def _ws_needs_build(pkg: Path, source_conditions: frozenset = frozenset()) -> Optional[bool]:
-    """True: giris diskte yok ve build betigi var; False: gerekmez; None: guvensiz yol."""
+    """True: giris diskte yok ve build (ya da prepack) betigi var; False: gerekmez; None: guvensiz yol."""
     data = _ws_json(pkg)
     if _ws_resolves_from_source(data, pkg.parent.resolve(), source_conditions):
         return False
@@ -426,8 +437,7 @@ def _ws_needs_build(pkg: Path, source_conditions: frozenset = frozenset()) -> Op
             return False
         if not (root / rel).exists():
             missing = True
-    build = scripts.get("build")
-    return bool(missing and isinstance(build, str) and build.strip())
+    return bool(missing and _ws_build_script(scripts))
 
 
 def workspace_protocol_install_root(pkg_dir: Path) -> Optional[tuple[Path, str]]:
@@ -542,7 +552,7 @@ def _with_workspace_builds(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> O
             return run_cmd
         if need:
             stub = _ws_stub_script(dep)
-            cmds.append(_ws_build_cmd(pm, name, stub or "build"))
+            cmds.append(_ws_build_cmd(pm, name, stub or _ws_build_script(_run_scripts(dep)[0]) or "build"))
             full = full_build_script(dep.parent) if stub else None
             if full:  # Fix #401: exports derlenmis dist/runtime/*.js istiyor, stub yalniz .ts baglar
                 cmds.append(f"({_ws_build_cmd(pm, name, full)} || echo WARNING: {full} failed for {name})")
