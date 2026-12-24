@@ -1891,6 +1891,16 @@ _DB_ADAPTER = re.compile(r"^\s*adapter:\s*(\S+)", re.MULTILINE)
 _LOCK_RAILS = re.compile(r"^    rails \((\d+)\.", re.MULTILINE)
 
 
+_DEV_BLOCK = re.compile(r"^development:[^\n]*\n((?:[ \t]+[^\n]*\n|[ \t]*\n)*)", re.MULTILINE)
+
+
+def _dev_block_is_sqlite(text: str) -> bool:
+    """Fix #445: `development` blogu kendi adaptorunu acikca (ERB'siz) ve yalniz sqlite3 olarak bildiriyor mu.
+    manyfold3d/manyfold: ortak blok ERB ile postgresql, development `adapter: sqlite3`; db:prepare hic eklenmiyordu."""
+    block = _DEV_BLOCK.search(text + "\n")
+    return bool(block) and {a.strip("'\"") for a in _DB_ADAPTER.findall(block.group(1))} == {"sqlite3"}
+
+
 def _rails_sqlite_prepare(repo_dir: Path, db: Optional[Path] = None) -> bool:
     """Fix #130: tum veritabanlari SQLite (yerel dosya) olan Rails >= 6 uygulamasinda sunucudan once db:prepare.
 
@@ -1906,9 +1916,10 @@ def _rails_sqlite_prepare(repo_dir: Path, db: Optional[Path] = None) -> bool:
     literal = {a for a in adapters if not a.startswith("<%")}
     # ERB ile secilen adaptor (collavre: DATABASE_URL bossa "sqlite3") yalniz varsayilan sqlite3 ise kabul edilir
     has_erb = len(literal) < len(adapters)
-    if not adapters or literal - {"sqlite3"}:
+    dev_sqlite = _dev_block_is_sqlite(text)
+    if not dev_sqlite and (not adapters or literal - {"sqlite3"}):
         return False
-    if has_erb and '"sqlite3"' not in text and "'sqlite3'" not in text:
+    if not dev_sqlite and has_erb and '"sqlite3"' not in text and "'sqlite3'" not in text:
         return False
     lock = repo_dir / "Gemfile.lock"
     m = _LOCK_RAILS.search(read_text_any(lock)) if lock.is_file() else None
