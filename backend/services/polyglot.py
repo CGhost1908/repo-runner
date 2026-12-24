@@ -431,7 +431,9 @@ _GO_NAMED_CMD_LIBS = re.compile(r"urfave/cli|mitchellh/cli|peterbourgon/ff|googl
 _GO_SERVE_FIELD = re.compile(r"^\s*Serve\w*\s+\*?\w*(?:Cmd|Command)\b", re.M)  # kong: `Serve ServeCmd`
 _GO_CLOSURE_MAX_PKGS = 150
 _GO_CLOSURE_MAX_FILES = 600
-_GO_CLOSURE_MAX_BYTES = 300_000
+# Fix #348: tek buyuk kaynak dosya (335 KB'lik ayiklayici) kapsama analizini sessizce iptal edip Fix #155/#319'u
+# devre disi birakiyordu; sinir artik yalniz uretilmis veri dosyalarini (~MB) disarida birakir. Dosya sayisi ayni.
+_GO_CLOSURE_MAX_BYTES = 1_000_000
 
 
 def _go_split_source(text: str) -> tuple[str, str]:
