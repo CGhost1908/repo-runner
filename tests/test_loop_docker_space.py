@@ -1,0 +1,39 @@
+"""Dongu: biten denemenin imaji hemen silinir, suren denemeninkine dokunulmaz."""
+import subprocess
+
+import pytest
+
+from tools.trials import loop
+
+_ROWS = ["rr_agentum:latest 2026-12-24 18:50:00", "rr_daiv:latest 2026-12-24 18:51:00", "node:22 2026-12-24 18:40:00",
+         "postgres:16-alpine 2026-12-24 18:40:00", "user/tool:1 2026-01-01 10:00:00", "python:3.12 2026-12-24 18:40:00"]
+
+
+@pytest.mark.parametrize("roomy, expected", [(True, ["rr_agentum:latest"]), (False, ["rr_agentum:latest", "node:22"])])
+def test_own_image_goes_and_bases_only_when_tight(roomy, expected):
+    assert loop.finished_trial_images(_ROWS, {"python:3.12"}, "agentum", roomy) == expected
+
+
+def test_running_containers_image_is_kept(monkeypatch):
+    calls = []
+
+    def run(cmd, **_):
+        calls.append(cmd[1:])
+        out = {"images": "a b", "ps": "rr_daiv\nnode:22\n"}.get(cmd[1], "")
+        if cmd[1:3] == ["image", "inspect"]:
+            out = "\n".join(_ROWS)
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    monkeypatch.setattr(loop.subprocess, "run", run)
+    monkeypatch.setattr(loop, "free_disk_gb", lambda: 5.0)
+    loop.release_docker_space("agentum")
+    assert next(c for c in calls if c[0] == "rmi")[1:] == ["rr_agentum:latest", "python:3.12"]
+    assert ["builder", "prune", "-f", "--filter", "until=15m"] in calls
+
+
+def test_docker_down_is_harmless(monkeypatch):
+    def run(cmd, **_):
+        raise subprocess.TimeoutExpired(cmd, 1)
+
+    monkeypatch.setattr(loop.subprocess, "run", run)
+    loop.release_docker_space("agentum")
