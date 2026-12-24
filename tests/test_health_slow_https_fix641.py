@@ -46,3 +46,15 @@ def test_refused_https_stays_quick(monkeypatch):
     runner._https_ports["r"] = {8301}
     assert asyncio.run(runner.check_health(8301, timeout_seconds=1.5, run_id="r")) is False
     assert set(seen) == {pr.BASE_REQUEST_TIMEOUT_S}
+
+
+def test_https_announced_during_the_wait_is_probed(monkeypatch):
+    """Fix #642: konteynerin 900 sn'lik tek beklemesi https satirindan once basladi; adres bekleme bitene dek hic denenmedi."""
+    monkeypatch.setattr(pr.httpx, "AsyncClient", _client(0.0, httpx.ReadTimeout, []))
+    runner = pr.ProcessRunner()
+
+    async def scenario():
+        asyncio.get_running_loop().call_later(1.2, lambda: runner._https_ports.update({"r": {8301}}))
+        return await runner.check_health(8301, timeout_seconds=6.0, run_id="r")
+
+    assert asyncio.run(scenario()) is True

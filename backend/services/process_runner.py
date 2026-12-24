@@ -609,11 +609,6 @@ class ProcessRunner:
         urls = [f"http://127.0.0.1:{port}", f"http://localhost:{port}"]
         # Fix #172: uygulama bu portu https olarak bildirdiyse (log satiri) yerel https adresleri de denenir;
         # bildirmeyen projelerde url listesi ve davranis birebir ayni kalir.
-        https_urls = (
-            [f"https://127.0.0.1:{port}", f"https://localhost:{port}"]
-            if run_id and port in self._https_ports.get(run_id, ())
-            else []
-        )
         loop = asyncio.get_running_loop()
         start_time = loop.time()
 
@@ -651,6 +646,12 @@ class ProcessRunner:
                         break  # ayni anda ikinci adrese istek yigilmaz (tek is parcacikli sunucu)
                     except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError):
                         pass
+                # Fix #642: https bildirimi bekleme SIRASINDA da gelebilir (konteynerde goc bitince); her turda yeniden bakilir
+                https_urls = (
+                    [f"https://127.0.0.1:{port}", f"https://localhost:{port}"]
+                    if run_id and port in self._https_ports.get(run_id, ())
+                    else []
+                )
                 for url in https_urls:
                     # tls_verify_for_host: sertifika dogrulamasi yalniz yerel adreste atlanir (asla uzakta)
                     host = url.split("://", 1)[1].rsplit(":", 1)[0]
