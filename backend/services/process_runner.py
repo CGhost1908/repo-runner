@@ -566,7 +566,9 @@ class ProcessRunner:
                 self._remove_container(container)
         for key in keys_to_stop:
             started = self._started.pop(key, None)
-            if started:
+            # Temizlik butun repo klasorune bakar: ayni kosunun calisan baska servisi varsa onu da kapatirdi (ip-radar)
+            base = key.split(":", 1)[0]
+            if started and not any(k.split(":", 1)[0] == base for k in self._processes):
                 from backend.services.orphan_sweep import sweep
                 try:
                     sweep(*started)  # Fix #139: taskkill /T'den kacan torunlar
