@@ -38,6 +38,16 @@ def crash_line(logs: list) -> Optional[str]:
     return None
 
 
+_EXCEPTION_LINE = re.compile(r"^(?:[A-Za-z_][\w.]*\.)?[A-Z]\w*(?:Error|Exception)\b(?:: |$)|^Exception: ")
+EXCEPTION_TAIL = 25
+
+
+def ended_with_exception(lines) -> bool:
+    """Fix #592 (ikp4success/shopasource): sunucu yoneticisi (hypercorn) isci sureci istisnayla olunce 0 koduyla kapaniyor;
+    gunluk sonunda istisna satiri varsa bu bir dususdur. Yardim metni basip biten komut (istisna yok) dusus sayilmaz."""
+    return any(_EXCEPTION_LINE.match(str(x)) for x in list(lines or [])[-EXCEPTION_TAIL:])
+
+
 async def watch(
     run: dict,
     run_id: str,

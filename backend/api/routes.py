@@ -2077,7 +2077,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 if outcome not in ("exited", "exited0", "crashed"):
                     return
                 # Fix #408: uzun derleme zinciri ilk beklemeden sonra da dusebilir; yeniden denemeler burada da gecerli
-                if outcome == "exited" and len(enabled_services) <= 1 and await _retry_after_exit(
+                failed = outcome == "exited" or (  # Fix #592: hata verip 0 koduyla kapanan sunucu (hypercorn)
+                    outcome == "exited0" and late_health.ended_with_exception(active_runs[run_id].get("logs")))
+                if failed and len(enabled_services) <= 1 and await _retry_after_exit(
                         run_id, request, target_dir, svc_work_dir, stack_info, log):
                     return
                 active_runs[run_id]["status"] = StatusEnum.FAILED
