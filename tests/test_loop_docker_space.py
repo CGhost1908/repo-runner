@@ -13,6 +13,8 @@ _ROWS = ["rr_agentum:latest 2026-12-24 18:50:00", "rr_daiv:latest 2026-12-24 18:
 def test_own_image_goes_and_bases_only_when_tight(roomy, expected):
     assert loop.finished_trial_images(_ROWS, {"python:3.12"}, "agentum", roomy) == expected
 
+REAL_CACHE_DIRS = loop.CACHE_DIRS  # conftest test sirasinda bosaltir
+
 
 def test_running_containers_image_is_kept(monkeypatch):
     calls = []
@@ -51,5 +53,9 @@ def test_download_caches_are_cleared_only_when_idle(monkeypatch, tmp_path):
 
 
 def test_pip_and_pnpm_metadata_are_in_the_list():
-    names = {"/".join(d.parts[-2:]) for d in loop.CACHE_DIRS}
+    names = {"/".join(d.parts[-2:]) for d in REAL_CACHE_DIRS}
     assert {"pip/cache", "Local/pnpm-cache", "pnpm/store"} <= names
+
+
+def test_tests_cannot_reach_the_real_caches():
+    assert loop.CACHE_DIRS == () and REAL_CACHE_DIRS
