@@ -88,7 +88,7 @@ _C_HEADER = re.compile(r"fatal error C1083: Cannot open include file: '([^']+\.h
 _WHEEL_FAILED = re.compile(r"Failed building wheel for|failed-wheel-build-for-install|Failed to build ", re.IGNORECASE)
 _DEB_NAME = re.compile(r"[a-z0-9][a-z0-9+.\-]{0,63}")
 # Fix #460: bu ailelerde paket ve surum deponun kendi Linux bildiriminden (packages.txt, Dockerfile) okunur.
-LINUX_PYTHON_FAMILIES = ("posix_module", "geo_library")
+LINUX_PYTHON_FAMILIES = ("posix_module", "geo_library", "linux_strftime")
 PACKAGES_FILE = "packages.txt"
 MAX_APT_PACKAGES = 40
 
@@ -120,6 +120,11 @@ GEO_PACKAGES = ("binutils", "libproj-dev", "gdal-bin")
 
 # Fix #463: Windows mutlak yolu ESM adresi olarak yukleniyor (`C:/...` -> protokol 'c:'); Linux yolunda sorun yoktur.
 _ESM_DRIVE_PATH = re.compile(r"absolute paths must be valid file:// URLs\. Received protocol '[a-z]:'", re.IGNORECASE)
+
+
+# Fix #594 (abrahamalen/alen-abraham.github.io): `strftime("%-d")` glibc uzantisidir; Windows'ta ValueError verir.
+_STRFTIME_ERROR = re.compile(r"^ValueError: Invalid format string", re.MULTILINE)
+_GLIBC_FORMAT = re.compile(r"%-[a-zA-Z]")
 
 
 def _venv_python(pkg_dir: Path) -> str:
@@ -179,6 +184,8 @@ def windows_signature(lines) -> Signature | None:
         return Signature("posix_module", "#460")
     if _GEO_LIBRARY.search(text):
         return Signature("geo_library", "#462")
+    if _STRFTIME_ERROR.search(text) and _GLIBC_FORMAT.search(text):
+        return Signature("linux_strftime", "#594")
     if _ESM_DRIVE_PATH.search(text):
         return Signature("esm_drive_path", "#463")
     if wasm_pack_step.SIGNATURE.search(text):
@@ -257,6 +264,8 @@ def _python_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
     run = _strip_env(svc["run_command"])
     if install and not re.fullmatch(r"[\w .,=:/\\@+<>~*-]+", install):
         return None  # kabuk metakarakteri: komut aynen tasinamaz
+    if _first(install) == "uv":  # Fix #594: resmi Python imajinda uv yok; yalniz konteynere kurulur
+        install = f"pip install -q uv && {install}"
     cmd = polyglot._containerize(repo_dir, svc["port"], image, f"{cd}{install}" if install else None,
                                  f"{cd}{run}" if not install else run, app_port=svc["port"],
                                  pre=_apt_prefix(sig.tool, extra).rstrip("; "))
