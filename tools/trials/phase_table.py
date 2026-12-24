@@ -422,6 +422,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#531", "46b60d7", ["green-ecolution/green-ecolution"]),  # tarifteki wasm-pack adimi calisir
     ("#532", "46b60d7", ["green-ecolution/green-ecolution"]),  # vite Network portu okunur
     ("#534", "6fad486", ["All-Rated-Extreme-Demon-List/aredl-backend-v2"]),  # compose'un degersiz biraktigi adlar compose gibi verilir
+    # Madde 10bc: leftovers yeniden acma (105 kumesi)
+    ("#536", "b9d5266", ["davefx/clipboardwire"]),  # #536: GTK -sys crate'i (gdk-sys) icin konteynerde libgtk-3-dev; 551180a.log:557-597
+    ("#537", "132ac7d", ["blaizio/blaizio"]),  # #537: TreatWarningsAsErrors=true iken NuGetAudit=false (NU1903 Warning As Error); 24ed164.log:47-48
 ]
 
 
