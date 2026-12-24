@@ -16,7 +16,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from backend.services import case_safe_container, wasm_pack_step
+from backend.services import case_safe_container, distro_requirements, wasm_pack_step
 
 RETRY_KEY = "container_retry"
 TAIL_LINES = 150
@@ -266,6 +266,7 @@ def _python_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
         return None  # kabuk metakarakteri: komut aynen tasinamaz
     if _first(install) == "uv":  # Fix #594: resmi Python imajinda uv yok; yalniz konteynere kurulur
         install = f"pip install -q uv && {install}"
+    install = distro_requirements.container_install(install, repo_dir / (wd or ""))  # Fix #661
     cmd = polyglot._containerize(repo_dir, svc["port"], image, f"{cd}{install}" if install else None,
                                  f"{cd}{run}" if not install else run, app_port=svc["port"],
                                  pre=_apt_prefix(sig.tool, extra).rstrip("; "))

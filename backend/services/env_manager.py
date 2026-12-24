@@ -15,6 +15,7 @@ from typing import Callable, Optional
 
 from backend.services import path_guard
 from backend.services import native_tools
+from backend.services.distro_requirements import has_distro_version
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.node_pm import resolve_node_cmd
 from backend.services.process_runner import UnsafeShimArgsError, _shim_char_label, unsafe_shim_args
@@ -1196,7 +1197,7 @@ class EnvManager:
                     continue
                 # Strip ==, <=, ~=, >= version constraints to fetch compatible pre-built wheel
                 pkg_name = re.split(r"[=~<>!]", clean)[0].strip()
-                if pkg_name and not is_os_bound_requirement(pkg_name):
+                if pkg_name and not is_os_bound_requirement(pkg_name) and not has_distro_version(clean):  # Fix #661
                     unpinned_pkgs.append(pkg_name)
             if unpinned_pkgs:  # Fix #595: komutun `-r` dosyasinin yaninda yazdigi paketler de kurulur (uvicorn)
                 have = {_norm_pkg(p) for p in unpinned_pkgs}
