@@ -17,6 +17,16 @@ def test_real_uv_text_names_only_the_package():
     assert pinned_retry.failed_packages(REAL) == ["pydantic-core"]
 
 
+def test_long_constraint_lists_do_not_hang():
+    """Ilk yazilan desen bu metinde ustel suruyordu."""
+    assert pinned_retry.failed_packages("foo>=1" + ",!=1.0" * 2000 + " ") == []
+
+
+def test_long_constraint_lists_do_not_hang():
+    """Ilk yazilan desen bu metinde ustel suruyordu."""
+    assert pinned_retry.failed_packages("foo>=1" + ",!=1.0" * 2000 + " ") == []
+
+
 @pytest.mark.parametrize(("text", "names"), [
     ("Because pymongo[srv]>=3.12.0,<4 has no usable wheels", ["pymongo"]),
     ("Because numba>=0.50,\n    <=0.60 has no usable\n    wheels", ["numba"]),

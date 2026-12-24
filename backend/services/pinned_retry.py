@@ -21,6 +21,8 @@ MAX_INCLUDE_DEPTH = 3
 WHEEL_ONLY, ANY_BUILD, SKIP = 1, 2, 3
 OVERRIDE_NAME = "repo-runner-fix623-overrides.txt"
 _PKG = r"([A-Za-z0-9][A-Za-z0-9._-]*)"
+# Tek okunusu var: `=` hem islec hem surum sayilabilseydi uzun kosullu satirda arama ustel surerdi.
+_SPECS = r"(?:[=<>~!]+[^\s,=<>~!]+(?:,\s*[=<>~!]+[^\s,=<>~!]+)*)"
 _FAILED = tuple(re.compile(p, re.M) for p in (
     rf"Failed to build '{_PKG}(?:==[^']*)?' when",  # pip >= 25
     rf"Failed building wheel for {_PKG}\s*$",
@@ -29,7 +31,7 @@ _FAILED = tuple(re.compile(p, re.M) for p in (
     rf"Failed to (?:download and )?build `{_PKG}(?:==[^`]*| @ [^`]*)?`",  # uv
     rf"Wheels are required for `{_PKG}`",
     # Fix #657: `ad>=2.18.4,<=2.34.1 has no usable wheels` araligin ucunu ad saniyordu; kosul butun okunur, satir kirilabilir
-    rf"(?<![\w.,<>=~!-]){_PKG}(?:\[[^\]]*\])?(?:[=<>~!]=?[^\s,]+(?:,\s*[=<>~!]=?[^\s,]+)*)?\s+ha(?:s|ve)\s+no\s+(?:usable\s+)?wheels",
+    rf"(?<![\w.,<>=~!-]){_PKG}(?:\[[^\]]*\])?{_SPECS}?\s+ha(?:s|ve)\s+no\s+(?:usable\s+)?wheels",
     rf"there (?:is|are) no versions? of {_PKG}",
     rf"Because {_PKG} was not found in the package registry",
 ))
