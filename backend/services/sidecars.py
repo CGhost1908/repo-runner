@@ -29,6 +29,9 @@ _TOOL_IMAGE_TOKENS = frozenset({
 })
 _TOOL_IMAGE_SUBSTRINGS = ("insight", "exporter", "admin")
 READY_TIMEOUT_S = 90
+# Fix #350: every sidecar port gets at least this many seconds of readiness probing even when an earlier, unreachable
+# service already used up the shared READY_TIMEOUT_S (a later redis was reported unreachable without a single probe).
+READY_FLOOR_S = 10
 POD_IMAGE = "alpine:3"
 DOCKER_SHORT_S = 30    # rm / exec / logs
 DOCKER_RUN_S = 600     # `docker run -d` may pull the image first
@@ -641,6 +644,7 @@ def _wait_in_pod(pod: str, port: int, deadline: float) -> bool:
     """Probe the container port from inside the pod network namespace. A host-side connect is not proof: the
     Docker Desktop port proxy accepts connections on a published port even when nothing listens behind it, and
     DB servers (postgres, redis, mysql<8 banner aside) send nothing until the client speaks, so a byte read fails."""
+    deadline = max(deadline, time.time() + READY_FLOOR_S)
     while time.time() < deadline:
         if _docker(["exec", pod, "nc", "-z", "-w", "1", "127.0.0.1", str(port)], timeout=10).returncode == 0:
             return True

@@ -91,6 +91,7 @@ def test_not_ready_logs_sidecar_tail(tmp_path, monkeypatch):
     infra = _compose(tmp_path, '      - "5434:5432"\n')
     monkeypatch.setattr(sidecars, "_wait_port", lambda port, deadline: False)
     monkeypatch.setattr(sidecars, "READY_TIMEOUT_S", 0)
+    monkeypatch.setattr(sidecars, "READY_FLOOR_S", 0)  # Fix #350: no probe budget at all -> not reachable
     calls = []
 
     def run(argv, **kw):
