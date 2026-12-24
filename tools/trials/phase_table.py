@@ -477,6 +477,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10bg: kuru plan denetimi. #620 (776b2f0 govdesi AI-RVC d8c67a7.log:676 onnxruntime); #644: Docker motoru kapsayici beklerken koptu
     ("#620", "776b2f0", ["mason369/AI-RVC"]),
     ("#644", "d3c9b48", ["liberusoftware/project-real-estate-laravel-php-filament", "iloveitaly/python-starter-template"]),  # 4dde2e7.log:1567; d90aca7.log:1352
+    # Madde 10bh: RULES disi kalmis son urun commit'leri. #641/#642 daiv (1122,6 -> 378,4 sn); #643 estela d3c9b48.log:378 pkg_resources; #645 ai-shortVideo 85bdd52.log:367-370 daocloud ayna
+    ("#641", "c038bb6", ["srtab/daiv"]),
+    ("#642", "5eb787e", ["srtab/daiv"]),
+    ("#643", "85bdd52", ["bitmakerla/estela"]),
+    ("#645", "aefe59e", ["myccarl/ai-shortVideo-pipeline"]),
 ]
 
 

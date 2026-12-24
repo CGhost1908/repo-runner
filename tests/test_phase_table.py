@@ -412,3 +412,13 @@ def test_madde_10bg_rules_include_643_and_620():
     assert rules["#644"][0] == "d3c9b48" and "iloveitaly/python-starter-template" in rules["#644"][1]
     assert rules["#620"] == ("776b2f0", ["mason369/AI-RVC"])
     assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_madde_10bh_rules_include_641_to_643_and_645():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#641"] == ("c038bb6", ["srtab/daiv"])
+    assert rules["#642"] == ("5eb787e", ["srtab/daiv"])
+    assert rules["#643"] == ("85bdd52", ["bitmakerla/estela"])
+    assert rules["#645"] == ("aefe59e", ["myccarl/ai-shortVideo-pipeline"])
+    assert rules["#644"][0] == "d3c9b48"
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
