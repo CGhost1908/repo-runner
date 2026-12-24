@@ -21,6 +21,12 @@ SIGNATURE_VERSIONS = (
     # (raw.githubusercontent.com ile 23 Aralik 2026'da dogrulandi). v0.124.1 = 0.124 serisinin son yamasi.
     (re.compile(r'no such template "_internal/google_analytics_async\.html"'), "removed", "0.124.1",
      "Hugo v0.125.0 surum notu (ebfca61ac): _internal/google_analytics_async.html kaldirildi"),
+    # Fix #328: `.Site.IsServer`. resources/page/site.go `IsServer() bool` ("Deprecated: Use hugo.IsServer instead", v0.120.0)
+    # v0.138.0'da VAR, v0.139.0'da YOK (raw.githubusercontent.com ile 24 Aralik 2026'da dogrulandi). Son iceren surum 0.138.0
+    # olsa da kullanim 12 kucuk surum sonra (v0.132.0+) hata duzeyine cikar; bu yuzden #310'un zaten yayimli, 4 surum yakin
+    # imaji 0.124.1 secilir (ozellik orada var, uyari duzeyi bile degil).
+    (re.compile(r"can't evaluate field IsServer in type page\.Site"), "removed", "0.124.1",
+     "Hugo v0.139.0: Site.IsServer kaldirildi (v0.138.0'da hugo.IsServer yerine kullan notuyla var)"),
     # Language.Locale: v0.158.0 surum notu "`.Language.LanguageCode` -> Use `.Language.Locale` instead";
     # langs/language.go'da `func (l *Language) Locale()` v0.158.0'da VAR, v0.157.0'da YOK. hugomods `exts` (0.154.5) alani
     # bilmez; alani ilk iceren surum secilir (daha yenisi baska kaldirmalara carpabilir).
