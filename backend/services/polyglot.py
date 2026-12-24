@@ -2522,6 +2522,19 @@ def _hugo_plan(repo_dir: Path, port: int, with_gomod: bool = False) -> Optional[
     return plan
 
 
+_LOOSE_GO_NOTE = "Fix #545: kökte main.go var, go.mod yok → `go mod init` ile üretilecek"
+
+
+def _loose_go_program(repo_dir: Path) -> bool:
+    """Fix #545: kokte `package main` olan main.go, go.mod'suz ve baska ekosistem isareti yok (MrDevAnony/MyIP;
+    README: `go mod init MyIP && go mod tidy && go build`)."""
+    main = repo_dir / "main.go"
+    others = ("go.mod", "pom.xml", "build.gradle", "Gemfile", "composer.json", "package.json", "deno.json")
+    if not main.is_file() or any((repo_dir / name).exists() for name in (*others, *PRE_MODULE_GO_MARKERS)):
+        return False
+    return bool(re.search(r"^package\s+main\b", read_text_any(main), re.M))
+
+
 def _plan(repo_dir: Path, port: int) -> Optional[dict]:
     """(framework, tool, image, install, run) for the first ecosystem marker found at repo root."""
     def has(name: str) -> bool:
@@ -2579,7 +2592,8 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         if notes:
             plan["note"] = " | ".join(notes)
         return plan
-    if any(has(m) for m in PRE_MODULE_GO_MARKERS):
+    loose_go = _loose_go_program(repo_dir)
+    if loose_go or any(has(m) for m in PRE_MODULE_GO_MARKERS):
         from backend.services.readme_args import readme_cli_plan, binary_names
         extra, readme_note = readme_cli_plan(repo_dir, binary_names(repo_dir), port)
         # dep'in vendor/'i modules.txt icermez; go.mod uretilince Go vendor modunu secip tutarsizlik hatasi verir -> -mod=mod
@@ -2588,7 +2602,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         return dict(framework="go", tool="go", image="golang:1",
                     install=f"go mod init {mod} && go mod tidy",
                     run=f"{_go_run_prefix(repo_dir, vendor_flag)} {_go_main_target(repo_dir)}" + (f" {extra}" if extra else ""),
-                    note="Go modül öncesi (dep) → go.mod üretilecek", readme_note=readme_note, **_health(extra))
+                    note=_LOOSE_GO_NOTE if loose_go else "Go modül öncesi (dep) → go.mod üretilecek", readme_note=readme_note, **_health(extra))
     if has("pom.xml"):
         mvn = "./mvnw" if has("mvnw") else "mvn"
         module = maven_modules.select_module(repo_dir)
