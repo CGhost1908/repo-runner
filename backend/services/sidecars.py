@@ -7,7 +7,6 @@ through the ports the pod publishes on the host.
 """
 import json
 import re
-import shlex
 import socket
 import subprocess
 import threading
@@ -16,6 +15,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import yaml
+
+from backend.services import compose_details
 
 # Fix #291: `pgvector/pgvector:pg16` (a postgres image with the vector extension) matched no INFRA_KEYWORD, so the compose `db`
 # service was never started (Abolfazlrwm/docubot: only redis came up, Django: `failed to resolve host 'db'`). It is a postgres.
@@ -325,16 +326,6 @@ def skipped_tool_services(repo_dir: Path) -> list[str]:
     ]
 
 
-def _split_command(cmd: str) -> list[str]:
-    """Fix #349: a compose `command:` string is split into words the way the shell/compose does, so quotes group and are
-    removed (`--console-address ":8900"` -> `:8900`); a plain `.split()` kept the quote characters and the server refused
-    the value (`Unable to split host port ":8900"`). Unbalanced quotes -> the old whitespace split (unchanged behaviour)."""
-    try:
-        return shlex.split(cmd)
-    except ValueError:
-        return cmd.split()
-
-
 def infra_services(repo_dir: Path) -> list[dict]:
     """Infra services from the first compose file found: name, image, env, command, container ports."""
     out = []
@@ -344,12 +335,12 @@ def infra_services(repo_dir: Path) -> list[dict]:
         env = svc.get("environment") or {}
         if isinstance(env, dict):
             env = [f"{k}={'' if v is None else v}" for k, v in env.items()]
+        variables = compose_variables(repo_dir)
         port_pairs = [pair for p in svc.get("ports") or [] if (pair := _port_pair(p))]
         if not port_pairs and (dp := default_port(image_base)):  # Fix #236
             port_pairs = [(dp, dp)]
-        cmd = svc.get("command")
-        variables = compose_variables(repo_dir)
-        env = [r for e in env if (r := resolve_vars(str(e), variables)) is not None]  # Fix #235; unresolved ${VAR} dropped
+        entrypoint = compose_details.words(svc.get("entrypoint"), variables)  # Fix #483
+        env = [r.replace("$$", "$") for e in env if (r := resolve_vars(str(e), variables)) is not None]  # Fix #235; unresolved ${VAR} dropped
         app_env = compose_app_env(repo_dir)
         env_272 = _follow_config_root_password(repo_dir, image_base, env, app_env)  # Fix #272
         if env_272 == env:  # Fix #333: only when #272 found no config-file root login
@@ -362,10 +353,12 @@ def infra_services(repo_dir: Path) -> list[dict]:
             "image": official_image(svc, image_base),  # Fix #234
             "env": env + auth_defaults,
             "auth_defaults": auth_defaults,
-            "command": cmd if isinstance(cmd, list) else (_split_command(cmd) if isinstance(cmd, str) else []),
+            "command": entrypoint[1:] + compose_details.words(svc.get("command"), variables),  # Fix #349, #483
             "ports": [h for h, _ in port_pairs],  # host side (kept for callers that only need host ports)
             "port_pairs": port_pairs,              # (host, container): container side is where the service listens
         }
+        if entrypoint:
+            entry["entrypoint"] = entrypoint[0]
         if dev_compose(repo_dir) and (url := _dev_database_url(repo_dir, image_base, env, port_pairs)):  # Fix #282
             entry["app_env"] = {"DATABASE_URL": url}
         out.append(entry)
@@ -987,8 +980,9 @@ def start_pod(
 
     for svc, name in zip(services, names):
         env_args = [a for e in svc["env"] for a in ("-e", e)]
-        res = _docker(["run", "-d", "--name", name, "--network", f"container:{pod}", *env_args, svc["image"], *svc["command"]],
-                      timeout=DOCKER_RUN_S)
+        entry = ["--entrypoint", svc["entrypoint"]] if svc.get("entrypoint") else []
+        spec = ["--name", name, "--network", f"container:{pod}", *env_args, *entry, svc["image"], *svc["command"]]
+        res = _docker(["run", "-d", *spec], timeout=DOCKER_RUN_S)
         if log:
             log(f"[SIDECAR] {svc['name']} ({svc['image']}) " + ("started" if res.returncode == 0 else f"FAILED: {res.stderr.strip()[:200]}"))
 

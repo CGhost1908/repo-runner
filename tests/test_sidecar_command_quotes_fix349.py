@@ -1,7 +1,7 @@
 """Fix #349: quoted words in a compose `command:` string reach the sidecar without their quote characters
 (RAWeb: `minio server /data/minio --console-address ":8900"` failed with `Unable to split host port ":8900"`).
 Offline: tmp_path compose files only."""
-from backend.services import sidecars
+from backend.services import compose_details, sidecars
 
 
 def _infra(tmp_path, command_line):
@@ -27,7 +27,7 @@ def test_plain_command_is_unchanged(tmp_path):
 
 
 def test_unbalanced_quote_falls_back_to_whitespace_split():
-    assert sidecars._split_command("run --opt \"unclosed value") == ["run", "--opt", '"unclosed', "value"]
+    assert compose_details.split_command("run --opt \"unclosed value") == ["run", "--opt", '"unclosed', "value"]
 
 
 def test_list_form_is_passed_through(tmp_path):
