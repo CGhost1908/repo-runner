@@ -386,6 +386,9 @@ def infra_services(repo_dir: Path) -> list[dict]:
         out.append(mongo)
     from backend.services import env_loopback_sidecar  # Fix #363: compose'suz depoda .env yerel loopback Postgres/Redis bildiriyor
     out.extend(env_loopback_sidecar.services(repo_dir, out))
+    if not out and not env_loopback_sidecar.has_compose(repo_dir):  # Fix #428: compose'suz .NET Aspire deposu
+        from backend.services import aspire_apphost
+        out.extend(aspire_apphost.services(repo_dir))
     return out
 
 
