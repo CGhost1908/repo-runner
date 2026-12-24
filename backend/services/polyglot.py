@@ -17,6 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple, Optional
 
+from backend.services import maven_build
 from backend.services.detector import StackInfo
 from backend.services.stack_info import REPO_SKIP_DIRS, dockerfile_serves, iter_repo_files, read_text_any
 
@@ -2554,7 +2555,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             else f"{mvn} -q exec:java"
         return dict(framework="java_maven", tool="mvn", image=_java_image(repo_dir, "maven"),
                     install=f"{mvn} -q -DskipTests package", run=run, **(_spring_headless_extras(repo_dir) if spring else {}),
-                    **_java_node_extras(repo_dir))
+                    **maven_build.with_unzip(repo_dir, _java_node_extras(repo_dir)))
     if has("build.gradle") or has("build.gradle.kts"):
         if "com.android" in read("build.gradle") + read("build.gradle.kts") or has("app/src/main/AndroidManifest.xml"):
             return None  # Android app/library: needs an emulator, nothing to serve
