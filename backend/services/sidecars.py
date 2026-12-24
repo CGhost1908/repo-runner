@@ -23,7 +23,7 @@ from backend.services import compose_details
 COMPOSE_FILES = ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")
 INFRA_KEYWORDS = ("mysql", "mariadb", "postgres", "postgis", "pgvector", "redis", "mongo", "rabbitmq", "elasticsearch",
                   "memcached", "minio", "kafka", "zookeeper", "nats", "mailhog", "mailpit", "valkey", "keydb",
-                  "mssql", "azure-sql-edge")
+                  "mssql", "azure-sql-edge", "openldap")
 # Fix #90: admin UIs and metric exporters often embed DB/broker names (mongo-express, redisinsight, kafka-ui,
 # postgres-exporter) and would otherwise spin up as sidecars, eating RAM and stalling readiness for 90s.
 _TOOL_IMAGE_TOKENS = frozenset({
@@ -222,7 +222,8 @@ def resolve_vars(value: str, variables: dict[str, str]) -> Optional[str]:
 # readiness wait and, for a natively run app, no published port, so the app got ECONNREFUSED 127.0.0.1:5432. The
 # service's well-known container port is used instead (the image decides the port, no repo-specific value).
 _DEFAULT_PORTS = (("postgis", 5432), ("postgres", 5432), ("pgvector", 5432), ("mariadb", 3306), ("mysql", 3306), ("valkey", 6379),
-                  ("keydb", 6379), ("redis", 6379), ("memcached", 11211), ("mssql", 1433), ("azure-sql-edge", 1433))
+                  ("keydb", 6379), ("redis", 6379), ("memcached", 11211), ("mssql", 1433), ("azure-sql-edge", 1433),
+                  ("openldap", 389))
 
 
 def default_port(image_base: str) -> Optional[int]:
@@ -262,7 +263,27 @@ DEV_COMPOSE_DIRS = ("deploy", "docker", "deployment")
 _DEV_DB_KEYWORDS = ("postgres", "mysql", "mariadb", "redis")
 
 
-def _defines_db(path: Path) -> bool:
+# Fix #486: the only compose file is often named after its job (marinasundstrom/YourBrand `docker-compose.deps.yml`, booklore
+# `dev.docker-compose.yml`) or kept in a folder of its own (gratis-gis `infra/`, go-ldap-admin `docs/docker-compose/`). Only when
+# the root has no standard file and #282/#358 found nothing; exactly ONE such file with an infrastructure service is used.
+# prod / test / override files and example folders are not candidates.
+_ROLE = r"(?:deps|dependencies|infra|infrastructure|services|db|database|dev|development|local)"
+_ROLE_COMPOSE = re.compile(rf"(?:docker-)?compose[.-]{_ROLE}\.ya?ml|{_ROLE}[.-](?:docker-)?compose\.ya?ml", re.I)
+_INFRA_DIRS = ("infra", "infrastructure", ".docker", "compose", "docker-compose", "docs/docker-compose", "docs/docker", "docker/dev",
+               "docker/local", "local", "dev", "devops", "ops")
+
+
+def _role_compose(repo_dir: Path) -> Optional[Path]:
+    root = [f for f in repo_dir.iterdir() if f.is_file() and _ROLE_COMPOSE.fullmatch(f.name)] if repo_dir.is_dir() else []
+    nested = [f for d in _INFRA_DIRS for name in COMPOSE_FILES if (f := repo_dir / d / name).is_file()]
+    for tier in (root, nested):
+        found = [f for f in tier if _defines_db(f, INFRA_KEYWORDS)]
+        if found:
+            return found[0] if len(found) == 1 else None
+    return None
+
+
+def _defines_db(path: Path, keywords: tuple = _DEV_DB_KEYWORDS) -> bool:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8", errors="ignore")) or {}
     except (yaml.YAMLError, OSError):
@@ -273,7 +294,7 @@ def _defines_db(path: Path) -> bool:
     for svc in services.values():
         if isinstance(svc, dict) and isinstance(svc.get("image"), str):
             base = _image_base(svc["image"])
-            if any(k in base for k in _DEV_DB_KEYWORDS) and _is_infra_image(base):
+            if any(k in base for k in keywords) and _is_infra_image(base):
                 return True
     return False
 
@@ -296,14 +317,18 @@ def dev_compose(repo_dir: Path) -> Optional[Path]:
     if len(found) == 1 and _defines_db(found[0]):
         return found[0]
     db_base = [f for f in base if _defines_db(f)]
-    return db_base[0] if len(db_base) == 1 else None
+    if db_base:
+        return db_base[0] if len(db_base) == 1 else None
+    return _role_compose(repo_dir)
 
 
 def _nested_compose(repo_dir: Path) -> Optional[Path]:
     """Fix #358: the non-root BASE compose file (a COMPOSE_FILES name) dev_compose() picked when the root has none, else
     None. A Fix #282 `*dev*` file is not returned, so those repos behave exactly as before."""
     found = dev_compose(repo_dir)
-    return found if found is not None and found.name in COMPOSE_FILES else None
+    if found is None:
+        return None
+    return found if found.name in COMPOSE_FILES or found.parent == repo_dir else None  # Fix #486: root role file
 
 
 def _compose_services(repo_dir: Path) -> list[tuple[str, dict, str]]:
@@ -1064,7 +1089,7 @@ def start_pod(
             if not ok and log:  # surface why (e.g. postgres refusing to init without POSTGRES_PASSWORD)
                 tail = _docker(["logs", "--tail", "5", name])
                 log(f"[SIDECAR] {svc['name']} last log: {(tail.stdout + tail.stderr).strip()[-400:]}")
-        if _image_base(svc["image"]) == "mssql":  # Fix #482: the port opens before logins are accepted
+        if _image_base(svc["image"]) in ("mssql", "azure-sql-edge"):  # Fix #482: the port opens before logins are accepted
             _wait_log(name, "Recovery is complete", deadline)
     return names + [pod]
 
@@ -1101,7 +1126,8 @@ def compose_app_env(repo_dir: Path) -> dict[str, str]:
         if not isinstance(svc, dict) or is_test_only_profile(svc):  # Fix #271
             continue
         if nested:  # Fix #358: a base file keeps `build:` in an overlay; any non-infra image service is the app
-            if not isinstance(svc.get("image"), str) or _is_infra_image(_image_base(svc["image"])):
+            image = svc.get("image")
+            if not isinstance(image, str) and "build" not in svc or isinstance(image, str) and _is_infra_image(_image_base(image)):
                 continue
         elif "build" not in svc:
             continue
