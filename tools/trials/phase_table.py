@@ -336,8 +336,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#365", "3db36cf", ["qarax/qarax", "intelligentwolf/WolfStack"]),
     # #366 (Madde 10ay, b111f25): Java/Go/Rust kapsayici apt satirina curl + ca-certificates; `n 24` curl/wget olmadan Node indiremiyordu (stapi: "curl or wget command required", apt Node 22.22.1 EBADENGINE)
     ("#366", "b111f25", ["cezarykluczynski/stapi"]),
-    # #367 (Madde 10ay, 0648cfb): yerel Node uygulamasinda bos `MONGO*_URL=` pod'daki mongo yan servisine baglanir; yoksa uygulama bellek ici mongod'a dusuyordu (Cerea: database.ts:161)
-    ("#367", "0648cfb", ["paoloviviani/Cerea"]),
+    # #367 (Madde 10ay, 0648cfb + b830e67 koruma): yerel Node uygulamasinda bos `MONGO*_URL=` pod'daki mongo yan servisine baglanir; yoksa uygulama bellek ici mongod'a dusuyordu (Cerea: database.ts:161)
+    ("#367", "b830e67", ["paoloviviani/Cerea"]),
 ]
 
 
