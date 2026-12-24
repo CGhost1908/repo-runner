@@ -24,6 +24,10 @@ _MAVEN_SILENT = r"\[INFO\] (?:Compiling \d+ source files?\b.*|--- \S+:(?!(?:run|
 # (cargo buyuk bir paketi ya da baglamayi dakikalarca sessiz surdurur; bitince `Finished` yazar)
 _SILENT_BUILD = re.compile(r"^\s*(?:Compiling \S+ v.*|> Task :(?!\S*(?:bootRun|:run)\b)\S+.*|Building\.\.\.|Building wheels? for .*|Preparing metadata .*|Determining projects to restore\.\.\.|"
                            + _MAVEN_SILENT + r")\s*$")
+# Fix #659: `tsc --watch` / `nest start --watch` ilk derlemeyi bitirene kadar susar, uygulama ancak ondan sonra baslar
+# (usetrmnl/kuroshiro e7d2f80.log:351,353: 3 dk 44 sn). concurrently'nin `[BACKEND]` oneki _OWN_LINE'a da benzer.
+_WATCH_START = re.compile(r"^.{0,60}\bStarting compilation in watch mode\.\.\.\s*$")
+_WATCH_DONE = re.compile(r"^.{0,60}\bFound \d+ errors?\. Watching for file changes\.\s*$")
 _BUILD_LINE = re.compile(
     r"^\s*(?:Compiling |Downloading |Downloaded |Checking |Fresh |Building |Installing |Collecting |Restored |Unpacking |"
     r"Setting up |Get:\d+ |> Task :|\[\d+/\d+\]|\[INFO\] (?:Building|Compiling|--- \S+:(?!(?:run|java|dev|start)\b)[\w-]+ )|go: downloading |"
@@ -40,7 +44,16 @@ def _service_lines(logs: list, port: int) -> list[str]:
     """Bu portun servis satirlari (cok servisli kosuda `[BACKEND :8308] ...`); onekli satir yoksa hepsi."""
     rows = [(_PREFIX.match(x), x) for x in (_ANSI.sub("", str(l)) for l in logs)]
     mine = [x[m.end():] for m, x in rows if m and int(m.group(1)) == port]
-    return [x for x in (mine or [x for m, x in rows if not m]) if x.strip() and not _OWN_LINE.match(x)]
+    return [x for x in (mine or [x for m, x in rows if not m])
+            if x.strip() and (not _OWN_LINE.match(x) or _WATCH_START.match(x) or _WATCH_DONE.match(x))]
+
+
+def _silent_step(line: str) -> bool:
+    return bool(_SILENT_BUILD.match(line) or _WATCH_START.match(line))
+
+
+def _build_trace(line: str) -> bool:
+    return bool(_BUILD_LINE.match(line)) or _silent_step(line)
 
 
 class BuildProgress:
@@ -57,9 +70,9 @@ class BuildProgress:
         fresh, self._seen = lines[self._seen:], len(lines)
         if not fresh:
             return
-        if self._silent or any(_BUILD_LINE.match(x) or _SILENT_BUILD.match(x) for x in fresh):
+        if self._silent or any(_build_trace(x) for x in fresh):
             self._last_build = self._clock()  # sessiz adim simdi bitti ya da yeni derleme satiri geldi
-        self._silent = bool(_SILENT_BUILD.match(fresh[-1]))
+        self._silent = _silent_step(fresh[-1])
 
     def active(self) -> bool:
         self.observe()
