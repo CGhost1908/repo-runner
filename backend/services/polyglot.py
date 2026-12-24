@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from backend.services import gradle_library, maven_build, maven_modules, module_env
+from backend.services import gradle_library, maven_build, maven_modules, module_env, sibling_build
 from backend.services.detector import StackInfo
 from backend.services.stack_info import REPO_SKIP_DIRS, dockerfile_serves, iter_repo_files, read_text_any
 
@@ -3232,6 +3232,10 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
                 if fe_pre:
                     docker_pre = f"{docker_pre}; {fe_pre}"
                     found_markers = list(found_markers) + [rust_embed.FRONTEND_NOTE]
+        sibling_pre, sibling_note = sibling_build.sibling_prelude(repo_dir)  # Fix #427
+        if sibling_pre:
+            docker_pre = f"{docker_pre}; {sibling_pre}" if docker_pre else sibling_pre
+            found_markers = list(found_markers) + [sibling_note]
         docker_run = plan.get("docker_run") or plan["run"]
         if plan["framework"] == "php" and "artisan serve" in docker_run:  # Fix #296
             docker_run = laravel_serve_keep_env(docker_run)
