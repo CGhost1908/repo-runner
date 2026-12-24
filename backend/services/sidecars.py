@@ -419,6 +419,9 @@ def infra_services(repo_dir: Path) -> list[dict]:
             out.append(pg)
     from backend.services import rack_kv_sidecar  # Fix #288: Rack uygulamasi kaynakta Redis/Memcached istemcisi kuruyor
     out.extend(rack_kv_sidecar.filter_new(rack_kv_sidecar.services(repo_dir), out))
+    from backend.services import rack_db_sidecar  # Fix #447: Rack uygulamasinin config/db.yml ornegi yerel MySQL/PostgreSQL bildiriyor
+    if not any(k in s["image"] for s in out for k in ("mysql", "mariadb", "postgres")) and (db := rack_db_sidecar.service(repo_dir)):
+        out.append(db)
     from backend.services import mongo_sidecar  # Fix #312: Node uygulamasi yerel MongoDB bekliyor, compose mongo kurmuyor
     if mongo := mongo_sidecar.service(repo_dir, out):
         out.append(mongo)
