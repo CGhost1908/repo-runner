@@ -1227,6 +1227,13 @@ def join_pod(cmd: list[str], repo_dir: Path, services: list[dict]) -> list[str]:
     return out[:2] + ["--network", f"container:{pod_name(repo_dir)}"] + env_args + out[2:]
 
 
+def pod_host_ports(pod: str) -> dict[int, int]:
+    """Fix #488: {container port: loopback host port} as docker itself reports them for the RUNNING pod; {} when it is not up."""
+    res = _docker(["port", pod])
+    found = re.findall(r"^(\d+)/tcp -> 127\.0\.0\.1:(\d+)\s*$", res.stdout or "", re.M) if res.returncode == 0 else []
+    return {int(cont): int(host) for cont, host in found}
+
+
 def published_ports(cmd: list[str]) -> list[tuple[int, int]]:
     pairs = []
     for i, tok in enumerate(cmd[:-1]):

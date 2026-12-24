@@ -478,6 +478,41 @@ async def _django_makemigrations_step(raw_cmd: str, cmd_before: list[str], cmd_a
             return
 
 
+async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, target_dir: Path, entrypoint: Optional[str],
+                       extra_env: dict[str, str], approved_risky, log: Callable[[str], None]) -> None:
+    """Fix #488: deponun commit'li Alembic/Prisma gocu, bu kosunun kendi pod veritabaninda sunucudan once bir kez calisir.
+    Kosullar ve guvenlik siniri schema_step modulunde; basarisizlik yalniz uyari yazar."""
+    from backend.services import schema_step
+    from backend.services.node_pm import resolve_node_cmd, with_corepack_shims
+    pod = sidecars.pod_name(target_dir)
+    if pod not in process_runner._containers.get(run_key, []):
+        return
+    step = await asyncio.to_thread(schema_step.plan, raw_cmd, target_dir, svc_dir)
+    if step is None or command_risk.gate([step.command], approved_risky):
+        return
+    declared = {**sidecars.read_dotenv(target_dir / ".env"), **sidecars.read_dotenv(svc_dir / ".env"), **extra_env}
+    pinned = schema_step.pinned_env(declared, await asyncio.to_thread(sidecars.pod_host_ports, pod))
+    if pinned is None:
+        return
+    if step.python:
+        cmd, step_env = _prepare_python_cmd_and_env(step.command, svc_dir, target_dir, entrypoint, {})
+    else:
+        cmd, step_env = resolve_node_cmd(step.command.split()), {}
+    env = with_corepack_shims({**os.environ, **extra_env, **step_env, **pinned})
+    log(f"[MIGRATE] Fix #488: `{step.command}` yan servis veritabanında sunucudan önce bir kez çalışıyor.")
+    try:
+        done = await asyncio.to_thread(
+            subprocess.run, cmd, cwd=str(svc_dir), env=env, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=600)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"[WARNING] şema göçü çalıştırılamadı: {type(exc).__name__}")
+        return
+    for line in ((done.stdout or "") + (done.stderr or "")).splitlines()[-8:]:
+        log(f"[migrate] {line}")
+    if done.returncode != 0:
+        log(f"[WARNING] şema göçü başarısız (çıkış {done.returncode}); sunucu yine de başlatılıyor.")
+
+
 async def _start_sidecars_if_needed(
     cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None]
 ) -> list[str]:
@@ -1398,6 +1433,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log)
                     await _django_makemigrations_step(svc.run_command, pre_sidecar_cmd, cmd, svc_dir, target_dir,
                                                       stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
+                    await _schema_step(proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
+                                       request.approved_risky, log)
 
                 proc = process_runner.start(
                     proc_key,
@@ -1577,6 +1614,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log)
         await _django_makemigrations_step(stack_info.run_command, pre_sidecar_cmd, cmd, svc_work_dir, target_dir,
                                           stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
+        await _schema_step(run_id, stack_info.run_command, svc_work_dir, target_dir, stack_info.entrypoint, svc_extra_env,
+                           request.approved_risky, log)
         proc = process_runner.start(
             run_id,
             cmd,
