@@ -286,6 +286,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#340", "5a056e8", ["marcelo-earth/generative-manim"]),
     # #341 (Madde 10ak): Windows'ta pip derlemesi sistem basligini bulamazsa (MSVC C1083) ayni komut python imajinda bir kez denenir; apt paketleri yalniz deponun packages.txt'sinden (StatementSensei: poppler-document.h)
     ("#341", "fe745fd", ["benjamin-awd/StatementSensei"]),
+    # #342 (Madde 10al): yerelde derlenip baslayan ama port acmadan sifirdan farkli kodla biten cargo uygulamasi ayni plan rust:1 imajinda bir kez denenir; eksik ayar/anahtar/veritabani/mesgul port imzalari haric (kairos-rs: #335 sonrasi yerelde `Config path outside working directory`, exit 101)
+    ("#342", "97924d1", ["DanielSarmiento04/kairos-rs"]),
 ]
 
 
