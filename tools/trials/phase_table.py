@@ -276,6 +276,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#335", "590e3b2", ["YEDASAVG/Stratum"]),
     # #336 (Madde 10ah): #333 yan servis girisini appsettings*.json ConnectionStrings (Npgsql/MySql bicimi, yerel host, varsayilan port) bildiriminden de alir (Moonglade: yan servis .env.example parolasi, uygulama appsettings parolasi, 28P01)
     ("#336", "e5f128e", ["EdiWang/Moonglade"]),
+    # #337 (Madde 10ai): venv yorumlayicisi pyproject requires-python / poetry python araligina uydurulur; era secimi ya da calisan surum aralik disindaysa araliga uyan en yuksek kararli 3.x (StatementSensei: 3.14.9 not in <3.14)
+    ("#337", "228344e", ["benjamin-awd/StatementSensei"]),
 ]
 
 
