@@ -507,9 +507,56 @@ def repo_dev_login(repo_dir: Path, image_base: str, service: str, app_env: dict[
             continue
         if found := _dev_file_login(data, kind, service):
             return found
+    if found := _dotnet_settings_login(repo_dir, kind, service):
+        return found
     for name in _DEV_ENV_FILES:
         if found := _dev_env_login(read_dotenv(repo_dir / name), kind, service):
             return found
+    return None
+
+
+_CONN_KEYS = {"host": "host", "server": "host", "data source": "host", "address": "host", "addr": "host",
+              "port": "port", "username": "user", "user id": "user", "userid": "user", "uid": "user", "user": "user",
+              "password": "password", "pwd": "password", "database": "name", "initial catalog": "name"}
+
+
+def _dotnet_settings_login(repo_dir: Path, kind: str, service: str) -> Optional[tuple[str, str, Optional[str]]]:
+    """Fix #336: the `ConnectionStrings` of appsettings*.json (`Host=localhost;Port=5432;Database=x;Username=u;Password=p`)
+    declare the local DB login a native .NET app uses; the sidecar follows it (extends #333). Postgres/MySQL/MariaDB only."""
+    if kind == "mongo":
+        return None
+    stack = [(Path(repo_dir), 0)]
+    while stack:
+        cur, depth = stack.pop()
+        try:
+            entries = sorted(cur.iterdir())
+        except OSError:
+            continue
+        for e in entries:
+            if e.is_dir():
+                if depth < 3 and e.name.lower() not in _DOTNET_SKIP_DIRS and not e.name.startswith("."):
+                    stack.append((e, depth + 1))
+            elif e.name in _DOTNET_SETTINGS:
+                try:
+                    data = json.loads(re.sub(r"(?m)^\s*//.*$", "", e.read_text(encoding="utf-8-sig", errors="replace")))
+                except (OSError, ValueError):
+                    continue
+                conns = data.get("ConnectionStrings") if isinstance(data, dict) else None
+                for val in (conns.values() if isinstance(conns, dict) else []):
+                    if not isinstance(val, str):
+                        continue
+                    parts = {}
+                    for item in val.split(";"):
+                        k, _, v = item.partition("=")
+                        if (key := _CONN_KEYS.get(k.strip().lower())) and key not in parts:
+                            parts[key] = v.strip()
+                    host = parts.get("host", "")
+                    port = parts.get("port") or (host.rsplit(",", 1)[1] if host.count(",") == 1 else "")
+                    host = host.split(",", 1)[0].removeprefix("tcp:")
+                    if "host" not in parts or (port and port != str(_DEV_PORT[kind])):
+                        continue
+                    if (found := _dev_login(parts.get("user"), parts.get("password"), parts.get("name"), host, service)):
+                        return found
     return None
 
 
