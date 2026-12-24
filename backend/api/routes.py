@@ -18,6 +18,7 @@ from backend.models import (
 from backend.services import command_risk, path_guard, recipes
 from backend.services.config_templates import provision_config_templates
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
+from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
 from backend.services import build_progress, late_health
@@ -200,6 +201,7 @@ def _sync_env_vars_to_files(dirs: list[Path], user_env: dict[str, str], log_cb=N
 
         provision_required_env_files(d, log_cb, repo_root)  # Fix #163: zorunlu okunan env dosyasi yoksa olustur
         provision_workspace_env_files(d, log_cb)  # Fix #249: ayni kural workspace alt paketleri icin (sablon sart)
+        provision_documented_env_copies(d, log_cb)  # Fix #489: README'deki `cp .env.example apps/x/.env`
 
         if not clean_env:
             continue
