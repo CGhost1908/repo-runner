@@ -472,6 +472,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#593", "3892ac7", ["jetsung/hugo-side"]),
     ("#594", "3892ac7", ["abrahamalen/alen-abraham.github.io"]),
     ("#595", "920b55a", ["davidefiocco/streamlit-fastapi-model-serving", "mason369/AI-RVC"]),  # 63cc551.log:109-122,:403; f341548.log:7,:209
+    # #640 (Madde 10bf): kayit 1640 listens_elsewhere 1106,6 sn; 920b55a.log uygulama https://0.0.0.0:8000 sundu, saglik yalniz http denendi
+    ("#640", "3d009b6", ["srtab/daiv"]),
 ]
 
 

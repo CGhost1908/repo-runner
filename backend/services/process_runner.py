@@ -517,6 +517,8 @@ class ProcessRunner:
                     if forwarder is not None:
                         forwarder.feed(line)
                     found = https_ports_from_log_line(line)
+                    if found and not host_of:  # Fix #640: yan servisli kosuda yayim pod'dadir; docker'a yalniz https gorulunce sorulur
+                        host_of.update(sidecars.joined_pod_ports(actual_cmd))
                     found = found | {host_of[p] for p in found if p in host_of}
                     if found:
                         self._https_ports.setdefault(run_id, set()).update(found)

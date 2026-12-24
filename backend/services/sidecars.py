@@ -1433,6 +1433,15 @@ def pod_host_ports(pod: str) -> dict[int, int]:
     return {int(cont): int(host) for cont, host in found}
 
 
+def joined_pod_ports(cmd: list[str]) -> dict[int, int]:
+    """Fix #640 (srtab/daiv): `docker run --network container:<pod>` komutunun {konteyner portu: ana makine portu} esleri."""
+    if cmd[:2] != ["docker", "run"]:
+        return {}
+    pod = next((cmd[i + 1].removeprefix("container:") for i, tok in enumerate(cmd[:-1])
+                if tok == "--network" and cmd[i + 1].startswith("container:")), None)
+    return pod_host_ports(pod) if pod else {}
+
+
 def published_ports(cmd: list[str]) -> list[tuple[int, int]]:
     pairs = []
     for i, tok in enumerate(cmd[:-1]):

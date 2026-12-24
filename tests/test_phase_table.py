@@ -398,3 +398,10 @@ def test_madde_10be_rules_cover_merged_fixes_540_to_595():
     assert rules["#580"] == ("133135f", ["Crossmint/crossmint-sdk"])
     assert rules["#595"][1] == ["davidefiocco/streamlit-fastapi-model-serving", "mason369/AI-RVC"]
     assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_madde_10bf_rules_include_640_for_daiv():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#640"] == ("3d009b6", ["srtab/daiv"])
+    assert {"#591", "#592", "#593", "#594"} <= set(rules)
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
