@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, early_verdict, env_placeholders, late_health, named_env_retry, service_retry
+from backend.services import build_progress, documented_config, early_verdict, env_placeholders, late_health, named_env_retry, service_links, service_retry
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -1781,6 +1781,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             active_runs[run_id]["services"] = [s.model_dump() for s in enabled_services]
             active_runs[run_id]["status"] = StatusEnum.INSTALLING
             retry_state: dict[str, dict] = {}  # Fix #600: servis kimligi -> kurallarin deneme kaydi ve buldugu ortam
+            wanted_ports = {s.id: s.port for s in enabled_services}  # `svc.port` acilan gercek porta guncellenir
             launched_at: dict[str, int] = {}  # servisin son baslatmasinin gunlukteki yeri
 
             for idx, svc in enumerate(enabled_services):
@@ -1851,6 +1852,13 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 log(f"--> Step 4 [{svc.role.upper()} :{svc.port}]: Launching $ {' '.join(cmd)}")
                 cmd, svc_extra_env = _with_retry_env(  # Fix #600
                     retry_state.get(svc.id, {}), cmd, svc_extra_env, svc_dir, target_dir, svc.port)
+                backend = next((s for s in enabled_services if s.role == "backend"), None)
+                if svc.role == "frontend" and backend is not None:  # Fix #603
+                    links = await asyncio.to_thread(service_links.frontend_env, svc_dir, target_dir, backend.port,
+                                                    svc_extra_env, cmd[:1] != ["docker"])
+                    if links:
+                        cmd, svc_extra_env = named_env_retry.apply(cmd, svc_extra_env, links)
+                        log(f"[UI] Arayüze arka uç adresi verildi (Fix #603, :{backend.port}): {', '.join(links)}")
                 if cmd and cmd[0] == "docker":
                     await asyncio.to_thread(env_manager.ensure_docker_daemon, log)
                 if idx == 0:
@@ -1928,6 +1936,14 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 log("[ERROR] Backend service exited or never listened; a frontend dev server answering alone is not "
                     "a success. / Arka uç çıktı ya da hiç dinlemedi; yalnız ön yüzün yanıtı başarı sayılmaz.")
             active_runs[run_id]["is_healthy"] = any_healthy
+            live = {s.role: s for s, ok in reversed(svc_health) if ok}
+            if any_healthy and "backend" in live and "frontend" in live:  # Fix #603
+                ui = live["frontend"]
+                await service_links.connect(
+                    recipes.safe_service_dir(target_dir, ui.working_dir) or target_dir, target_dir, ui.port,
+                    wanted_ports.get(live["backend"].id, live["backend"].port), live["backend"].port,
+                    {s.port for s in enabled_services},
+                    lambda: active_runs.get(run_id, {}).get("status") in (None, StatusEnum.STOPPED, StatusEnum.FAILED), log)
             if all_healthy:
                 primary_port = enabled_services[0].port
                 log(f"[SUCCESS] All {len(enabled_services)} service tiers are live!")

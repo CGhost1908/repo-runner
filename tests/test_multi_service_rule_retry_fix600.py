@@ -159,3 +159,21 @@ def test_own_lines_strip_the_prefix():
     logs = ["[SIDECAR] db (postgres:16) started", "[BACKEND :8308] a", "[FRONTEND :5173] b", "[ERROR] c"]
     assert service_retry.own_lines(logs, "[BACKEND :8308] ", True) == ["[SIDECAR] db (postgres:16) started", "a"]
     assert service_retry.own_lines(logs, "[BACKEND :8308] ", False) == ["a"]
+
+
+def test_frontend_gets_the_backend_address_and_the_port_bridge(tmp_path, monkeypatch):  # Fix #603
+    (tmp_path / "README.md").write_text("export NEXT_PUBLIC_API_URL=http://localhost:8000\n", encoding="utf-8")
+    (tmp_path / "client.ts").write_text("", encoding="utf-8")
+    bridged = []
+
+    async def connect(ui_dir, repo_dir, ui_port, wanted, live, busy, stopped, log):
+        bridged.append((ui_dir.name, ui_port, wanted, live, stopped()))
+
+    monkeypatch.setattr(routes.service_links, "connect", connect)
+    monkeypatch.setattr(routes.service_links, "iter_repo_files", lambda *a, **k: [tmp_path / "client.ts"])
+    monkeypatch.setattr(routes.service_links, "read_text_any", lambda p: "NEXT_PUBLIC_API_URL=http://localhost:8000")
+    runner = Runner([], [])
+    run, _ = _run(tmp_path, monkeypatch, runner)
+    assert runner.envs["r:frontend"]["NEXT_PUBLIC_API_URL"] == "http://localhost:8301"
+    assert "NEXT_PUBLIC_API_URL" not in runner.envs["r"] and run["is_healthy"] is True
+    assert bridged == [("frontend", 5173, 8301, 8301, False)]
