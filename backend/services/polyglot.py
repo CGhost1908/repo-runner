@@ -2660,6 +2660,18 @@ UNIX_ONLY_CRATES = ("jemalloc-sys", "tikv-jemalloc-sys", "jemallocator", "nix ",
 # aredl-backend-v2: aws-lc-sys "NASM command not found"; mCaptcha: openssl-src (vendored) `perl Configure` basarisiz.
 # Yalniz Docker varken konteyner yoluna gecilir; Docker yoksa yerel yol eskisi gibi denenir.
 WINDOWS_TOOL_CRATES = ("aws-lc-sys", "openssl-src")
+# Fix #335: #175 her aws-lc-sys'i konteynere gonderdi; ama yeni surumler NASM'siz yerelde derlenir (Stratum: aws-lc-sys
+# 0.37.1, nasm yok, cmake var, yerel `cargo` 304 sn'de basarili; #175 sonrasi konteynerde bind-mount + CARGO_BUILD_JOBS=2
+# ile 972 sn sinirinda bitmedi). Kaniti olan en dusuk surum taban alinir; altindaki/okunamayan surum konteynerde kalir.
+AWS_LC_SYS_LOCAL_MIN = (0, 37, 0)
+
+
+def _aws_lc_sys_builds_locally(lock_text: str) -> bool:
+    """Cargo.lock'taki tum aws-lc-sys surumleri taban ya da ustu ve cmake kurulu (yerel NASM'siz derleme kanitli)."""
+    if not shutil.which("cmake"):
+        return False
+    versions = re.findall(r'name = "aws-lc-sys"\s*\n\s*version = "(\d+)\.(\d+)\.(\d+)', lock_text)
+    return bool(versions) and all(tuple(int(x) for x in v) >= AWS_LC_SYS_LOCAL_MIN for v in versions)
 
 
 def _needs_linux(repo_dir: Path, plan: dict) -> bool:
@@ -2670,7 +2682,11 @@ def _needs_linux(repo_dir: Path, plan: dict) -> bool:
     text = lock.read_text(encoding="utf-8", errors="ignore") if lock.exists() else ""
     if any(f'name = "{c.strip()}"' in text for c in UNIX_ONLY_CRATES):
         return True
-    return bool(shutil.which("docker")) and any(f'name = "{c}"' in text for c in WINDOWS_TOOL_CRATES)
+    if not shutil.which("docker"):
+        return False
+    if 'name = "openssl-src"' not in text and _aws_lc_sys_builds_locally(text):  # Fix #335
+        return False
+    return any(f'name = "{c}"' in text for c in WINDOWS_TOOL_CRATES)
 
 
 # Fix #128: depo .cargo/config.toml'u konteynerde bulunmayan bir baglayici/hedef isteyebilir.
