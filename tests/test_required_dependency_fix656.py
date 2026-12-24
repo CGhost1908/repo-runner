@@ -49,6 +49,12 @@ def run_install(tmp_path, monkeypatch):
     return go
 
 
+def test_os_bound_package_does_not_cost_the_other_pins(run_install, monkeypatch):
+    monkeypatch.setattr("backend.services.env_manager.is_os_bound_requirement", lambda n: n == "pydantic-core")
+    ok, cmds, _logs = run_install("mysqlclient", CHECK)
+    assert ok is True and not any("--prefer-binary" in c for c in cmds)
+
+
 def test_required_dependency_goes_back_to_the_flexible_install(run_install):
     ok, cmds, logs = run_install("pydantic-core", CHECK)
     assert ok is True

@@ -136,7 +136,8 @@ def install(python_bin: Path, repo_dir: Path, req_name: str, extras: list[str], 
         rc = run(_command(python_bin, req_name, extras, override, levels, text), seen.append)
         if rc == 0:
             if skipped := [n for n, level in levels.items() if level >= SKIP]:
-                if _drop_broken(python_bin, skipped, run, log):
+                needed = [n for n in skipped if not unusable(n)]  # dagitima bagli paket (#299) esnek yolda da kurulmaz
+                if needed and _drop_broken(python_bin, needed, run, log):
                     return None
                 log(f"[WARN] Skipped incompatible package: {', '.join(skipped)}")
             return True
