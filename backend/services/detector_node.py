@@ -629,7 +629,10 @@ def workspace_app_package(repo_dir: Path) -> Optional[Path]:
             continue
         pref = _APP_DIR_PREF.index(name) if name in _APP_DIR_PREF else len(_APP_DIR_PREF)
         web = 0 if any(d in deps for d in _WEB_DEPS) else 1
-        key = (web, pref, len(pkg.relative_to(repo_dir).parts), pkg.parent.as_posix())
+        # Fix #410: esit adaylarda bulut hesabi isteyen sona kalir (golevelup/nestjs e6357c8.log: pubsub ornegi
+        # `Unable to detect a Project Id` ile dustu; yanindaki rabbitmq ornegine compose'daki `rabbit` yetiyor)
+        cloud = 1 if any(d.startswith("@google-cloud/") for d in deps) else 0
+        key = (web, pref, cloud, len(pkg.relative_to(repo_dir).parts), pkg.parent.as_posix())
         if best is None or key < best[0]:
             best = (key, pkg)
     return best[1] if best else None
