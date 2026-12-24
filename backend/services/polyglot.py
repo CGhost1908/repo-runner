@@ -2553,7 +2553,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         module = maven_modules.select_module(repo_dir)
         if module:  # Fix #421: toplayici kok pom; yalniz secilen modul ve bagimliliklari derlenir
             profile = maven_modules.local_profile(repo_dir / module)
-            extras = maven_build.with_unzip(repo_dir, _java_node_extras(repo_dir))
+            extras = maven_build.prepare(repo_dir, _java_node_extras(repo_dir))
             note = maven_modules.module_note(module, profile)
             sample_env, env_source = module_env.module_env(repo_dir, module)  # Fix #425
             if sample_env:
@@ -2570,7 +2570,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             else f"{mvn} -q exec:java"
         return dict(framework="java_maven", tool="mvn", image=_java_image(repo_dir, "maven"),
                     install=f"{mvn} {maven_build.BUILD_FLAGS} package", run=run, **(_spring_headless_extras(repo_dir) if spring else {}),
-                    **maven_build.with_unzip(repo_dir, _java_node_extras(repo_dir)))
+                    **maven_build.prepare(repo_dir, _java_node_extras(repo_dir)))
     if has("build.gradle") or has("build.gradle.kts"):
         if "com.android" in read("build.gradle") + read("build.gradle.kts") or has("app/src/main/AndroidManifest.xml"):
             return None  # Android app/library: needs an emulator, nothing to serve

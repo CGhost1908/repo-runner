@@ -1,4 +1,4 @@
-"""Maven derlemesinin konteynerdeki hazirligi (Fix #420): `mvnw` butunluk denetimi icin `unzip`.
+"""Maven derlemesinin konteynerdeki hazirligi: `mvnw` icin `unzip` (Fix #420), alt modul bagimliliklari (Fix #426).
 
 `mvnw` (only-script 3.3.x) `unzip` komutu yoksa `-bin.zip` yerine `-bin.tar.gz` indirir, ama maven-wrapper.properties'teki
 `distributionSha256Sum` degeri zip'e aittir. Resmi JDK/Maven imajlarinda `unzip` yoktur; dogru dosya inse bile denetim
@@ -8,6 +8,7 @@ konteynere `unzip` kurulur, betik ozetin ait oldugu zip'i indirir.
 """
 import re
 from pathlib import Path
+from typing import Optional
 
 from backend.services.stack_info import read_text_any
 
@@ -35,10 +36,48 @@ def mvnw_needs_unzip(repo_dir: Path) -> bool:
         return False
 
 
-def with_unzip(repo_dir: Path, extras: dict) -> dict:
-    """Maven planinin ek alanlarina ({docker_pre, note}) unzip adimini one ekler; gerekmiyorsa `extras` aynen doner."""
-    if not mvnw_needs_unzip(repo_dir):
+# Fix #426: geoserver-cloud `3.1.0-CLOUD-SNAPSHOT` surumlerini hicbir Maven deposunda yayimlamaz; `geoserver_submodule/`
+# kaynagindan deponun kendi `make deps` hedefi uretir ("GeoServer dependencies"). Hedef calismadan bagimlilik cozulemez.
+_SUBMODULE_PATH = re.compile(r"^\s*path\s*=\s*([\w./-]+)\s*$", re.M)
+_MAKE_VAR = re.compile(r"^([A-Za-z_]\w*)\s*[:?]?=\s*([\w./-]+)\s*$", re.M)
+_MAKE_RULE = re.compile(r"^([\w-]+):(?!=)([^#\n]*)[^\n]*\n((?:\t[^\n]*(?:\n|\Z))*)", re.M)
+
+
+def submodule_target(repo_dir: Path) -> Optional[str]:
+    """Git alt modulunu `mvn install -f <alt modul>/...` ile kuran tek Makefile hedefi (ya da yalniz onlari toplayan hedef)."""
+    modules, makefile = repo_dir / ".gitmodules", repo_dir / "Makefile"
+    if not modules.is_file() or not makefile.is_file():
+        return None
+    paths = [p for p in _SUBMODULE_PATH.findall(read_text_any(modules)) if (repo_dir / p).is_dir()]
+    text = read_text_any(makefile)
+    for name, value in _MAKE_VAR.findall(text):
+        text = text.replace(f"$({name})", value).replace(f"${{{name}}}", value)
+    rules = [(name, deps.split(), recipe) for name, deps, recipe in _MAKE_RULE.findall(text + "\n")]
+    installs = {name for name, _deps, recipe in rules
+                if any(re.search(rf"\bmvnw?\b[^\n]*\binstall\b[^\n]*\s-f\s+(?:\./)?{re.escape(p)}/", recipe) for p in paths)}
+    if len(installs) == 1:
+        return next(iter(installs))
+    groups = [name for name, deps, recipe in rules if installs and not recipe.strip() and set(deps) == installs]
+    return groups[0] if len(groups) == 1 else None
+
+
+def _submodule_extras(repo_dir: Path, extras: dict) -> dict:
+    target = submodule_target(repo_dir)
+    if not target:
         return extras
-    pre, note = extras.get("docker_pre"), extras.get("note")
-    return {**extras, "docker_pre": f"{UNZIP_PRELUDE}; {pre}" if pre else UNZIP_PRELUDE,
-            "note": f"{UNZIP_NOTE} | {note}" if note else UNZIP_NOTE}
+    step = (f"(apt-get update && apt-get install -y --no-install-recommends make git && make {target}"
+            f" || echo 'UYARI: make {target} basarisiz, derlemeye devam ediliyor')")
+    note = f"Fix #426: bağımlılıklar git alt modülünden üretiliyor; derlemeden önce deponun `make {target}` hedefi çalışır"
+    return _merge(extras, step, note)
+
+
+def _merge(extras: dict, step: str, note: str) -> dict:
+    """Hazirlik adimini ve notu one ekleyen yeni sozluk."""
+    return {**extras, "docker_pre": "; ".join(x for x in (step, extras.get("docker_pre")) if x),
+            "note": " | ".join(x for x in (note, extras.get("note")) if x)}
+
+
+def prepare(repo_dir: Path, extras: dict) -> dict:
+    """Maven planinin ek alanlarina ({docker_pre, note}) gereken hazirliklari one ekler; gerekmiyorsa `extras` aynen doner."""
+    out = _submodule_extras(repo_dir, extras)  # `make` hedefi mvnw kullanabilir: unzip ondan once kurulmali
+    return _merge(out, UNZIP_PRELUDE, UNZIP_NOTE) if mvnw_needs_unzip(repo_dir) else out
