@@ -672,20 +672,20 @@ async def _try_go_runtime_retry(run_id: str, request: RunRequest, target_dir: Pa
 async def _try_missing_env_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                  stack_info, log) -> bool:
     """Fix #466: uygulama eksik ortam degiskeninin adini soyleyip acilmadiysa ve depo ona ornek deger yaziyorsa, ayni
-    komut o degerle yeniden denenir (missing_env_retry.plan). Gunluge yalniz degisken adlari yazilir."""
-    from backend.services import missing_env_retry
+    komut o degerle yeniden denenir (named_env_retry.plan). Gunluge yalniz degisken adlari yazilir."""
+    from backend.services import named_env_retry
     try:
         wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
     except ValueError:
         return False
     run = active_runs[run_id]
     is_docker = str(stack_info.run_command or "").startswith("docker ")
-    plan = await asyncio.to_thread(missing_env_retry.plan, run, run.get("logs", []), target_dir, svc_work_dir, is_docker)
+    plan = await asyncio.to_thread(named_env_retry.plan, run, run.get("logs", []), target_dir, svc_work_dir, is_docker)
     if plan is None:
         return False
     env, source = plan
-    run[missing_env_retry.ENV_KEY] = {**run.get(missing_env_retry.ENV_KEY, {}), **env}
-    log(f"[RETRY] Eksik ortam değişkeni ({', '.join(run[missing_env_retry.RETRY_KEY][-1])}): depodaki örnek değerle "
+    run[named_env_retry.ENV_KEY] = {**run.get(named_env_retry.ENV_KEY, {}), **env}
+    log(f"[RETRY] Eksik ortam değişkeni ({', '.join(run[named_env_retry.RETRY_KEY][-1])}): depodaki örnek değerle "
         f"({source}) yeniden deneniyor (Fix #466).")
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
@@ -961,6 +961,37 @@ async def _try_ruby_ffi_retry(run_id: str, request: RunRequest, target_dir: Path
     return True
 
 
+async def _try_repo_env_file_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                 stack_info, log) -> bool:
+    """Fix #441: uygulama eksik ortam degiskeni bildirip cikti; degeri repodaki env dosyasinda/compose'ta varsa o
+    dosyanin degerleri surece verilip yeniden denenir (missing_env_retry.plan_retry, en cok MAX_TRIES)."""
+    from backend.services import missing_env_retry
+    try:
+        wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
+    except ValueError:
+        return False
+    svc = {"framework": stack_info.framework, "install_command": stack_info.install_command,
+           "run_command": stack_info.run_command, "port": request.port, "working_dir": wd}
+    run = active_runs[run_id]
+    plan = await asyncio.to_thread(missing_env_retry.plan_retry, run, run.get("logs", []), svc, target_dir, svc_work_dir,
+                                   tuple(request.env_vars or {}))
+    if plan is None:
+        return False
+    out, name, source = plan
+    if command_risk.gate([out["run_command"]], request.approved_risky):
+        return False
+    log(f"[RETRY] Uygulama {name} ortam değişkenini bulamadı (Fix #441): değerler repodaki {source} kaynağından sürece "
+        "verilip yeniden deneniyor.")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
+                                        framework=out["framework"], working_dir=wd, install_command=None,
+                                        run_command=out["run_command"], port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 async def _rerun_same_command(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path, stack_info,
                               log, planner, message: str) -> bool:
     """`planner.plan_retry` imzayi taniyorsa AYNI komutu kurulumsuz bir kez yeniden calistirir."""
@@ -1016,6 +1047,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
     Fix #408: hem ilk saglik beklemesinde hem de gec (arka plan izlemesi) cikista ayni zincir kullanilir."""
     attempts = (
         _try_container_retry,  # Fix #225+: Windows imzasi -> resmi Linux imaji
+        _try_repo_env_file_retry,  # Fix #441: eksik adi tasiyan repo env dosyasinin/compose servisinin degerleriyle
         _try_missing_env_retry,  # Fix #466: depodaki ornek degerle
         _try_hugo_version_retry,  # Fix #251
         _try_go_runtime_retry,  # Fix #283/#284: golang:1.X
@@ -1359,6 +1391,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         target_dir = await asyncio.to_thread(repo_manager.prepare_repo, request, run_id)
         active_runs[run_id]["target_dir"] = target_dir
         log(f"Repository ready: {target_dir}")
+        missing_submodules = ProjectMetaManager.get_meta(target_dir).get("missing_submodules")  # Fix #440
+        if missing_submodules:
+            log(f"[UYARI] Alt modüller indirilemedi (silinmiş ya da özel depo), onlarsız devam ediliyor: {', '.join(missing_submodules)}")
 
         # ==========================================
         # 2. ADIM: TEKNOLOJİYİ TESPİT ET
@@ -1742,9 +1777,13 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 repo_url=request.repo_url
             )
             return
-        from backend.services import missing_env_retry
-        cmd, svc_extra_env = missing_env_retry.apply(  # Fix #466
-            cmd, svc_extra_env, active_runs[run_id].get(missing_env_retry.ENV_KEY, {}))
+        if active_runs[run_id].get("missing_env_values"):  # Fix #441 (degerler gunluge yazilmaz)
+            from backend.services import missing_env_retry
+            infra = sidecars.infra_services(svc_work_dir) or sidecars.infra_services(target_dir)
+            cmd, svc_extra_env = missing_env_retry.apply(active_runs[run_id], cmd, svc_extra_env, infra, request.port)
+        from backend.services import named_env_retry
+        cmd, svc_extra_env = named_env_retry.apply(  # Fix #466
+            cmd, svc_extra_env, active_runs[run_id].get(named_env_retry.ENV_KEY, {}))
         pre_sidecar_cmd = cmd
         cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log)
         await _django_makemigrations_step(stack_info.run_command, pre_sidecar_cmd, cmd, svc_work_dir, target_dir,

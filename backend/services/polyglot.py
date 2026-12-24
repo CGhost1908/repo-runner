@@ -1897,6 +1897,16 @@ _DB_ADAPTER = re.compile(r"^\s*adapter:\s*(\S+)", re.MULTILINE)
 _LOCK_RAILS = re.compile(r"^    rails \((\d+)\.", re.MULTILINE)
 
 
+_DEV_BLOCK = re.compile(r"^development:[^\n]*\n((?:[ \t]+[^\n]*\n|[ \t]*\n)*)", re.MULTILINE)
+
+
+def _dev_block_is_sqlite(text: str) -> bool:
+    """Fix #445: `development` blogu kendi adaptorunu acikca (ERB'siz) ve yalniz sqlite3 olarak bildiriyor mu.
+    manyfold3d/manyfold: ortak blok ERB ile postgresql, development `adapter: sqlite3`; db:prepare hic eklenmiyordu."""
+    block = _DEV_BLOCK.search(text + "\n")
+    return bool(block) and {a.strip("'\"") for a in _DB_ADAPTER.findall(block.group(1))} == {"sqlite3"}
+
+
 def _rails_sqlite_prepare(repo_dir: Path, db: Optional[Path] = None) -> bool:
     """Fix #130: tum veritabanlari SQLite (yerel dosya) olan Rails >= 6 uygulamasinda sunucudan once db:prepare.
 
@@ -1912,9 +1922,10 @@ def _rails_sqlite_prepare(repo_dir: Path, db: Optional[Path] = None) -> bool:
     literal = {a for a in adapters if not a.startswith("<%")}
     # ERB ile secilen adaptor (collavre: DATABASE_URL bossa "sqlite3") yalniz varsayilan sqlite3 ise kabul edilir
     has_erb = len(literal) < len(adapters)
-    if not adapters or literal - {"sqlite3"}:
+    dev_sqlite = _dev_block_is_sqlite(text)
+    if not dev_sqlite and (not adapters or literal - {"sqlite3"}):
         return False
-    if has_erb and '"sqlite3"' not in text and "'sqlite3'" not in text:
+    if not dev_sqlite and has_erb and '"sqlite3"' not in text and "'sqlite3'" not in text:
         return False
     lock = repo_dir / "Gemfile.lock"
     m = _LOCK_RAILS.search(read_text_any(lock)) if lock.is_file() else None
@@ -2130,6 +2141,10 @@ def _jekyll_theme(repo_dir: Path, gemfile: str) -> bool:
                for g in sorted(repo_dir.glob("*.gemspec"))[:5])
 
 
+_IMAGE_BUNDLER = {(2, 7): (2, 1), (3, 0): (2, 2)}  # resmi ruby imajlariyla gelen Bundler
+_LOCK_PLATFORMS = re.compile(r"^PLATFORMS\r?\n((?:[ \t]+\S+\r?\n)+)", re.MULTILINE)
+
+
 def _bundle_install(repo_dir: Path, image: str) -> str:
     """Fix #120: Ruby < 2.7 imajlari Bundler 1.x ile gelir; Gemfile.lock 'BUNDLED WITH 2.x' ise o surum once kurulur.
 
@@ -2138,9 +2153,21 @@ def _bundle_install(repo_dir: Path, image: str) -> str:
     lock = repo_dir / "Gemfile.lock"
     m = _BUNDLED_WITH.search(read_text_any(lock)) if lock.is_file() else None
     ver = re.match(r"ruby:(\d+)\.(\d+)", image)
-    if not m or int(m.group(1)) < 2 or not ver or (int(ver.group(1)), int(ver.group(2))) >= (2, 7):
+    if not m or int(m.group(1)) < 2 or not ver:
         return "bundle install"
-    return f"gem install bundler -v {m.group(1)}.{m.group(2)}.{m.group(3)} --no-document && bundle install"
+    ruby, locked = (int(ver.group(1)), int(ver.group(2))), ".".join(m.groups())
+    if ruby < (2, 7):
+        return f"gem install bundler -v {locked} --no-document && bundle install"
+    # Fix #446: Bundler kilitteki surume ancak 2.3 (Ruby 3.1) ile kendisi gecer; Ruby 2.7/3.0 imajindaki 2.1/2.2 yeni kilitte
+    # yanlis platform gem'i secer. Kilit yalniz `ruby` platformuysa Ruby < 3'te ikili gem'ler (ffi >= 3.0) hic uymaz.
+    parts = []
+    if ruby in _IMAGE_BUNDLER and (int(m.group(1)), int(m.group(2))) > _IMAGE_BUNDLER[ruby]:
+        parts.append(f"(gem install bundler -v {locked} --no-document"
+                     f" || echo 'UYARI: Bundler {locked} kurulamadi, imajdaki surumle devam ediliyor')")
+    platforms = _LOCK_PLATFORMS.search(read_text_any(lock))
+    if ruby < (3, 0) and platforms and platforms.group(1).split() == ["ruby"]:
+        parts.append("export BUNDLE_FORCE_RUBY_PLATFORM=true")
+    return "; ".join([*parts, "bundle install"])
 
 
 # Fix #149: bu gem'ler Linux sistem kutuphanesi ister; resmi ruby imajinda yoktur. Paket adlari bookworm ve trixie'de
@@ -2182,29 +2209,9 @@ def _ruby_apt_packages(repo_dir: Path, gemfile: str) -> list:
 
 
 def _rails_js_build_cmd(repo_dir: Path, gemfile: str) -> Optional[str]:
-    """Fix #219: jsbundling-rails + package.json 'build' betigi + .gitignore'daki bos `app/assets/builds` -> sunucudan once
-    JS paketleri kurulur ve derlenir (sh1nj1/collavre: Propshaft::MissingAssetError 'collavre_history.js').
-
-    Yalniz kesin sinyalde: Gemfile'da `jsbundling-rails` bildirilmis, kok package.json'da bos olmayan `build` betigi var,
-    `app/assets/builds` .gitignore ile dislaniyor ve diskte dosya icermiyor (.keep haric). Aksi halde None (komut ayni).
-    Cikti: konteyner icinde calisan, hatada uyari yazip devam eden kabuk parcasi (Node `_ruby_apt_packages` disinda
-    `RAILS_JS_APT` ile kurulur)."""
-    from backend.services.node_codegen import _dir_has_files, _gitignored, _read, _scripts
-    if not _gem_declared(repo_dir, gemfile, "jsbundling-rails") or not (repo_dir / "package.json").is_file():
-        return None
-    build = _scripts(repo_dir).get("build")
-    if not isinstance(build, str) or not build.strip():
-        return None
-    rel = "app/assets/builds"
-    if not _gitignored(rel, _read(repo_dir / ".gitignore")) or _dir_has_files(repo_dir / rel):
-        return None
-    install = "npm ci" if (repo_dir / "package-lock.json").is_file() else "npm install"
-    if (repo_dir / "yarn.lock").is_file() or (repo_dir / "pnpm-lock.yaml").is_file():
-        return None  # npm disi yonetici: belirsiz, komut ayni kalir
-    return f"({install} && npm run build || echo WARNING: JS build failed)"
-
-
-RAILS_JS_APT = ["nodejs", "npm"]
+    """Fix #219, Fix #444: JS/CSS kurulum ve derlemesi (rails_js); Node'u kendisi kurar, apt paketi gerekmez."""
+    from backend.services import rails_js
+    return rails_js.js_build_command(repo_dir, lambda *names: _gem_declared(repo_dir, gemfile, *names))
 
 
 def _jekyll_needs_webrick(repo_dir: Path, gemfile: str, image: str) -> bool:
@@ -2303,6 +2310,9 @@ def _ruby_docker_prelude(packages: list, webrick: bool) -> str:
     if packages:
         parts.append("(apt-get update && apt-get install -y --no-install-recommends " + " ".join(packages)
                      + " || echo 'UYARI: apt ile sistem kutuphaneleri kurulamadi, kuruluma devam ediliyor')")
+    if "nodejs" in packages:  # Fix #446: eski Debian'da paket depodan kalkmis olabilir (bullseye nodejs 404, metaflop-www)
+        from backend.services.rails_js import node_install
+        parts.append(f"(command -v node > /dev/null || ({node_install(20)}) || echo 'UYARI: Node kurulamadi')")
     if webrick:
         parts.append(f"(gem install webrick -v {WEBRICK_VERSION} --no-document --install-dir {WEBRICK_DIR}"
                      " || echo 'UYARI: webrick kurulamadi, kuruluma devam ediliyor')")
@@ -2618,11 +2628,12 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         if not rails:
             from backend.services import ruby_db_setup
             run = ruby_db_setup.with_setup(repo_dir, run)  # Fix #494
+            from backend.services import rack_db_sidecar  # Fix #447
+            run = rack_db_sidecar.prepare_command(repo_dir) + run
         apt = _ruby_apt_packages(repo_dir, gemfile)
         js_build = _rails_js_build_cmd(repo_dir, gemfile) if rails else None
         if js_build:  # Fix #219
             run = f"{js_build} && {run}"
-            apt = sorted(set(apt) | set(RAILS_JS_APT))
         image = _ruby_image(repo_dir)
         return dict(framework="ruby_rails" if rails else "ruby_rack", tool="bundle", image=image,
                     install=_bundle_install(repo_dir, image), run=run,

@@ -9,7 +9,7 @@ import pytest
 
 from backend.api import routes
 from backend.models import RunRequest, StatusEnum
-from backend.services import missing_env_retry as mer
+from backend.services import named_env_retry as mer
 
 EXIT = "[ERROR] Application process exited unexpectedly (Exit code: 1)."
 NETPULSE = ["[netpulse] Configuración inválida (revisa server/.env):", "  - AUTH_PASS: Required", EXIT]
