@@ -1089,6 +1089,12 @@ class NodeInspectMixin:
         if gjson_run != info.get("run_command"):
             info = {**info, "run_command": gjson_run,
                     "note": (info.get("note", "") + " Fix #327: yapılandırma .gitignore'daki üretilmemiş bir JSON dosyasını içe aktarıyor; başlatmadan önce onu yazan betik çalışır.").strip()}
+        # Fix #362: `nuxt start` / `next start` uretim derlemesi yoksa `.nuxt/dist` / `.next` hatasiyla duser; deponun kendi derleme betigi once calisir
+        from backend.services.node_unbuilt_start import with_unbuilt_start_build
+        ub_run = with_unbuilt_start_build(pkg_path, pm, info.get("run_command"))
+        if ub_run != info.get("run_command"):
+            info = {**info, "run_command": ub_run,
+                    "note": (info.get("note", "") + " Fix #362: start betiği üretim derlemesi (.nuxt/dist | .next) istiyor ve yok; başlatmadan önce deponun derleme betiği çalışır.").strip()}
         # Fix #281: vite'in varsayilan acik yerel HTTPS eklentisi (mkcert/basic-ssl) projenin kendi ortam degiskeniyle kapatilir
         from backend.services.node_https_optout import with_https_optout
         https_run = with_https_optout(pkg_path.parent, info.get("run_command"))
