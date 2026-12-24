@@ -288,6 +288,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#341", "fe745fd", ["benjamin-awd/StatementSensei"]),
     # #342 (Madde 10al): yerelde derlenip baslayan ama port acmadan sifirdan farkli kodla biten cargo uygulamasi ayni plan rust:1 imajinda bir kez denenir; eksik ayar/anahtar/veritabani/mesgul port imzalari haric (kairos-rs: #335 sonrasi yerelde `Config path outside working directory`, exit 101)
     ("#342", "97924d1", ["DanielSarmiento04/kairos-rs"]),
+    # #343 (Madde 10an): dongu tavani kurulum ilerlerken 1800 sn, uygulamaya baslatma satirindan itibaren en az 600 sn (urunde kurulum siniri yok; uzun kurulum uygulamanin acilma suresini yiyordu; kuroshiro: pnpm kurulumu 9 dk 9 sn, 987 sn cap). Commit mesaji yeniden yazilmadi
+    ("#343", "c54fdc0", ["usetrmnl/kuroshiro"]),
 ]
 
 
