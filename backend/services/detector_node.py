@@ -372,9 +372,42 @@ def _ws_entry_paths(data: dict) -> list[str]:
     return [p for p in out if "*" not in p]
 
 
-def _ws_needs_build(pkg: Path) -> Optional[bool]:
+def _vite_source_conditions(pkg_dir: Path) -> frozenset:
+    """Fix #326: calistirilan paketin vite yapilandirmasinin `resolve.conditions` listesindeki ozel kosullar (`'@kaoto/source'`
+    gibi, yalniz `@`/`:` iceren ya da standart olmayan tirnakli adlar); varsayilan kosullar (import, default...) sayilmaz."""
+    names: set[str] = set()
+    for f in sorted(Path(pkg_dir).glob("vite.config.*")) + sorted(Path(pkg_dir).glob("vitest.config.*")):
+        try:
+            text = f.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for block in re.findall(r"\bconditions\s*:\s*\[([^\]]*)\]", text):
+            names.update(re.findall(r"""['"]([^'"\s]+)['"]""", block))
+    standard = {"import", "require", "default", "node", "browser", "module", "production", "development", "types", "style"}
+    return frozenset(n for n in names if n not in standard)
+
+
+def _ws_resolves_from_source(data: dict, root: Path, conditions: frozenset) -> bool:
+    """Fix #326: `exports['.']` (ya da exports'un kendisi) vite'in zaten kullandigi ozel kosulla, diskte VAR OLAN bir kaynak
+    dosyasina gidiyorsa paket derleme istemez (vite kaynaktan cozer)."""
+    exports = data.get("exports")
+    if not conditions or not isinstance(exports, dict):
+        return False
+    entry = exports.get(".", exports)
+    if not isinstance(entry, dict):
+        return False
+    for cond in conditions:
+        rel = entry.get(cond)
+        if isinstance(rel, str) and _SAFE_REL_PATH.match(rel[2:] if rel.startswith("./") else rel) and ".." not in rel.split("/"):
+            return (root / rel).is_file()
+    return False
+
+
+def _ws_needs_build(pkg: Path, source_conditions: frozenset = frozenset()) -> Optional[bool]:
     """True: giris diskte yok ve build betigi var; False: gerekmez; None: guvensiz yol."""
     data = _ws_json(pkg)
+    if _ws_resolves_from_source(data, pkg.parent.resolve(), source_conditions):
+        return False
     scripts = data.get("scripts") if isinstance(data.get("scripts"), dict) else {}
     root = pkg.parent.resolve()
     missing = False
@@ -479,6 +512,7 @@ def _with_workspace_builds(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> O
         if resolved is None:
             return run_cmd
         target = resolved
+    src_conds = _vite_source_conditions(target.parent)  # Fix #326
     visited: set[Path] = {target.resolve()}
     order: list[tuple[str, Path]] = []
 
@@ -495,7 +529,7 @@ def _with_workspace_builds(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> O
     visit(target)
     cmds: list[str] = []
     for name, dep in order:
-        need = _ws_needs_build(dep)
+        need = _ws_needs_build(dep, src_conds)
         if need is None or (need and not _WS_PKG_NAME.match(name)):
             return run_cmd
         if need:
