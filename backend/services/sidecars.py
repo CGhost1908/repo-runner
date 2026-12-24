@@ -287,7 +287,10 @@ def dev_compose(repo_dir: Path) -> Optional[Path]:
     if len(found) == 1 and _defines_db(found[0]):
         return found[0]
     db_base = [f for f in base if _defines_db(f)]
-    return db_base[0] if len(db_base) == 1 else None
+    if len(db_base) == 1:
+        return db_base[0]
+    from backend.services.module_env import module_compose  # Fix #425: `<maven modulu>.env` dosyalarinin yanindaki compose
+    return module_compose(repo_dir) if not db_base else None
 
 
 def _nested_compose(repo_dir: Path) -> Optional[Path]:

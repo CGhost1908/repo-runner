@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from backend.services import gradle_library, maven_build, maven_modules
+from backend.services import gradle_library, maven_build, maven_modules, module_env
 from backend.services.detector import StackInfo
 from backend.services.stack_info import REPO_SKIP_DIRS, dockerfile_serves, iter_repo_files, read_text_any
 
@@ -2555,12 +2555,15 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             profile = maven_modules.local_profile(repo_dir / module)
             extras = maven_build.with_unzip(repo_dir, _java_node_extras(repo_dir))
             note = maven_modules.module_note(module, profile)
+            sample_env, env_source = module_env.module_env(repo_dir, module)  # Fix #425
+            if sample_env:
+                note += f" | Fix #425: `{module}` modülünün zorunlu ayarları deponun {env_source} örneğinden verildi"
             # `install` yalniz konteynerin gecici ~/.m2'sine yazsin: Docker varken yerel mvn kullanilmaz
             return dict(framework="java_maven", tool="mvn", image=_java_image(repo_dir, "maven"),
                         install=f"{mvn} {maven_build.BUILD_FLAGS} -pl {module} -am install",
                         run=f"{mvn} -q -pl {module} {maven_modules.run_goal(repo_dir)} -Dspring-boot.run.arguments=--server.port={port}"
                             + (f" -Dspring-boot.run.profiles={profile}" if profile else ""),
-                        docker_only=bool(shutil.which("docker")), **_spring_headless_extras(repo_dir / module),
+                        docker_only=bool(shutil.which("docker")), extra_env=sample_env, **_spring_headless_extras(repo_dir / module),
                         **{**extras, "note": " | ".join(x for x in (note, extras.get("note")) if x)})
         spring = "spring-boot" in read("pom.xml")
         run = f"{mvn} -q spring-boot:run -Dspring-boot.run.arguments=--server.port={port}" if spring \
@@ -3177,7 +3180,7 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
     elif plan and shutil.which("docker"):
         framework = plan["framework"] + "_docker"
         install = None  # install runs inside the container, before the app
-        extra_env = ()
+        extra_env = tuple(plan.get("extra_env") or ())  # Fix #425
         if plan["framework"] == "rust" and _needs_c_noerror(repo_dir):
             extra_env = C_NOERROR_ENV
             found_markers = list(found_markers) + [C_NOERROR_NOTE]
