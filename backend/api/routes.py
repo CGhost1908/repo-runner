@@ -1139,6 +1139,8 @@ async def _attach_frontend(run_id: str, request: RunRequest, target_dir: Path, s
     opened = await companion_frontend.attach(
         active_runs[run_id], target_dir, svc_work_dir, request.port, request.approved_risky,
         companion_frontend.Tools(detector.analyze, install, launch, wait, stopped, log))
+    if not opened:
+        opened = await _build_spa_in_project(run_id, request, target_dir, log, stopped)  # Fix #560
     if not opened and (page := await documented_entry.open_path(target_dir, request.port)):  # Fix #558
         active_runs[run_id]["open_path"] = page
         log(f"[UI] Kök adres 404; README'deki arayüz adresi: http://localhost:{request.port}{page}")
@@ -1147,6 +1149,26 @@ async def _attach_frontend(run_id: str, request: RunRequest, target_dir: Path, s
         if not opened:
             await asyncio.to_thread(process_runner.stop, key)
     return opened
+
+
+async def _build_spa_in_project(run_id: str, request: RunRequest, target_dir: Path, log, stopped) -> bool:
+    """Fix #560: ASP.NET projesinin icindeki SPA'yi derler; kok adres artik 404 degilse True."""
+    from backend.services import command_risk, companion_frontend, spa_in_project
+    services = active_runs[run_id].get("services") or []
+    run_command = str(services[0].get("run_command") or "") if services else ""
+    spa = await asyncio.to_thread(spa_in_project.plan, target_dir, run_command, env_manager.repo_commit_date(target_dir))
+    if spa is None or not await companion_frontend.root_is_missing(request.port):
+        return False
+    if command_risk.gate(spa.commands, request.approved_risky):
+        log(f"[UYARI] '{spa.rel}' arayüzünün derleme komutu onay gerektiriyor; yalnız arka uç açık.")
+        return False
+    log(f"[UI] Kök adres 404 veriyor; '{spa.rel}' içindeki arayüz derlenmemiş (wwwroot boş), derleniyor.")
+    for command in spa.commands:
+        log(f"[FRONTEND] $ {command}")
+        if stopped() or not await asyncio.to_thread(env_manager.install_dependencies, spa.path, command, log, run_id):
+            log("[UYARI] Arayüz derlenemedi; yalnız arka uç açık.")
+            return False
+    return not await companion_frontend.root_is_missing(request.port)
 
 
 def _build_only_services(request: RunRequest, stack_info) -> list[ServiceConfig]:

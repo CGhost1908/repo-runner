@@ -3316,6 +3316,12 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
                 if fe_pre:
                     docker_pre = f"{docker_pre}; {fe_pre}"
                     found_markers = list(found_markers) + [rust_embed.FRONTEND_NOTE]
+                else:
+                    from backend.services import rust_wasm_ui
+                    wasm_pre, wasm_note = rust_wasm_ui.prelude(repo_dir, rust_embed.missing_embed_dirs(repo_dir))  # Fix #561
+                    if wasm_pre:
+                        docker_pre = f"{docker_pre}; {wasm_pre}"
+                        found_markers = list(found_markers) + [wasm_note]
         sibling_pre, sibling_note = sibling_build.sibling_prelude(repo_dir)  # Fix #427
         if sibling_pre:
             docker_pre = f"{docker_pre}; {sibling_pre}" if docker_pre else sibling_pre
