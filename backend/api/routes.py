@@ -808,26 +808,35 @@ async def _try_django_migrate_retry(run_id: str, request: RunRequest, target_dir
     if live_env is not None:
         return await _django_migrate_in_place(run_id, request, target_dir, svc_work_dir, stack_info, log,
                                               cmd, {**extra_env, **live_env})
+    # Fix #480: izleyen taraf (deneme dongusu, arayuz) `app_error`u gorunce kosuyu bitirip /stop cagiriyor; isaret migrate
+    # SURERKEN duruyordu, kosu yeniden denemeden once kesiliyordu (juntagrico: gunluk bu [RETRY] satirinda bitiyor).
+    run.pop("app_error", None)
+    run["status"] = StatusEnum.INSTALLING
     await asyncio.to_thread(process_runner.stop, run_id)
     log("[RETRY] SQLite şeması yok (Fix #290): sunucu durduruldu, `migrate --noinput` bir kez çalıştırılıyor.")
+
+    def _migrate_failed() -> bool:
+        run["app_error"] = "http_500"
+        run["status"] = StatusEnum.FAILED  # sunucu durduruldu; "running" gorunmesin
+        return False
+
     try:
         done = await asyncio.to_thread(
             subprocess.run, cmd, cwd=str(svc_work_dir), env={**os.environ, **extra_env}, capture_output=True, text=True,
             encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
     except (OSError, subprocess.SubprocessError) as exc:
         log(f"[WARNING] migrate çalıştırılamadı: {exc}")
-        return False
+        return _migrate_failed()
     for line in ((done.stdout or "") + (done.stderr or "")).splitlines()[-15:]:
         log(f"[migrate] {line}")
     if done.returncode != 0:
         log(f"[WARNING] migrate başarısız (çıkış {done.returncode}); yeniden denenmiyor.")
-        return False
+        return _migrate_failed()
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({stack_info.framework})",
                                         framework=stack_info.framework, working_dir=wd, install_command=None,
                                         run_command=stack_info.run_command, port=request.port)]
-    run.pop("app_error", None)
     run["status"] = StatusEnum.CLONING
     await _execute_pipeline(run_id, retry_req)
     return True
