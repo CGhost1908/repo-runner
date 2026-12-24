@@ -71,6 +71,16 @@ _MYSQL_AUTH_KEYS = ("MYSQL_ROOT_PASSWORD", "MYSQL_ALLOW_EMPTY_PASSWORD", "MYSQL_
 _MARIADB_AUTH_KEYS = ("MARIADB_ROOT_PASSWORD", "MARIADB_ALLOW_EMPTY_ROOT_PASSWORD", "MARIADB_RANDOM_ROOT_PASSWORD")
 
 
+# Fix #573 (openwaka/openwaka): `POSTGRES_PASSWORD_FILE: /run/waka-secrets/postgres-password` names a file that a one-shot
+# compose service or a compose secret writes; that file is never in the sidecar, so the image exits before it initialises.
+_FILE_SETTING = re.compile(r"^(?:POSTGRES|MYSQL|MARIADB|MONGO)_\w+_FILE=(.*)$")
+
+
+def _without_missing_files(env: list[str], provided: set[str]) -> list[str]:
+    """Database `*_FILE` settings whose file is not copied into the sidecar are dropped; #48 then opens the local pod."""
+    return [e for e in env if not (m := _FILE_SETTING.match(str(e))) or m.group(1).strip() in provided]
+
+
 def _default_auth_env(image_base: str, env: list[str]) -> list[str]:
     """`KEY=VAL` lines to add so a password-less compose DB service starts (local pod only)."""
     keys = {str(e).split("=", 1)[0].strip() for e in env}
@@ -498,6 +508,8 @@ def infra_services(repo_dir: Path) -> list[dict]:
             port_pairs = [(dp, dp)]
         entrypoint = compose_details.words(svc.get("entrypoint"), variables)  # Fix #483
         env = [r.replace("$$", "$") for e in env if (r := resolve_vars(str(e), variables)) is not None]  # Fix #235; unresolved ${VAR} dropped
+        files = compose_details.repo_files(repo_dir, _compose_dir(repo_dir), svc, variables)  # Fix #484
+        env = _without_missing_files(env, {target for _, target in files})  # Fix #573
         app_env = compose_app_env(repo_dir)
         names = [name, *compose_details.aliases(name, svc)]
         # Fix #481: the app container is given a full login for THIS service, so its own config file does not decide it
@@ -525,7 +537,7 @@ def infra_services(repo_dir: Path) -> list[dict]:
             entry["build"] = build
         if len(names) > 1:
             entry["aliases"] = names[1:]
-        if files := compose_details.repo_files(repo_dir, _compose_dir(repo_dir), svc, variables):  # Fix #484
+        if files:
             entry["files"] = files
         if dev_compose(repo_dir) and (url := _dev_database_url(repo_dir, image_base, env, port_pairs)):  # Fix #282
             entry["app_env"] = {"DATABASE_URL": url}
