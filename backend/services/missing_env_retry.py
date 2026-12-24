@@ -56,6 +56,10 @@ _SQLITE_ABS = re.compile(r"^sqlite:/{3,4}((?:usr|var|data|srv|opt|home)/[\w./-]*
 _SH_C = ' sh -c "'
 
 
+def is_mode_key(key: str) -> bool:
+    return bool(_MODE_KEY.search(key))
+
+
 def missing_name(lines) -> Optional[str]:
     """Son baslatmadan sonraki gunlukte eksik oldugu bildirilen degisken adi (sonuncu)."""
     items = [str(x) for x in (lines or ())]

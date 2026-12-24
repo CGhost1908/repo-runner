@@ -6,7 +6,10 @@ Kanit: gnacho/netpulse (`- AUTH_PASS: Required`, server-go/.env.example `AUTH_PA
 code4romania/redirectioneaza (`ENCRYPT_KEY must be exactly 32 characters long`; .env.example'da deger var, uygulama
 `.env.local` okudugu icin gormuyor; compose ayni dosyayi `env_file` ile surec ortamina verir).
 
-Deger UYDURULMAZ: yalniz depodaki ornek .env dosyalari ve CI is akislarindaki duz degerler okunur.
+Deger UYDURULMAZ: yalniz depodaki ornek .env dosyalari ve CI is akislarindaki duz degerler okunur. Tek istisna Fix #523:
+depo o anahtarin yerelde rastgele uretilmesini komutuyla soyluyorsa (local_secret).
+Fix #524 (arumes31/whois): sablon `ENVIRONMENT=production` tasiyor ve uygulama "... for production" diye yayin kosulu
+sayip cikiyor (`CONFIG_USER must be changed for production`); yerel kosu yayin degildir, kip bir kez development verilir.
 """
 from __future__ import annotations
 
@@ -16,7 +19,7 @@ from typing import Optional
 
 import yaml
 
-from backend.services import missing_env_retry, path_guard, sidecars
+from backend.services import local_secret, missing_env_retry, path_guard, sidecars
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.stack_info import REPO_SKIP_DIRS
 
@@ -34,6 +37,8 @@ _COMPLAINT = re.compile(
 # Kosucunun ya da isletim sisteminin yonettigi adlar: ornek dosyadaki deger bunlari ezmemeli
 _RESERVED = re.compile(r"^(?:(?:[A-Z]+_)*PORT|HOST|HOSTNAME|PATH|HOME|USER|PWD|TMPDIR|TEMP|TMP|PYTHON[A-Z]*|NODE_OPTIONS|"
                        r"LD_[A-Z_]+|DYLD_[A-Z_]+|SYSTEMROOT|COMSPEC|DOCKER_[A-Z_]+)$")
+_PRODUCTION_RULE = re.compile(r"\b(?:for|in) production\b", re.IGNORECASE)
+_LOCAL_MODE = {"production": "development", "prod": "dev"}
 
 
 def named_variables(lines) -> list[str]:
@@ -125,11 +130,25 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
         run[RETRY_KEY] = [*tried, wanted]
         return found, path.relative_to(repo_dir).as_posix()
     ci = _workflow_env(repo_dir)
-    found = {n: ci[n] for n in wanted if _usable(ci.get(n, ""))}
+    found, source = {n: ci[n] for n in wanted if _usable(ci.get(n, ""))}, ".github/workflows"
+    if not found:  # Fix #523
+        found, source = local_secret.generate(wanted, repo_dir, sample_env_files(repo_dir, svc_dir))
+    if not found and (mode := _local_mode(lines, repo_dir, svc_dir, given)):  # Fix #524
+        wanted, found, source = list(mode), mode, "yerel koşu için geliştirme kipi"
     if not found:
         return None
     run[RETRY_KEY] = [*tried, wanted]
-    return found, ".github/workflows"
+    return found, source
+
+
+def _local_mode(lines, repo_dir: Path, svc_dir: Path, given: dict) -> dict[str, str]:
+    """Fix #524: yayin kosulu sikayeti varsa `.env`deki TEK yayin kipi anahtarinin yerel karsiligi; yoksa {}."""
+    if not any(_PRODUCTION_RULE.search(str(x)) and _COMPLAINT.search(str(x)) for x in list(lines or [])[-TAIL_LINES:]):
+        return {}
+    env = {**sidecars.read_dotenv(repo_dir / ".env"), **sidecars.read_dotenv(svc_dir / ".env")}
+    modes = {k: _LOCAL_MODE[_clean(v).lower()] for k, v in env.items()
+             if missing_env_retry.is_mode_key(k) and _clean(v).lower() in _LOCAL_MODE}
+    return modes if len(modes) == 1 and not set(modes) & set(given) else {}
 
 
 def apply(cmd: list[str], extra_env: dict[str, str], retry_env: dict[str, str]) -> tuple[list[str], dict[str, str]]:

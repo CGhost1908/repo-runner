@@ -686,8 +686,8 @@ async def _try_missing_env_retry(run_id: str, request: RunRequest, target_dir: P
         return False
     env, source = plan
     run[named_env_retry.ENV_KEY] = {**run.get(named_env_retry.ENV_KEY, {}), **env}
-    log(f"[RETRY] Eksik ortam değişkeni ({', '.join(run[named_env_retry.RETRY_KEY][-1])}): depodaki örnek değerle "
-        f"({source}) yeniden deneniyor (Fix #466).")
+    log(f"[RETRY] Eksik ortam değişkeni ({', '.join(run[named_env_retry.RETRY_KEY][-1])}): değer kaynağı {source}; "
+        "yeniden deneniyor (Fix #466).")
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({stack_info.framework})",

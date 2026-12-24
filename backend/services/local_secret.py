@@ -1,0 +1,98 @@
+"""Fix #523: depo bir anahtarin YEREL olarak rastgele uretilmesini acikca soyluyorsa o komutun karsiligi burada uretilir.
+
+Kanit: arumes31/whois `SECRET_KEY environment variable is required`; .env.example `# Generate with: openssl rand -hex 32`
+ve hemen altinda `SECRET_KEY=`; README `SECRET_KEY=$(openssl rand -hex 32) go run ./cmd/server`.
+
+Kurallar:
+  * Talimat ADA bagli olmali: ayni satirda ya da ornek .env'de o satirin hemen ustundeki yorum blogunda. Yalniz bilinen
+    uretim komutlari sayilir; "guclu bir sifre secin" gibi cumleler yetmez.
+  * Dis hizmet anahtari (saglayici adi, API anahtari, OAuth istemci sirri) ASLA uretilmez: uydurma deger orada ise yaramaz.
+  * Deger cagirana doner; dosyaya ve gunluge yazilmaz.
+"""
+import base64
+import re
+import secrets
+from pathlib import Path
+from typing import Callable, Optional
+
+from backend.services import path_guard
+
+_DOCS = ("README.md", "README.rst", "README", "readme.md", "Readme.md")
+_LOCAL_NAME = re.compile(r"(?:^|_)(?:SECRET|SECRETS|KEY|KEYS|TOKEN|SALT|PASS|PASSWORD|PASSPHRASE|PEPPER)(?:_|$)|SECRET")
+_EXTERNAL_NAME = re.compile(
+    r"API_?KEY|ACCESS_KEY|CLIENT|OAUTH|WEBHOOK|LICENSE|PUBLIC|PUBLISHABLE|BOT_|(?:^|_)(?:AWS|S3|R2|GCP|GOOGLE|AZURE|ENTRA|"
+    r"GITHUB|GITLAB|GH|STRIPE|PAYPAL|OPENAI|ANTHROPIC|GEMINI|GROQ|MISTRAL|HF|HUGGINGFACE|DISCORD|SLACK|TELEGRAM|TWILIO|"
+    r"SENDGRID|MAILGUN|RESEND|POSTMARK|SMTP|MAIL|SENTRY|CLOUDFLARE|TURNSTILE|RECAPTCHA|HCAPTCHA|SUPABASE|FIREBASE|CLERK|"
+    r"AUTH0|OKTA|VERCEL|NEON|PLANETSCALE|UPSTASH|ALGOLIA|MAPBOX|MAXMIND|CONTENTFUL|SANITY|SHOPIFY|SPOTIFY|TWITCH|TWITTER|"
+    r"FACEBOOK|APPLE|MICROSOFT|NOTION|LINEAR|DATADOG|NPM|DOCKER)(?:_|$)")
+MIN_BYTES, MAX_BYTES, MAX_DOC = 16, 128, 400_000
+
+
+def _b64(n: int) -> str:
+    return base64.b64encode(secrets.token_bytes(n)).decode()
+
+
+# (komut kalibi, uretici, komutta sayi yoksa bayt)
+_COMMANDS: tuple[tuple[re.Pattern, Callable[[int], str], int], ...] = (
+    (re.compile(r"openssl rand (?:-hex )(\d{1,3})"), secrets.token_hex, 32),
+    (re.compile(r"openssl rand -base64 (\d{1,3})"), _b64, 32),
+    (re.compile(r"token_hex\((\d{0,3})\)"), secrets.token_hex, 32),
+    (re.compile(r"token_urlsafe\((\d{0,3})\)"), secrets.token_urlsafe, 32),
+    (re.compile(r"randomBytes\((\d{1,3})\)\.toString\([\\'\"]*hex"), secrets.token_hex, 32),
+    (re.compile(r"randomBytes\((\d{1,3})\)\.toString\([\\'\"]*base64[\\'\"]*\)"), _b64, 32),
+    (re.compile(r"\b(?:rake|rails) secret\b()"), secrets.token_hex, 64),
+)
+
+
+def _generator(text: str) -> Optional[Callable[[], str]]:
+    for pattern, make, default in _COMMANDS:
+        if m := pattern.search(text):
+            size = int(m.group(1)) if m.group(1) else default
+            return (lambda: make(size)) if MIN_BYTES <= size <= MAX_BYTES else None
+    return None
+
+
+def _env_sample(name: str, text: str) -> Optional[Callable[[], str]]:
+    """`NAME=` satirindaki ya da hemen ustundeki yorum blogundaki uretim komutu."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if not re.match(rf"\s*(?:#\s*)?(?:export\s+)?{re.escape(name)}\s*=", line):
+            continue
+        block = [line]
+        for above in reversed(lines[:i]):
+            if not above.lstrip().startswith("#") or re.match(r"\s*#\s*[A-Z][A-Z0-9_]*=", above):
+                break
+            block.insert(0, above)
+        if make := _generator("\n".join(block)):
+            return make
+    return None
+
+
+def _document(name: str, text: str) -> Optional[Callable[[], str]]:
+    word = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])")
+    for line in text.splitlines():
+        if m := word.search(line):
+            if make := _generator(line[m.end():]):
+                return make
+    return None
+
+
+def generate(names, repo_dir: Path, env_files) -> tuple[dict[str, str], str]:
+    """({ad: rastgele deger}, talimatin bulundugu dosya); hicbir ad icin acik talimat yoksa ({}, '')."""
+    docs = [(f, _env_sample) for f in env_files] + [(repo_dir / d, _document) for d in _DOCS if (repo_dir / d).is_file()]
+    out: dict[str, str] = {}
+    source = ""
+    for name in names:
+        if not _LOCAL_NAME.search(name) or _EXTERNAL_NAME.search(name):
+            continue
+        for path, find in docs:
+            if not path_guard.is_inside(repo_dir, path):
+                continue
+            try:
+                make = find(name, path.read_text(encoding="utf-8", errors="ignore")[:MAX_DOC])
+            except OSError:
+                continue
+            if make:
+                out[name], source = make(), source or path.relative_to(repo_dir).as_posix()
+                break
+    return out, source
