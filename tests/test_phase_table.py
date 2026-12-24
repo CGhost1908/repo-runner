@@ -318,3 +318,8 @@ def test_madde_10aw_rules_map_to_their_repos():
     rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
     assert rules["#361"] == ("a028a5b", ["Nerimity/nerimity-server"])
     assert rules["#362"] == ("e686e51", ["OpenLightingProject/open-fixture-library"])
+
+
+def test_madde_10ax_rule_maps_to_its_repos():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#363"] == ("5cf82ae", ["Nerimity/nerimity-server", "yshmarov/moneygun"])

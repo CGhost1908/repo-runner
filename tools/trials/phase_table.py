@@ -328,6 +328,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#361", "a028a5b", ["Nerimity/nerimity-server"]),
     # #362 (Madde 10aw): `nuxt start` / `next start` uretim derlemesi yokken `.nuxt/dist` hatasiyla dusuyordu -> deponun tek `nuxt build` betigi (build:nuxt) start'tan once calisir (open-fixture-library: `FATAL No build files found in /app/.nuxt/dist/server`)
     ("#362", "e686e51", ["OpenLightingProject/open-fixture-library"]),
+    # #363 (Madde 10ax): compose'suz depoda `.env`/sablon yalniz localhost/127.0.0.1 DATABASE_URL (postgres) ya da REDIS_URL/REDIS_HOST bildiriyorsa pod'a atilabilir postgres/redis yan servisi (env_loopback_sidecar.py; Nerimity template.env). Uzak host, compose, Rails/Django/Rack/Mongo yollari ayni; yeniden deneme: moneygun (Rails + postgres, davranis ayni kalmali).
+    ("#363", "5cf82ae", ["Nerimity/nerimity-server", "yshmarov/moneygun"]),
 ]
 
 
