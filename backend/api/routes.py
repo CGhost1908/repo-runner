@@ -1235,6 +1235,22 @@ async def _service_rule_retry(rules, run_id: str, request: RunRequest, target_di
     return moved
 
 
+async def _service_late_watch(run_id: str, proc_key: str, svc: ServiceConfig, proc, log_start: int, budget_s: float,
+                              log) -> tuple[str, int]:
+    """Fix #606 (davidefiocco/streamlit-fastapi-model-serving: arka uc modeli port acmadan once indiriyor): tek servisli
+    kosunun gec izlemesi (#138) bu servis icin; (sonuc, port). Kosu bu sirada basarili ya da basarisiz isaretlenmez."""
+    run, found = active_runs[run_id], [svc.port]
+    prefix = f"[{svc.role.upper()} :{svc.port}] "
+    view = late_health.ServiceView(run, lambda: service_retry.own_lines(run["logs"][log_start:], prefix, with_sidecars=False))
+    log(f"[INFO] [{svc.role.upper()}] Süreç çalışıyor, :{svc.port} portu henüz açılmadı; en çok {int(budget_s)} sn daha "
+        "bekleniyor (Fix #606). / Still starting; waiting for the port.")
+    outcome = await late_health.watch(
+        view, proc_key, proc, svc.port, process_runner.check_health, log, on_healthy=lambda: None, on_failed=log,
+        budget_s=budget_s, on_port=found.append,
+        discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, proc_key))
+    return outcome, found[-1]
+
+
 async def _service_migrate(run_id: str, proc_key: str, request: RunRequest, target_dir: Path, svc_dir: Path, svc: ServiceConfig,
                            state: dict, lines: list[str], entrypoint: Optional[str], log) -> bool:
     """Fix #600 (#290/#315/#359): cok servisli kosuda semasi olmayan Django arka ucu; `migrate` sunucunun kendi ortamiyla bir
@@ -1788,6 +1804,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             retry_state: dict[str, dict] = {}  # Fix #600: servis kimligi -> kurallarin deneme kaydi ve buldugu ortam
             wanted_ports = {s.id: s.port for s in enabled_services}  # `svc.port` acilan gercek porta guncellenir
             launched_at: dict[str, int] = {}  # servisin son baslatmasinin gunlukteki yeri
+            launched_time: dict[str, float] = {}  # Fix #606: gec izlemenin ust siniri son baslatmadan sayilir
 
             for idx, svc in enumerate(enabled_services):
                 if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
@@ -1875,6 +1892,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     await _schema_step(proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
                                        request.approved_risky, log)
 
+                launched_time[svc.id] = time.monotonic()
                 proc = process_runner.start(
                     proc_key,
                     cmd,
@@ -1918,6 +1936,16 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                             _retry_while_alive if proc.poll() is None else _retry_after_exit,
                             run_id, request, target_dir, svc_dir, svc, state, own, stack_info, log)
                     if moved is None:
+                        budget = (launched_time[svc.id] + max(hc_timeout, _health_timeout(svc.framework))
+                                  + late_health.LATE_HEALTH_S - time.monotonic())
+                        if h or proc.poll() is not None or active_runs[run_id].get("app_error") or budget <= 0:
+                            break
+                        # Fix #606: surec yasiyor, port henuz acilmadi (model indirme, uzun kurulum)
+                        outcome, live_port = await _service_late_watch(
+                            run_id, proc_key, svc, proc, launched_at[svc.id], budget, log)
+                        h = outcome == "healthy"
+                        if outcome in ("exited", "exited0"):
+                            continue  # gec dusus de ayni kural zincirinden gecer
                         break
                     # Fix #461: yalniz bu servisin sureci durur, otekiler calisir
                     await asyncio.to_thread(process_runner.stop, proc_key, False)
@@ -1935,6 +1963,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     all_healthy = False
                     log(f"[ERROR] {svc.name} ({svc.role.upper()}) failed to respond on port :{svc.port}.")
             active_runs[run_id]["services"] = [s.model_dump() for s in enabled_services]
+            if active_runs[run_id].get("status") == StatusEnum.STOPPED:  # Fix #606: beklerken durduruldu; sonuc yazilmaz
+                return
 
             if _backend_down_behind_frontend([(s.role, h) for s, h in svc_health]):
                 # Fix #323: arka uc cikti ya da hic dinlemedi; yalniz on yuz dev sunucusunun (ya da HMR portunun) yaniti basari degil

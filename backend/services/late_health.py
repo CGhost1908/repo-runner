@@ -114,3 +114,17 @@ async def watch(
         f"after {int(budget_s)} more seconds.")
     run["health_timeout"] = True
     return "timeout"
+
+
+class ServiceView(dict):
+    """Fix #606: cok servisli kosuda `watch`in okudugu kosu kaydi. Gunluk yalniz bu servisin satirlaridir, durum asil kosununkidir;
+    `health_timeout` servise yazilir: deneme dongusu bu isareti asil kosuda gorunce kosuyu bitirirdi."""
+
+    def __init__(self, run: dict, own_lines: Callable[[], list]):
+        super().__init__()
+        self._run, self._own_lines = run, own_lines
+
+    def get(self, key, default=None):
+        if key == "logs":
+            return self._own_lines()
+        return self._run.get(key, default) if key == "status" else super().get(key, default)
