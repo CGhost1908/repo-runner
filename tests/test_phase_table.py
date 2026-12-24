@@ -323,3 +323,10 @@ def test_madde_10aw_rules_map_to_their_repos():
 def test_madde_10ax_rule_maps_to_its_repos():
     rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
     assert rules["#363"] == ("5cf82ae", ["Nerimity/nerimity-server", "yshmarov/moneygun"])
+
+
+def test_madde_10bb_rules_map_to_their_repos():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#535"] == ("d8c67a7", ["code4romania/redirectioneaza"])
+    assert rules["#461"] == ("57b9bcd", ["steponeerror/ip-radar"])
+    assert rules["#533"][1] == ["All-Rated-Extreme-Demon-List/aredl-backend-v2"]

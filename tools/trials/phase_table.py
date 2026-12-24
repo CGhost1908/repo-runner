@@ -340,6 +340,16 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#367", "b830e67", ["paoloviviani/Cerea"]),
     # #368 (Madde 10ba, 1e0bb64): yerel uygulamada compose uygulama servisinin TUM `environment` anahtarlari (yalniz baglanti olanlar degil) .env/.env.example/`${X:-v}` degerleriyle verilir; healthysync `RuntimeError: API_TOKEN is required.` (os.environ okur); acik/kendi .env degerleri ve ucuncu taraf anahtar adlari ezilmez/verilmez
     ("#368", "1e0bb64", ["megabyte0x/healthysync"]),
+    # Madde 10bb: yonetici commit'leri #368 sonrasi RULES disindaydi (#369-#522 bu satirlarda eslenmedi); asagidakiler commit govdelerindeki kanit repolariyla eslendi
+    ("#461", "57b9bcd", ["steponeerror/ip-radar"]),  # #461 eki: ip-radar (d93fd1b) arka uc konteynere gecerken #139 temizligi on yuzu de kapatti
+    ("#523", "2ff5f76", ["arumes31/whois"]),  # #523/#524: yerelde uretilmesi soylenen anahtar, yayin kipi sikayeti
+    ("#525", "9f43e87", ["mCaptcha/mCaptcha", "duyet/glossary-rs"]),  # #525-#527: Rust bagimlilik kaynakli derleme hatalari
+    ("#528", "a8016fe", ["rust-ui/ui"]),
+    ("#529", "9ad7b5e", ["rari-build/rari"]),
+    ("#530", "46b60d7", ["green-ecolution/green-ecolution"]),  # #530-#532; #530 eki d7ecc64
+    ("#533", "6fad486", ["All-Rated-Extreme-Demon-List/aredl-backend-v2"]),  # #533/#534
+    # #535 (Madde 10bb): requires-python alt siniri 3.13'un ustundaysa (">=3.15") venv o surumle kurulur; redirectioneaza backend/admin.py builtin frozendict (3.15) -> NameError
+    ("#535", "d8c67a7", ["code4romania/redirectioneaza"]),
 ]
 
 
