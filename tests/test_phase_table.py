@@ -387,3 +387,38 @@ def test_madde_10bd_rules_map_to_their_repos():
     assert rules["#538"] == ("1ce4f89", ["code4romania/redirectioneaza"])
     assert rules["#539"] == ("4c206d0", ["ElixirTeSS/TeSS"])
     assert "#537" not in rules
+
+
+def test_madde_10be_rules_cover_merged_fixes_540_to_595():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    expected = {f"#{n}" for n in (*range(540, 563), *range(570, 582), *range(590, 596))}
+    assert expected <= set(rules), sorted(expected - set(rules))
+    assert not {f"#{n}" for n in range(563, 570)} & set(rules)  # kullanilmamis numara uretilmez
+    assert rules["#578"] == ("048fe6c", ["mCaptcha/mCaptcha", "rust-ui/ui"])
+    assert rules["#580"] == ("133135f", ["Crossmint/crossmint-sdk"])
+    assert rules["#595"][1] == ["davidefiocco/streamlit-fastapi-model-serving", "mason369/AI-RVC"]
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_madde_10bf_rules_include_640_for_daiv():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#640"] == ("3d009b6", ["srtab/daiv"])
+    assert {"#591", "#592", "#593", "#594"} <= set(rules)
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_madde_10bg_rules_include_643_and_620():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#644"][0] == "d3c9b48" and "iloveitaly/python-starter-template" in rules["#644"][1]
+    assert rules["#620"] == ("776b2f0", ["mason369/AI-RVC"])
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_madde_10bh_rules_include_641_to_643_and_645():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#641"] == ("c038bb6", ["srtab/daiv"])
+    assert rules["#642"] == ("5eb787e", ["srtab/daiv"])
+    assert rules["#643"] == ("85bdd52", ["bitmakerla/estela"])
+    assert rules["#645"] == ("aefe59e", ["myccarl/ai-shortVideo-pipeline"])
+    assert rules["#644"][0] == "d3c9b48"
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)

@@ -7,7 +7,7 @@ import warnings
 from pathlib import Path
 from typing import Optional, List
 
-from backend.services import port_guard
+from backend.services import entry_requirements, port_guard
 from backend.services.stack_info import (  # noqa: F401
     PY_PROJECT_FILES, PY_SERVICE_DIRS, REPO_SKIP_DIRS, StackInfo,
     find_python_service_dir, find_requirements, iter_repo_files, read_text_any,
@@ -421,6 +421,7 @@ class LanguageAnalyzeMixin:
 
     def _analyze_python(self, repo_dir: Path, port: int, has_dockerfile: bool, found_markers: List[str]) -> StackInfo:
         info = self._analyze_python_stack(repo_dir, port, has_dockerfile, found_markers)
+        info = entry_requirements.apply(repo_dir, info)  # Fix #620
         return _apply_fixed_port(repo_dir, info, port)
 
     def _analyze_python_stack(self, repo_dir: Path, port: int, has_dockerfile: bool,

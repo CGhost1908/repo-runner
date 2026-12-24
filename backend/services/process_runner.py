@@ -411,6 +411,7 @@ class ProcessRunner:
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        env.setdefault("PYTHONUTF8", "1")  # Fix #591: open()/read_text() Linux'taki gibi UTF-8 okur (Windows cp1252/cp1254)
         env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
         env.setdefault("DOTNET_NOLOGO", "1")
         env.setdefault("DOTNET_ROLL_FORWARD", "LatestMajor")
@@ -516,6 +517,8 @@ class ProcessRunner:
                     if forwarder is not None:
                         forwarder.feed(line)
                     found = https_ports_from_log_line(line)
+                    if found and not host_of:  # Fix #640: yan servisli kosuda yayim pod'dadir; docker'a yalniz https gorulunce sorulur
+                        host_of.update(sidecars.joined_pod_ports(actual_cmd))
                     found = found | {host_of[p] for p in found if p in host_of}
                     if found:
                         self._https_ports.setdefault(run_id, set()).update(found)
@@ -606,11 +609,6 @@ class ProcessRunner:
         urls = [f"http://127.0.0.1:{port}", f"http://localhost:{port}"]
         # Fix #172: uygulama bu portu https olarak bildirdiyse (log satiri) yerel https adresleri de denenir;
         # bildirmeyen projelerde url listesi ve davranis birebir ayni kalir.
-        https_urls = (
-            [f"https://127.0.0.1:{port}", f"https://localhost:{port}"]
-            if run_id and port in self._https_ports.get(run_id, ())
-            else []
-        )
         loop = asyncio.get_running_loop()
         start_time = loop.time()
 
@@ -619,6 +617,7 @@ class ProcessRunner:
 
         first_500: Optional[float] = None  # Fix #131: kesintisiz HTTP 500 serisinin baslangici
         slow_steps = 0  # Fix #230: kac kez ReadTimeout goruldu (baglanti acik, yanit yok)
+        slow_tls_steps = 0  # Fix #641: ayni basamaklar https icin (el sikisma da zaman asimina ugrayabilir)
         last_status: Optional[int] = None
         if run_id:
             self._server_errors.pop(run_id, None)
@@ -647,19 +646,29 @@ class ProcessRunner:
                         break  # ayni anda ikinci adrese istek yigilmaz (tek is parcacikli sunucu)
                     except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError):
                         pass
+                # Fix #642: https bildirimi bekleme SIRASINDA da gelebilir (konteynerde goc bitince); her turda yeniden bakilir
+                https_urls = (
+                    [f"https://127.0.0.1:{port}", f"https://localhost:{port}"]
+                    if run_id and port in self._https_ports.get(run_id, ())
+                    else []
+                )
                 for url in https_urls:
                     # tls_verify_for_host: sertifika dogrulamasi yalniz yerel adreste atlanir (asla uzakta)
                     host = url.split("://", 1)[1].rsplit(":", 1)[0]
                     try:
                         async with httpx.AsyncClient(verify=tls_verify_for_host(host)) as tls_client:
-                            res = await tls_client.get(url, timeout=0.5)
+                            res = await tls_client.get(
+                                url, timeout=self._request_timeout(slow_tls_steps, timeout_seconds, loop.time() - start_time))
                         last_status = res.status_code
                         if 200 <= res.status_code < 500:
                             if run_id and run_id in self._processes:
                                 if self._processes[run_id].poll() is not None:
                                     return False
                             return True
-                    except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError):
+                    except httpx.TimeoutException:
+                        slow_tls_steps = min(slow_tls_steps + 1, len(SLOW_REQUEST_TIMEOUT_STEPS))
+                        break  # ayni sunucuya ikinci adresten istek yigilmaz
+                    except (httpx.ConnectError, httpx.HTTPError):
                         pass
                 if first_500 is not None and loop.time() - first_500 >= SERVER_ERROR_GRACE_S:
                     break

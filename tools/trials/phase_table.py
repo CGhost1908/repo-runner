@@ -427,6 +427,61 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10bd: #537 geri alindi; #538/#539 yeni, #540-#569 baska dalin
     ("#538", "1ce4f89", ["code4romania/redirectioneaza"]),  # X_HOST yan servise cevrilince kardes X_PORT (DATABASE_PORT 5432) verilir; d8c67a7.log:948
     ("#539", "4c206d0", ["ElixirTeSS/TeSS"]),  # git sembolik baglari Windows'ta duz dosya: konteynerde klonlanir; 132ac7d.log:3462
+    # Madde 10be: ana koda alinan #540-#562 (ajan/python), #570-#581 (ajan/node), #590-#594 (yonetici), #595 (ofis); repolar commit govdelerinden
+    ("#540", "fb138eb", ["jolovicdev/shandu", "mituan-ai/PaperBanana-CN", "sting11k/erasedub", "deadjoe/yue2_groove",
+                         "olioDuan/CiteDeck", "kekzl/PromptMill"]),
+    ("#541", "e83c179", ["GiovanniPasq/agentic-rag-for-dummies", "light-and-ray/Minimalistic-Comfy-Wrapper-WebUI",
+                         "machinelearningZH/simply-simplify-language", "roniemartinez/real-time-charts-with-flask",
+                         "vicorio27/cozmo-companion"]),
+    ("#542", "9917eef", ["gramps-project/gramps-web-api", "ikp4success/shopasource", "opendatacube/datacube-ows",
+                         "slatinsky/DiscordChatExporter-frontend"]),
+    ("#543", "b684f59", ["yfge/ai-video-studio", "TruePPM/trueppm", "Monamoxie/metton-app", "bitmakerla/estela",
+                         "davidefiocco/streamlit-fastapi-model-serving"]),
+    ("#544", "57aa677", ["hugotex-dev/HugoTeX", "jetsung/hugo-side"]),
+    ("#545", "cad3a36", ["MrDevAnony/MyIP"]),
+    ("#546", "4859c0f", ["abrahamalen/alen-abraham.github.io"]),
+    ("#547", "3a64bfa", ["srtab/daiv"]),
+    ("#548", "5837067", ["WendellAdriel/laravel-idempotency", "irazasyed/telegram-bot-sdk", "zdanovichnick/dotnet-pilot"]),
+    ("#549", "be55b0d", []), ("#550", "be55b0d", []), ("#551", "be55b0d", []), ("#552", "be55b0d", []),  # #549-#554 tek commit
+    ("#553", "b91c0d2", []),
+    ("#554", "be55b0d", []),
+    ("#555", "794a8c8", ["CaviraOSS/PageLM", "DanielSarmiento04/kairos-rs", "YEDASAVG/Stratum", "ciliverse/cilikube",
+                         "myccarl/ai-shortVideo-pipeline", "roshan-raj/Alumni-Connect", "emonney/QuickApp"]),
+    ("#556", "794a8c8", ["roshan-raj/Alumni-Connect"]),
+    ("#557", "55db3c6", ["therealpan/scout"]),
+    ("#558", "55db3c6", ["therealpan/scout"]),
+    ("#559", "00cbd0d", ["usetrmnl/kuroshiro"]),
+    ("#560", "08b19c1", ["damienbod/AngularWebpackVisualStudio", "MateoCerquetella/agentum"]),
+    ("#561", "08b19c1", ["damienbod/AngularWebpackVisualStudio"]),
+    ("#562", "36bbe91", ["polius/FileSync"]),
+    ("#570", "2203bc3", ["arumes31/whois"]),
+    ("#571", "0ebbfe0", ["vicorio27/cozmo-companion"]),
+    ("#572", "c97a8ba", ["duyet/glossary-rs"]),
+    ("#573", "c4971fa", ["openwaka/openwaka"]),
+    ("#574", "72a488c", ["green-ecolution/green-ecolution"]),
+    ("#575", "72a488c", ["opendatacube/datacube-ows"]),
+    ("#576", "0f148ff", ["gramps-project/gramps-web-api"]),
+    ("#577", "19e0669", ["olioDuan/CiteDeck"]),
+    ("#578", "048fe6c", ["mCaptcha/mCaptcha", "rust-ui/ui"]),
+    ("#579", "64c3f47", ["All-Rated-Extreme-Demon-List/aredl-backend-v2"]),
+    ("#580", "133135f", ["Crossmint/crossmint-sdk"]),
+    ("#581", "17f7382", ["ikp4success/shopasource"]),
+    ("#590", "63cc551", ["sting11k/erasedub", "jolovicdev/shandu"]),
+    ("#591", "62d44e8", ["abrahamalen/alen-abraham.github.io"]),  # PYTHONUTF8=1; b7e428e.log cp1252 UnicodeDecodeError
+    ("#592", "b6b632b", ["ikp4success/shopasource"]),
+    ("#593", "3892ac7", ["jetsung/hugo-side"]),
+    ("#594", "3892ac7", ["abrahamalen/alen-abraham.github.io"]),
+    ("#595", "920b55a", ["davidefiocco/streamlit-fastapi-model-serving", "mason369/AI-RVC"]),  # 63cc551.log:109-122,:403; f341548.log:7,:209
+    # #640 (Madde 10bf): kayit 1640 listens_elsewhere 1106,6 sn; 920b55a.log uygulama https://0.0.0.0:8000 sundu, saglik yalniz http denendi
+    ("#640", "3d009b6", ["srtab/daiv"]),
+    # Madde 10bg: kuru plan denetimi. #620 (776b2f0 govdesi AI-RVC d8c67a7.log:676 onnxruntime); #644: Docker motoru kapsayici beklerken koptu
+    ("#620", "776b2f0", ["mason369/AI-RVC"]),
+    ("#644", "d3c9b48", ["liberusoftware/project-real-estate-laravel-php-filament", "iloveitaly/python-starter-template"]),  # 4dde2e7.log:1567; d90aca7.log:1352
+    # Madde 10bh: RULES disi kalmis son urun commit'leri. #641/#642 daiv (1122,6 -> 378,4 sn); #643 estela d3c9b48.log:378 pkg_resources; #645 ai-shortVideo 85bdd52.log:367-370 daocloud ayna
+    ("#641", "c038bb6", ["srtab/daiv"]),
+    ("#642", "5eb787e", ["srtab/daiv"]),
+    ("#643", "85bdd52", ["bitmakerla/estela"]),
+    ("#645", "aefe59e", ["myccarl/ai-shortVideo-pipeline"]),
 ]
 
 

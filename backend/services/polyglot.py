@@ -2450,6 +2450,24 @@ def _hugo_theme_name(repo_dir: Path, example: Path) -> Optional[str]:
     return next((n for n in safe if n.lower() in hints), safe[0])
 
 
+_HUGO_THEMES_SETTING = re.compile(r"""^\s*["']?themesDir["']?\s*[:=]\s*["']?([^"'\s,#]+)""", re.MULTILINE | re.IGNORECASE)
+
+
+def _hugo_configured_theme_link(example: Path, name: str) -> str:
+    """Fix #593 (jetsung/hugo-side): yapilandirmadaki goreli `themesDir` komuttaki --themesDir'i ezer ve depo klasorunun
+    ustunu gosterir (`../..`); konteynerde orasi `/`dir ve tema yoktur. Tema oraya da baglanir; depo icini gosteriyorsa gerekmez."""
+    for config in _hugo_config_files(example):
+        try:
+            found = _HUGO_THEMES_SETTING.search(config.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+        if found and found.group(1).startswith(".."):
+            target = posixpath.normpath(posixpath.join("/app/exampleSite", found.group(1)))
+            if target == "/":
+                return f" && ([ -e /{name} ] || ln -s /app /{name})"
+    return ""
+
+
 def _hugo_example_plan(repo_dir: Path, port: int, name: Optional[str], note: str, theme_flag: str = "") -> dict:
     """Temanin kendi `exampleSite` sitesi; depo, konteynerde `name` adli tema klasoru olarak baglanir."""
     run = (f"hugo server --source exampleSite --bind 0.0.0.0 --port {port} "
@@ -2459,7 +2477,8 @@ def _hugo_example_plan(repo_dir: Path, port: int, name: Optional[str], note: str
     if name:
         # Yalniz konteyner: /tmp/themes yerel komuta sizmaz (docker_only -> analyze_polyglot yerel yolu atlar)
         plan.update(run=f"{run} --themesDir {_HUGO_THEMES_DIR}{theme_flag}", docker_only=True,
-                    docker_pre=f"mkdir -p {_HUGO_THEMES_DIR} && ln -sfn /app {_HUGO_THEMES_DIR}/{name}")
+                    docker_pre=f"mkdir -p {_HUGO_THEMES_DIR} && ln -sfn /app {_HUGO_THEMES_DIR}/{name}"
+                               f"{_hugo_configured_theme_link(repo_dir / 'exampleSite', name)}")
     return plan
 
 

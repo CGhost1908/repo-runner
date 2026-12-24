@@ -383,13 +383,13 @@ CACHE_PRUNE_EVERY_S = 1200
 CACHE_PRUNE_CMDS = (
     ["npm", "cache", "clean", "--force"],
     ["dotnet", "nuget", "locals", "all", "--clear"],
-    [sys.executable, "-m", "pip", "cache", "purge"],
 )
-SAFE_WHILE_BUSY = ("dotnet", sys.executable)
+SAFE_WHILE_BUSY = ("dotnet",)
 # 'pnpm store prune' 10 GB'lik depoda iki kez 300 sn'yi asti ve kilit birakti; yalniz guncel katmani (v11) gorur,
 # v3/v10 katmanlari hic budanmaz. Bunun yerine bostayken onbellek klasorleri silinir (indirmeyle yeniden olusur).
 CACHE_DIRS = tuple(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / d
-                   for d in ("pnpm/store", "Yarn/Cache")) + ((CACHE_ROOT,) if TRIAL_ROOT != HOME else ())
+                   # pip: uv ortaminda pip modulu yok, `pip cache purge` hic calismiyordu (2026-12-25: 6,3 GB birikti)
+                   for d in ("pnpm/store", "pnpm-cache", "pip/cache", "Yarn/Cache")) + ((CACHE_ROOT,) if TRIAL_ROOT != HOME else ())
 PRUNE_TIMEOUT_S = 300
 
 
@@ -448,6 +448,40 @@ def prune_trial_images() -> None:
     if stale:
         docker("rmi", *stale)
         log(f"{len(stale)} deneme imaji silindi: {', '.join(stale[:8])}{' ...' if len(stale) > 8 else ''}")
+
+
+ROOMY_DISK_GB = 14  # bunun ustunde taban imajlari onbellekte kalir (yeniden indirme pahali)
+DOCKER_CLEAN_TIMEOUT_S = 60
+
+
+def finished_trial_images(rows: list[str], in_use: set[str], repo_dir_name: str, roomy: bool) -> list[str]:
+    """Biten denemeden sonra silinebilecek imajlar: kendi derledigi `rr_<ad>`; yer daraldiysa kullanilmayan tabanlar da.
+    Oteki denemenin derledigi ama henuz baslatmadigi `rr_*` imajina dokunulmaz."""
+    own = "rr_" + re.sub(r"[^a-z0-9]", "", repo_dir_name.lower())[:24]
+    stale = stale_trial_images(rows, in_use)
+    return [i for i in stale if (i.startswith(own) if i.startswith("rr_") else not roomy)]
+
+
+def release_docker_space(repo_dir_name: str) -> None:
+    """Silinen imajin yeri Docker diskinin icinde yeniden kullanilir: disk her 10-15 dakikada bir dolup sifirlanmasin
+    (2026-12-24: 1,5 saatte dort sifirlama, her birinde donguyu durduran bekleme)."""
+    def docker(*args: str) -> str:
+        try:
+            return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=DOCKER_CLEAN_TIMEOUT_S,
+                                  encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, check=False).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    ids = docker("images", "-q").split()
+    if not ids:
+        return
+    rows = docker("image", "inspect", "--format", "{{if .RepoTags}}{{index .RepoTags 0}} {{.Metadata.LastTagTime}}{{end}}",
+                  *sorted(set(ids))).splitlines()
+    in_use = set(docker("ps", "-a", "--format", "{{.Image}}").split())
+    in_use |= {f"{i}:latest" for i in in_use if ":" not in i}
+    if stale := finished_trial_images([r for r in rows if r.strip()], in_use, repo_dir_name, free_disk_gb() >= ROOMY_DISK_GB):
+        docker("rmi", *stale)
+    docker("image", "prune", "-f")
+    docker("builder", "prune", "-f", "--filter", "until=15m")  # suren derlemenin katmanlari yeni oldugu icin kalir
 
 
 def port_owner_pids(port: int) -> set[int]:
@@ -679,6 +713,8 @@ class Loop:
                 self._remove(self.failed_clones.pop(0))
         elif path:
             self._remove(path)
+        if path and rec.get("run_s"):
+            release_docker_space(path.name)
         log(f"{rec['repo']}: {rec.get('verdict')} {rec.get('stage') or ''} {rec.get('class') or ''} "
             f"fw={rec.get('framework')} {rec.get('run_s', rec.get('detect_s'))}s")
 
@@ -735,6 +771,9 @@ class Loop:
         return True
 
     def run_forever(self) -> None:
+        if free_disk_gb() < ROOMY_DISK_GB:  # hic deneme kosmuyor: paket depolari guvenle silinebilir
+            prune_caches()
+            self._may_prune()
         self.backend.start()
         client = httpx.Client(base_url=f"http://127.0.0.1:{API_PORT}/api")
         pool = ThreadPoolExecutor(max_workers=self.workers)

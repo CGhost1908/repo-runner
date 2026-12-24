@@ -525,12 +525,13 @@ async def _start_sidecars_if_needed(
     explicit_env: Optional[dict] = None,
 ) -> list[str]:
     """Bring up compose-declared databases/caches before the app; containerized apps join their network."""
-    from backend.services import companion_sidecar, compose_native_env, dotenv_override, symlink_clone
+    from backend.services import ci_services_sidecar, companion_sidecar, compose_native_env, dotenv_override, symlink_clone
     await asyncio.to_thread(dotenv_override.restore, target_dir, svc_dir)  # Fix #601
     cmd = symlink_clone.rewrite(cmd, target_dir)  # Fix #539: git baglari Windows'ta duz dosya; sinyal yoksa cmd ayni
     infra = sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir)
     if companions:  # Fix #496: the frontend's own backend; a multi-service run already starts it itself
         infra = infra + companion_sidecar.services(svc_dir, target_dir)
+    infra = infra + ci_services_sidecar.for_run(active_runs.get(run_key.split(":", 1)[0]), target_dir, infra)  # Fix #624
     if not infra or not await asyncio.to_thread(env_manager.ensure_docker_daemon, log):
         return cmd
     is_docker_app = bool(cmd) and cmd[0] == "docker"
@@ -1154,7 +1155,7 @@ async def _try_docker_pull_retry(run_id: str, request: RunRequest, target_dir: P
     from backend.services import docker_pull_retry
     return await _rerun_same_command(
         run_id, request, target_dir, svc_work_dir, stack_info, log, docker_pull_retry,
-        "[RETRY] Docker imajı indirilirken ağ bağlantısı kesildi (Fix #409, tek seferlik): aynı komut yeniden deneniyor; "
+        "[RETRY] Docker imajı indirilirken ya da kapsayıcı beklenirken bağlantı kesildi (Fix #409, #644, tek seferlik): aynı komut yeniden deneniyor; "
         "inen katmanlar korunur.")
 
 
@@ -2176,7 +2177,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 if outcome not in ("exited", "exited0", "crashed"):
                     return
                 # Fix #408: uzun derleme zinciri ilk beklemeden sonra da dusebilir; yeniden denemeler burada da gecerli
-                if outcome == "exited" and len(enabled_services) <= 1 and await _retry_after_exit(
+                failed = outcome == "exited" or (  # Fix #592: hata verip 0 koduyla kapanan sunucu (hypercorn)
+                    outcome == "exited0" and late_health.ended_with_exception(active_runs[run_id].get("logs")))
+                if failed and len(enabled_services) <= 1 and await _retry_after_exit(
                         run_id, request, target_dir, svc_work_dir, stack_info, log):
                     return
                 active_runs[run_id]["status"] = StatusEnum.FAILED

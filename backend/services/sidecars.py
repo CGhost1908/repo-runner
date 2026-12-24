@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 import yaml
 
-from backend.services import compose_details
+from backend.services import compose_details, image_mirror
 
 # Fix #291: `pgvector/pgvector:pg16` (a postgres image with the vector extension) matched no INFRA_KEYWORD, so the compose `db`
 # service was never started (Abolfazlrwm/docubot: only redis came up, Django: `failed to resolve host 'db'`). It is a postgres.
@@ -401,7 +401,8 @@ def _load_compose(path: Path, repo_dir: Path) -> dict:
     if not isinstance(services, dict):
         return data if isinstance(data, dict) else {}
     merged = {n: _extended(n, services, path, repo_dir, 0) if isinstance(s, dict) else s for n, s in services.items()}
-    return {**data, "services": merged}
+    from backend.services import compose_companion  # Fix #626: README opens a second compose file together with this one
+    return {**data, "services": {**compose_companion.infra_services(repo_dir, path, merged), **merged}}
 
 
 def _env_map(env) -> dict:
@@ -1256,8 +1257,17 @@ def _start_services(pod: str, started: list[tuple[dict, str]], log: Optional[Cal
         if image is None:  # Fix #496: a companion has no base image to fall back to
             continue
         running.append((svc, name))
-        spec = ["--name", name, "--network", f"container:{pod}", *env_args, *entry, image, *svc["command"]]
-        res = _run_with_files(name, spec, svc["files"], log) if svc.get("files") else _docker(["run", "-d", *spec], timeout=DOCKER_RUN_S)
+
+        def launch(img: str) -> subprocess.CompletedProcess:
+            spec = ["--name", name, "--network", f"container:{pod}", *env_args, *entry, img, *svc["command"]]
+            return _run_with_files(name, spec, svc["files"], log) if svc.get("files") else _docker(["run", "-d", *spec], timeout=DOCKER_RUN_S)
+
+        res = launch(image)
+        if res.returncode != 0 and (hub := image_mirror.official_image(image, res.stderr)):  # Fix #645
+            if log:
+                log(f"[SIDECAR] {svc['name']}: {image} aynadan indirilemedi; resmi Docker Hub imajı ({hub}) deneniyor (Fix #645).")
+            _docker(["rm", "-f", name])
+            res = launch(hub)
         if log:
             log(f"[SIDECAR] {svc['name']} ({svc['image']}) " + ("started" if res.returncode == 0 else f"FAILED: {res.stderr.strip()[:200]}"))
 
@@ -1420,6 +1430,8 @@ def join_pod(cmd: list[str], repo_dir: Path, services: list[dict]) -> list[str]:
     from backend.services import missing_env_retry  # Fix #443: the compose app service's whole environment, lowest priority
     env_args += [a for k, v in missing_env_retry.container_app_env(repo_dir, cmd).items() if k not in given
                  for a in ("-e", f"{k}={v}")]
+    from backend.services import compose_config_mount  # Fix #627: the config folder that environment points into (read-only)
+    env_args += compose_config_mount.args(cmd, repo_dir)
     return out[:2] + ["--network", f"container:{pod_name(repo_dir)}"] + env_args + out[2:]
 
 
@@ -1428,6 +1440,15 @@ def pod_host_ports(pod: str) -> dict[int, int]:
     res = _docker(["port", pod])
     found = re.findall(r"^(\d+)/tcp -> 127\.0\.0\.1:(\d+)\s*$", res.stdout or "", re.M) if res.returncode == 0 else []
     return {int(cont): int(host) for cont, host in found}
+
+
+def joined_pod_ports(cmd: list[str]) -> dict[int, int]:
+    """Fix #640 (srtab/daiv): `docker run --network container:<pod>` komutunun {konteyner portu: ana makine portu} esleri."""
+    if cmd[:2] != ["docker", "run"]:
+        return {}
+    pod = next((cmd[i + 1].removeprefix("container:") for i, tok in enumerate(cmd[:-1])
+                if tok == "--network" and cmd[i + 1].startswith("container:")), None)
+    return pod_host_ports(pod) if pod else {}
 
 
 def published_ports(cmd: list[str]) -> list[tuple[int, int]]:
