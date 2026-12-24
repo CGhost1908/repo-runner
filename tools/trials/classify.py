@@ -16,7 +16,8 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
     ("clone_failed", r"git clone (failed|timeout)|Repository not found|yarım klon"),
     ("docker_unavailable", r"Cannot connect to the Docker daemon|docker daemon is not running"
                            r"|Docker (Desktop )?(çalışmıyor|başlatılamadı)|error during connect.*docker"),
-    ("oom", r"JavaScript heap out of memory|MemoryError|out of memory|Killed\s*$|exit code 137"),
+    ("oom", r"JavaScript heap out of memory|MemoryError|out of memory|Killed\s*$|exit code 137"
+            r"|Application process exited unexpectedly \(Exit code: 137\)"),  # Fix #654: openwaka, rust-ui (e7d2f80)
     ("needs_approval", r"onay gerekiyor|riskli komut"),
     ("missing_script", r"ERR_PNPM_NO_SCRIPT|Missing script:|npm ERR! missing script|error Command \"[\w:-]+\" not found"
                        r"|Command \"[\w:-]+\" not found"),
@@ -46,6 +47,8 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
                             r"|A compatible installed \.NET"),
     ("missing_toolchain", r"is not recognized as an internal or external command|command not found"
                           r"|komutu bulunamadı|not found in PATH|No such file or directory: '(npm|node|go|cargo|java|mvn|dotnet|ruby|bundle|php|composer)'"),
+    # Fix #654: derlenemeyen Rust kaynagi; tur adlari ve kaynak alintilari (`Pool<ConnectionManager>`) db/ortam desenine uyuyordu
+    ("build_failed", r"error: could not compile `"),
     ("db_unreachable", r"ECONNREFUSED [^\n]*:(5432|3306|27017|6379)|could not connect to server|connection to server at"
                        r"|MongooseServerSelectionError|MongoNetworkError|OperationalError|Can't connect to MySQL"
                        r"|Connection refused[^\n]*(postgres|mysql|mongo|redis)|SQLSTATE"
