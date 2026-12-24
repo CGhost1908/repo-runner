@@ -268,6 +268,12 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#331", "47ca79e", ["iloveitaly/python-starter-template"]),
     # #332 (Madde 10af): patch-package kullanan repoda `bun install --backend=copyfile` (or3-chat: sabit bag genel onbellegi bozdu, "Failed to apply patch")
     ("#332", "2954471", ["Saluana/or3-chat"]),
+    # #333 (Madde 10ag): repo yerel yapilandirmasi (compose uygulama env, config*/database.yaml, .env.example) DB kullanici/parola/ad bildiriyorsa yan servis ayni yerel degerlerle kurulur (eagle: root/123456/eagle, Error 1045)
+    ("#333", "94c34a0", ["go-eagle/eagle"]),
+    # #334 (Madde 10ag): csproj npm/yarn/pnpm cagiran MSBuild hedefi (SpaRoot, Exec, Yarn.MSBuild) tasiyorsa dotnet_docker SDK konteynerine surumu bildirilen resmi Node ikilisi eklenir (referee_hub: MSB6006 yarn exited with code 1)
+    ("#334", "78b0d3a", ["iqasport/referee_hub"]),
+    # #335 (Madde 10ag): aws-lc-sys >= 0.37 (cmake kurulu) NASM istemez; #175 bunu konteynere gonderiyordu, yerel yol korunur (Stratum: yerel 304 sn basarili, rust_docker 972 sn cap)
+    ("#335", "590e3b2", ["YEDASAVG/Stratum"]),
 ]
 
 
