@@ -17,6 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple, Optional
 
+from backend.services import php_package
 from backend.services import gradle_library, maven_build, maven_modules, module_env, sibling_build
 from backend.services.detector import StackInfo
 from backend.services.stack_info import REPO_SKIP_DIRS, dockerfile_serves, iter_repo_files, read_text_any
@@ -2691,7 +2692,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             run = " && ".join([*_laravel_prepare(repo_dir), f"php artisan serve --host=0.0.0.0 --port={port}"])  # Fix #239
         else:
             docroot = "public" if (repo_dir / "public").is_dir() else "."
-            run = f"php -S 0.0.0.0:{port} -t {docroot}"
+            run = php_package.workbench_run(repo_dir, port) or f"php -S 0.0.0.0:{port} -t {docroot}"  # Fix #548
         # Fix #147: Windows baglama noktasina arsiv acmak yavas; serveroshq/panel'de laravel/framework'un unzip'i
         # Composer'in 300 sn surec sinirini asti. Sinir 1800 sn'ye cikarilir.
         install = "COMPOSER_PROCESS_TIMEOUT=1800 composer install --no-interaction" if has("composer.json") else None
@@ -3193,8 +3194,9 @@ _PHP_APP_ENTRIES = ("artisan", "public/index.php", "index.php", "public_html/ind
 def _php_library_reason(repo_dir: Path) -> Optional[str]:
     """Fix #257: composer.json'da `type` yok (varsayilan `library`) ve uygulama girisi de yok (artisan, public/index.php,
     kok index.php, web/index.php, bin/console) -> Composer paketi/eklentisi: `php -S` ile servis edilecek bir sey yoktur
-    (jeffersongoncalves/filament-matomo: Filament eklentisi, tests/ + src/ + resources/). `type: project` ya da herhangi
-    bir acik tur yazilmissa, ya da bir giris dosyasi varsa karar degismez."""
+    (jeffersongoncalves/filament-matomo: Filament eklentisi, tests/ + src/ + resources/). `type: project` ya da bir giris
+    dosyasi varsa karar degismez. Fix #548: acikca paket turu yazan depo da pakettir; `composer serve` ile acilan
+    gelistirme uygulamasi (testbench) varsa ise uygulama gibi calisir."""
     f = repo_dir / "composer.json"
     if not f.is_file():
         return None
@@ -3202,10 +3204,13 @@ def _php_library_reason(repo_dir: Path) -> Optional[str]:
         data = json.loads(read_text_any(f))
     except ValueError:
         return None
-    if not isinstance(data, dict) or "type" in data:
+    if not isinstance(data, dict) or any((repo_dir / e).is_file() for e in _PHP_APP_ENTRIES):
         return None
-    if any((repo_dir / e).is_file() for e in _PHP_APP_ENTRIES):
+    if php_package.workbench_run(repo_dir, 0):
         return None
+    if "type" in data:
+        return (f"library: Composer paketi (composer.json type: {data['type']}, açılacak sayfa yok) — Fix #548"
+                if php_package.is_declared_package(repo_dir) else None)
     return "library: Composer paketi (composer.json'da type yok, artisan/public/index.php/index.php giriş noktası yok) — Fix #257"
 
 

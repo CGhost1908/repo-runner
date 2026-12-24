@@ -23,7 +23,7 @@ def test_filament_plugin_shape_is_library(tmp_path):
     assert stack.framework == "library" and stack.run_command is None and not stack.services
 
 
-def test_any_entry_or_explicit_type_keeps_old_behaviour(tmp_path):
+def test_any_entry_or_project_type_keeps_old_behaviour(tmp_path):
     for entry in ("artisan", "public/index.php", "index.php", "web/index.php", "bin/console"):
         d = tmp_path / entry.replace("/", "_")
         _w(d, "composer.json", PLUGIN)
@@ -35,7 +35,7 @@ def test_any_entry_or_explicit_type_keeps_old_behaviour(tmp_path):
     assert polyglot._php_library_reason(d) is None and StackDetector().analyze(d, 8301).framework != "library"
     d = tmp_path / "typed_lib"
     _w(d, "composer.json", {**PLUGIN, "type": "library"})
-    assert polyglot._php_library_reason(d) is None  # acik tur: karar degismez (yalniz type'siz paket)
+    assert "Fix #548" in polyglot._php_library_reason(d)  # acikca `library` yazan paket de kapsam disidir
 
 
 def test_invalid_composer_json_is_not_library(tmp_path):
