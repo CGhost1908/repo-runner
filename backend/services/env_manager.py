@@ -1128,7 +1128,14 @@ class EnvManager:
         if log_cb:
             log_cb(f"Running installation: {' '.join(venv_cmd)}")
 
-        returncode = self._run_pip_cmd(venv_cmd, repo_dir, log_cb, run_id=run_id)
+        pip_output: list[str] = []
+
+        def _tee_pip(line: str) -> None:
+            pip_output.append(line)
+            if log_cb:
+                log_cb(line)
+
+        returncode = self._run_pip_cmd(venv_cmd, repo_dir, _tee_pip, run_id=run_id)
         if returncode == 0:
             self._install_undeclared_imports(repo_dir, python_bin, log_cb, run_id)
             self.ensure_ollama_service(repo_dir, log_cb)
@@ -1142,6 +1149,10 @@ class EnvManager:
         req_match = re.search(r"-r\s+(\S+)", install_command)
         req_file = repo_dir / (req_match.group(1) if req_match else "requirements.txt")
         if req_match and req_file.exists():
+            kept = self._retry_keeping_pins(repo_dir, python_bin, req_match.group(1), extra_pip_packages(tokens),
+                                            "\n".join(pip_output), log_cb, run_id)  # Fix #623
+            if kept is not None:
+                return kept
             if log_cb:
                 log_cb("[WARN] Strict version pin conflict or C-build error detected (e.g. Python 3.13+ wheel mismatch).")
                 log_cb("[RETRY] Retrying installation with flexible package versions (--prefer-binary)...")
@@ -1186,6 +1197,25 @@ class EnvManager:
                 return installed_any
 
         return False
+
+    def _retry_keeping_pins(self, repo_dir: Path, python_bin: Path, req_name: str, extras: list[str], output: str,
+                            log_cb: Optional[Callable[[str], None]], run_id: str) -> Optional[bool]:
+        """Fix #623: yalniz derlenemeyen paketin sabiti gevser (pinned_retry). None -> eski esnek kurulum."""
+        from backend.services import pinned_retry
+
+        def run(cmd: list[str], seen: Callable[[str], None]) -> int:
+            def tee(line: str) -> None:
+                seen(line)
+                if log_cb:
+                    log_cb(line)
+            return self._run_pip_cmd(cmd, repo_dir, tee, run_id=run_id)
+
+        kept = pinned_retry.install(python_bin, repo_dir, req_name, extras, output, run,
+                                    log_cb or (lambda _line: None), is_os_bound_requirement)
+        if kept:
+            self._install_undeclared_imports(repo_dir, python_bin, log_cb, run_id)
+            self.ensure_ollama_service(repo_dir, log_cb)
+        return kept
 
     def _install_pre_requirements(self, repo_dir: Path, python_bin: Path, install_command: str,
                                   log_cb: Optional[Callable[[str], None]], run_id: str) -> None:
