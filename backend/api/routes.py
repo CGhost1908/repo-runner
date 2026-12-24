@@ -1151,6 +1151,16 @@ async def _try_next_nudge_retry(run_id: str, request: RunRequest, target_dir: Pa
         "uyarı yukarıda duruyor, yükseltme çalıştırılmıyor.")
 
 
+async def _try_spawn_shim_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                stack_info, log) -> bool:
+    """Fix #652: Windows'ta kabuksuz `spawn pnpm ENOENT` -> ayni komut yerelde, node yonlendirmesiyle (spawn_shim_retry)."""
+    from backend.services import spawn_shim_retry
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, spawn_shim_retry,
+        "[RETRY] Betik paket yöneticisini kabuksuz çağırıyor ve Windows onu bulamıyor (Fix #652, tek seferlik): "
+        "aynı komut yerelde yönlendirmeyle yeniden deneniyor; kurulum tekrarlanmıyor.")
+
+
 async def _try_docker_pull_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                  stack_info, log) -> bool:
     """Fix #409: imaj indirmesi gecici ag hatasiyla kesildi -> ayni komut bir kez (docker_pull_retry.plan_retry)."""
@@ -1167,6 +1177,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
 
     Fix #408: hem ilk saglik beklemesinde hem de gec (arka plan izlemesi) cikista ayni zincir kullanilir."""
     attempts = (
+        _try_spawn_shim_retry,  # Fix #652: kabuksuz spawn('pnpm'); kurulum hazir, konteynerden once yerelde
         _try_container_retry,  # Fix #225+: Windows imzasi -> resmi Linux imaji
         _try_repo_env_file_retry,  # Fix #441: eksik adi tasiyan repo env dosyasinin/compose servisinin degerleriyle
         _try_missing_env_retry,  # Fix #466: depodaki ornek degerle
