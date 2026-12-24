@@ -55,7 +55,19 @@ def web_ui_script(repo_dir: Path, port: int, info: StackInfo) -> Optional[StackI
     return found if len(words) > 1 and words[1] in UI_COMMANDS else None
 
 
-RULES = (_console_server,)
+def _python_entry(repo_dir: Path, port: int, info: StackInfo) -> Optional[StackInfo]:
+    from backend.services.python_entry import python_entry
+    service = next((s for s in info.services or [] if s.get("role") == "backend"), {})
+    if info.framework not in _PYTHON_FRAMEWORKS or service.get("working_dir", ".") != ".":
+        return None
+    found = python_entry(repo_dir, port, info.framework == "gradio")
+    if not found:
+        return None
+    note = f"Fix #541: sunucuyu açan betik {found.path} (depodaki başlatma satırı ya da tek aday)"
+    return with_python_command(info, port, found.command, None, note, found.framework, found.path)
+
+
+RULES = (_console_server, _python_entry)
 
 
 def apply(repo_dir: Path, port: int, info: StackInfo) -> StackInfo:

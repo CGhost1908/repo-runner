@@ -496,7 +496,9 @@ class LanguageAnalyzeMixin:
         # Detect Flask
         is_flask = "flask" in req_content or "flask" in entry_content
         if is_flask:
+            # Fix #541: application.py, WSGI barindiricilarinin (AWS EB) beklenen adi (real-time-charts-with-flask)
             flask_entry = self._find_entrypoint(repo_dir, ["app.py", "main.py", "wsgi.py", "run.py"])
+            flask_entry = flask_entry or ("application.py" if (repo_dir / "application.py").is_file() else None)
             if flask_entry is None and _has_python_cli_scripts(repo_dir):
                 if _FIX75_NOTE not in found_markers:
                     found_markers.append(_FIX75_NOTE)
