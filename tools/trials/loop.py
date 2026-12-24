@@ -60,7 +60,8 @@ RUN_HARD_CAP_S = max(float(RUN_TIMEOUT_S), CONTAINER_HEALTH_TIMEOUT_S)
 CONTAINER_START_MARKER = "$ docker run"
 # Urunun kurulum icin sure siniri yoktur; dongu siniri da ilerleyen bir kurulumu kesmemeli ve uzun kurulum uygulamanin
 # acilma suresinden yememeli (2026-12-24: torch'un acilmasi 676-764 sn surdu, uygulamaya 100 sn kaldi).
-LAUNCH_MARKER = "--> Step 4: Launching"
+# Cok servisli kosu satira servisi de yazar: "--> Step 4 [BACKEND :8308]: Launching" (TruePPM/trueppm 903 sn'de haksiz kesildi)
+LAUNCH_MARKER = re.compile(r"\s*--> Step 4(?: \[[^\]]*\])?: Launching")
 INSTALL_HARD_CAP_S = 1800.0  # yalniz durum "installing" iken ve gunluk ilerlerken
 LAUNCH_BUDGET_S = 600.0  # baslatma satirindan itibaren uygulamaya en az bu kadar sure
 POLL_S = 3
@@ -129,7 +130,7 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
         n = len(logs)
         if n > last_len:
             now = clock() - t0
-            if any(isinstance(x, str) and x.lstrip().startswith(LAUNCH_MARKER) for x in logs[last_len:]):
+            if any(isinstance(x, str) and LAUNCH_MARKER.match(x) for x in logs[last_len:]):
                 launch_cap = now + launch_budget
                 if launch_cap > deadline:
                     deadline, extended = launch_cap, True
