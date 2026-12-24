@@ -117,3 +117,10 @@ async def test_silent_maven_goal_is_still_building(last_line):
 async def test_started_maven_app_and_own_info_lines_do_not_extend(events):
     w = World(events)
     assert not await w.wait() and w.t <= 903
+
+
+def test_dioxus_compile_counter_is_build_progress_fix670():
+    from backend.services import build_progress as bp
+    assert bp._BUILD_LINE.match("862.16s  INFO Compiled [114/396]: utf_types")
+    assert bp._BUILD_LINE.match("493.81s  INFO Compiled [  1/396]: unicode_ident")
+    assert not bp._BUILD_LINE.match("870.02s  INFO Serving your app: ui!")
