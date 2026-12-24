@@ -217,6 +217,9 @@ RUST_LOCAL_EXIT_RETRY_KEY = "rust_local_exit_retry"
 _CARGO_RAN = re.compile(r"^\s*Running `")
 _CARGO_EXIT = re.compile(r"process didn't exit successfully")
 _BACKTRACE_NOTE = re.compile(r"note: run with `RUST_BACKTRACE=")  # her panikte yazilir, eksik girdi degil
+# Fix #356: a browser/wasm-only package (Dioxus, Yew, Leptos client) started as a native binary panics with this exact
+# message. It is deterministic: the container is the same non-wasm target, so the Fix #342 retry only burns minutes.
+_WASM_ONLY_PANIC = re.compile(r"cannot call wasm-bindgen imported functions on non-wasm targets", re.IGNORECASE)
 _RUST_EXIT_NEEDS_INPUT = re.compile(
     r"not found|no such file|does not exist|connection refused|database|api[_ -]?key|token|secret|password|"
     r"credential|environment variable|missing|access denied|permission denied|address already in use|"
@@ -234,6 +237,8 @@ def rust_local_exit_signature(lines) -> bool:
     if idx < 0:
         return False
     tail = items[idx + 1:]
+    if any(_WASM_ONLY_PANIC.search(x) for x in tail):
+        return False
     return any(_CARGO_EXIT.search(x) for x in tail) and not any(
         _RUST_EXIT_NEEDS_INPUT.search(x) for x in tail
         if not _CARGO_EXIT.search(x) and not _BACKTRACE_NOTE.search(x) and "[ERROR]" not in x)
