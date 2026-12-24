@@ -162,6 +162,12 @@ def compose_variables(repo_dir: Path) -> dict[str, str]:
     out: dict[str, str] = compose_env_file_values(repo_dir)  # Fix #352: lowest priority
     for name in _VAR_FILES:
         out.update({k: v for k, v in read_dotenv(repo_dir / name).items() if v != ""})
+    nested = _nested_compose(repo_dir)
+    if nested:  # Fix #358: templates next to the compose file in deploy/; an empty *PASSWORD stays empty (sidecar is trust-auth)
+        for name in _VAR_FILES:
+            for k, v in read_dotenv(nested.parent / name).items():
+                if v != "" or (_SECRET_NAME.search(k) and "PASS" in k.upper()):
+                    out.setdefault(k, v)
     return _expand_nested(out)
 
 
@@ -246,31 +252,48 @@ DEV_COMPOSE_DIRS = ("deploy", "docker", "deployment")
 _DEV_DB_KEYWORDS = ("postgres", "mysql", "mariadb", "redis")
 
 
-def dev_compose(repo_dir: Path) -> Optional[Path]:
-    """The single, unambiguous non-root dev compose file defining a postgres/mysql/redis service, else None."""
-    if any((repo_dir / f).exists() for f in COMPOSE_FILES):
-        return None
-    found = []
-    for d in DEV_COMPOSE_DIRS:
-        folder = repo_dir / d
-        if folder.is_dir():
-            found += [f for f in folder.iterdir()
-                      if f.is_file() and f.suffix.lower() in (".yml", ".yaml") and "dev" in f.name.lower()]
-    if len(found) != 1:
-        return None
+def _defines_db(path: Path) -> bool:
     try:
-        data = yaml.safe_load(found[0].read_text(encoding="utf-8", errors="ignore")) or {}
-    except yaml.YAMLError:
-        return None
+        data = yaml.safe_load(path.read_text(encoding="utf-8", errors="ignore")) or {}
+    except (yaml.YAMLError, OSError):
+        return False
     services = data.get("services") if isinstance(data, dict) else None
     if not isinstance(services, dict):
-        return None
+        return False
     for svc in services.values():
         if isinstance(svc, dict) and isinstance(svc.get("image"), str):
             base = _image_base(svc["image"])
             if any(k in base for k in _DEV_DB_KEYWORDS) and _is_infra_image(base):
-                return found[0]
-    return None
+                return True
+    return False
+
+
+def dev_compose(repo_dir: Path) -> Optional[Path]:
+    """The single, unambiguous non-root dev compose file defining a postgres/mysql/redis service, else None.
+
+    Fix #358: when that finds nothing (rim-platform/rim-server: `deploy/compose.dev.yml` is only a build overlay with no
+    database; the postgres service is in the base `deploy/compose.yml`), exactly ONE base compose file (a COMPOSE_FILES
+    name) in the same conventional directories that defines a database is used instead. Zero or several -> None."""
+    if any((repo_dir / f).exists() for f in COMPOSE_FILES):
+        return None
+    found, base = [], []
+    for d in DEV_COMPOSE_DIRS:
+        folder = repo_dir / d
+        if folder.is_dir():
+            yamls = [f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in (".yml", ".yaml")]
+            found += [f for f in yamls if "dev" in f.name.lower()]
+            base += [f for f in yamls if f.name in COMPOSE_FILES]
+    if len(found) == 1 and _defines_db(found[0]):
+        return found[0]
+    db_base = [f for f in base if _defines_db(f)]
+    return db_base[0] if len(db_base) == 1 else None
+
+
+def _nested_compose(repo_dir: Path) -> Optional[Path]:
+    """Fix #358: the non-root BASE compose file (a COMPOSE_FILES name) dev_compose() picked when the root has none, else
+    None. A Fix #282 `*dev*` file is not returned, so those repos behave exactly as before."""
+    found = dev_compose(repo_dir)
+    return found if found is not None and found.name in COMPOSE_FILES else None
 
 
 def _compose_services(repo_dir: Path) -> list[tuple[str, dict, str]]:
@@ -967,6 +990,8 @@ _CONN_KEY = re.compile(
 def compose_app_env(repo_dir: Path) -> dict[str, str]:
     """Connection env of the compose app services (first definition of a key wins); {} when there is none."""
     compose = next((repo_dir / f for f in COMPOSE_FILES if (repo_dir / f).exists()), None)
+    nested = None if compose else _nested_compose(repo_dir)  # Fix #358
+    compose = compose or nested
     if not compose:
         return {}
     try:
@@ -979,7 +1004,12 @@ def compose_app_env(repo_dir: Path) -> dict[str, str]:
     variables = compose_variables(repo_dir)
     out: dict[str, str] = {}
     for svc in services.values():
-        if not isinstance(svc, dict) or "build" not in svc or is_test_only_profile(svc):  # Fix #271
+        if not isinstance(svc, dict) or is_test_only_profile(svc):  # Fix #271
+            continue
+        if nested:  # Fix #358: a base file keeps `build:` in an overlay; any non-infra image service is the app
+            if not isinstance(svc.get("image"), str) or _is_infra_image(_image_base(svc["image"])):
+                continue
+        elif "build" not in svc:
             continue
         env = svc.get("environment") or {}
         if isinstance(env, list):
