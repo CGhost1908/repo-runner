@@ -1263,9 +1263,9 @@ def _start_services(pod: str, started: list[tuple[dict, str]], log: Optional[Cal
             return _run_with_files(name, spec, svc["files"], log) if svc.get("files") else _docker(["run", "-d", *spec], timeout=DOCKER_RUN_S)
 
         res = launch(image)
-        if res.returncode != 0 and (hub := image_mirror.official_image(image, res.stderr)):  # Fix #644
+        if res.returncode != 0 and (hub := image_mirror.official_image(image, res.stderr)):  # Fix #645
             if log:
-                log(f"[SIDECAR] {svc['name']}: {image} aynadan indirilemedi; resmi Docker Hub imajı ({hub}) deneniyor (Fix #644).")
+                log(f"[SIDECAR] {svc['name']}: {image} aynadan indirilemedi; resmi Docker Hub imajı ({hub}) deneniyor (Fix #645).")
             _docker(["rm", "-f", name])
             res = launch(hub)
         if log:

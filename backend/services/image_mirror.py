@@ -1,4 +1,4 @@
-"""Fix #644: compose'un andigi Docker Hub aynasi yanit vermezse yan servisin resmi imaji Docker Hub'dan alinir.
+"""Fix #645: compose'un andigi Docker Hub aynasi yanit vermezse yan servisin resmi imaji Docker Hub'dan alinir.
 
 Kanit (myccarl/ai-shortVideo-pipeline 85bdd52): `docker.m.daocloud.io/library/postgres:16-alpine ... failed to resolve
 reference`; ayni imaj 606dd25'te aynadan inmisti. `library/` Docker Hub'in resmi imaj ad alanidir.

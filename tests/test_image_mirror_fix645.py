@@ -1,4 +1,4 @@
-"""Fix #644: myccarl/ai-shortVideo-pipeline (85bdd52) aynadaki postgres/redis imaji indirilemedi, uygulama db'ye ulasamadi."""
+"""Fix #645: myccarl/ai-shortVideo-pipeline (85bdd52) aynadaki postgres/redis imaji indirilemedi, uygulama db'ye ulasamadi."""
 import subprocess
 
 import pytest
@@ -38,4 +38,4 @@ def test_sidecar_falls_back_once(monkeypatch, mirror_works):
     sidecars._start_services("rr_pod_x", [(svc, "rr_pod_x_postgres")], lines.append)
     images = [next(t for t in c if "postgres:16" in t) for c in calls if c[0] == "run"]
     assert images == ([_MIRROR] if mirror_works else [_MIRROR, "postgres:16-alpine"])
-    assert any("Fix #644" in x for x in lines) is not mirror_works and any("started" in x for x in lines)
+    assert any("Fix #645" in x for x in lines) is not mirror_works and any("started" in x for x in lines)
