@@ -622,6 +622,7 @@ class ProcessRunner:
 
         first_500: Optional[float] = None  # Fix #131: kesintisiz HTTP 500 serisinin baslangici
         slow_steps = 0  # Fix #230: kac kez ReadTimeout goruldu (baglanti acik, yanit yok)
+        slow_tls_steps = 0  # Fix #641: ayni basamaklar https icin (el sikisma da zaman asimina ugrayabilir)
         last_status: Optional[int] = None
         if run_id:
             self._server_errors.pop(run_id, None)
@@ -655,14 +656,18 @@ class ProcessRunner:
                     host = url.split("://", 1)[1].rsplit(":", 1)[0]
                     try:
                         async with httpx.AsyncClient(verify=tls_verify_for_host(host)) as tls_client:
-                            res = await tls_client.get(url, timeout=0.5)
+                            res = await tls_client.get(
+                                url, timeout=self._request_timeout(slow_tls_steps, timeout_seconds, loop.time() - start_time))
                         last_status = res.status_code
                         if 200 <= res.status_code < 500:
                             if run_id and run_id in self._processes:
                                 if self._processes[run_id].poll() is not None:
                                     return False
                             return True
-                    except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError):
+                    except httpx.TimeoutException:
+                        slow_tls_steps = min(slow_tls_steps + 1, len(SLOW_REQUEST_TIMEOUT_STEPS))
+                        break  # ayni sunucuya ikinci adresten istek yigilmaz
+                    except (httpx.ConnectError, httpx.HTTPError):
                         pass
                 if first_500 is not None and loop.time() - first_500 >= SERVER_ERROR_GRACE_S:
                     break
