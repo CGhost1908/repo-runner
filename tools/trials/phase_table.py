@@ -282,6 +282,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#338", "c42fee6", ["licyk/qwen-tts-webui"]),
     # #339 (Madde 10aj): Vite build.outDir arka uc paketindeki StaticFiles/Jinja2Templates klasorunu gosteriyorsa on yuz ayri servis olmaz; bir kez derlenir, yalniz arka uc calisir (codex-lb: 503 Frontend assets are missing)
     ("#339", "2465ee8", ["Soju06/codex-lb"]),
+    # #340 (Madde 10ak): [tool.poetry] var ama kurulabilir paket dizini yoksa `pip install .` yerine yalniz bagimliliklar kurulur (poetry install --no-root esdegeri; generative-manim: ModuleOrPackageNotFoundError)
+    ("#340", "5a056e8", ["marcelo-earth/generative-manim"]),
+    # #341 (Madde 10ak): Windows'ta pip derlemesi sistem basligini bulamazsa (MSVC C1083) ayni komut python imajinda bir kez denenir; apt paketleri yalniz deponun packages.txt'sinden (StatementSensei: poppler-document.h)
+    ("#341", "fe745fd", ["benjamin-awd/StatementSensei"]),
 ]
 
 
