@@ -572,6 +572,8 @@ def infra_services(repo_dir: Path) -> list[dict]:
     out.extend(undefined_host_sidecar.services(repo_dir, out))
     from backend.services import go_getenv_sidecar  # Fix #492: giris yalniz os.Getenv("DB_HOST") ... ile okunuyor, deger yok
     out.extend(go_getenv_sidecar.services(repo_dir, out))
+    from backend.services import django_mysql_sidecar  # Fix #647: Django MySQL ayarlari ortamdan okunuyor, sablon yer tutucu veriyor
+    out.extend(django_mysql_sidecar.services(repo_dir, out))
     if not out and not env_loopback_sidecar.has_compose(repo_dir):  # Fix #428: compose'suz .NET Aspire deposu
         from backend.services import aspire_apphost
         out.extend(aspire_apphost.services(repo_dir))
