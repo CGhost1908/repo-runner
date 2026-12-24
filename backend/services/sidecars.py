@@ -1173,6 +1173,10 @@ def join_pod(cmd: list[str], repo_dir: Path, services: list[dict]) -> list[str]:
     given |= {a.split("=", 1)[0] for i, a in enumerate(env_args) if i and env_args[i - 1] == "-e"}
     env_args += [a for s in services for k, v in (s.get("app_env") or {}).items() if k not in given  # Fix #252
                  for a in ("-e", f"{k}={v}")]
+    given |= {a.split("=", 1)[0] for i, a in enumerate(env_args) if i and env_args[i - 1] == "-e"}
+    from backend.services import missing_env_retry  # Fix #443: the compose app service's whole environment, lowest priority
+    env_args += [a for k, v in missing_env_retry.container_app_env(repo_dir, cmd).items() if k not in given
+                 for a in ("-e", f"{k}={v}")]
     return out[:2] + ["--network", f"container:{pod_name(repo_dir)}"] + env_args + out[2:]
 
 

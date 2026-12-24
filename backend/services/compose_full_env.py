@@ -3,6 +3,7 @@
 `sidecars.compose_app_env` yalniz baglanti gorunumlu anahtarlari verir (Fix #237); bu modul ayni dosyalari okuyup
 butun anahtarlari dondurur. Yalniz repo icindeki dosyalar okunur; cozulemeyen `${DEGER}` atlanir, hicbir sey uydurulmaz.
 """
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -56,6 +57,34 @@ def _is_app(svc, base: Path) -> bool:
     if image and sidecars._is_infra_image(sidecars._image_base(image)):
         return False
     return "build" in svc
+
+
+def _repo_mounts(svc: dict) -> list[str]:
+    """Compose'un repo kokunu bagladigi kapsayici klasorleri (`.:/data` -> `/data`)."""
+    out = []
+    for vol in svc.get("volumes") or []:
+        src, dst = (vol.get("source"), vol.get("target")) if isinstance(vol, dict) else (str(vol).split(":") + [""])[:2]
+        if src in (".", "./") and isinstance(dst, str) and dst.startswith("/") and dst != "/":
+            out.append(dst.rstrip("/"))
+    return out
+
+
+def main_app_env(repo_dir: Path, workdir: str) -> dict[str, str]:
+    """Fix #443: port acan (yoksa ilk) uygulama servisinin butun ortami; repo baglama yolu bizim klasorumuze cevrilir.
+
+    OregonDigital/OD2: `FEDORA_URL` yalniz `dev` servisinin `environment`'inda (active-fedora: `undefined method 'sub' for nil`);
+    ElixirTeSS/TeSS: `DB_USER` yalniz `env_file: .env` icinde, uygulama dotenv kullanmiyor (`role "tess_user" does not exist`)."""
+    path = next((repo_dir / f for f in sidecars.COMPOSE_FILES if (repo_dir / f).exists()), None) or sidecars.dev_compose(repo_dir)
+    envs = app_services_env(repo_dir, path) if path else {}
+    if not envs:
+        return {}
+    services = _load(path)
+    name = next((n for n in envs if services[n].get("ports")), next(iter(envs)))
+    out = envs[name]
+    for mount in _repo_mounts(services[name]):
+        if mount != workdir:
+            out = {k: re.sub(rf"^{re.escape(mount)}(?=/|$)", workdir, v) for k, v in out.items()}
+    return out
 
 
 def app_services_env(repo_dir: Path, compose: Optional[Path] = None) -> dict[str, dict[str, str]]:

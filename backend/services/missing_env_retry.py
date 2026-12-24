@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Optional
 
 from backend.services import sidecars
-from backend.services.compose_full_env import app_services_env
+from backend.services.compose_full_env import app_services_env, main_app_env
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 
 RETRY_KEY = "missing_env_retry"      # simdiye kadar eksik denen adlar
@@ -44,6 +44,7 @@ _VARIANT = re.compile(r"^\.env\.([\w-]+)\.(?:dist|example|sample|template)$")
 _LOCAL_FILES = (".env.local", ".env.development", ".env.dev", ".env.docker")
 _NEVER = frozenset({"PATH", "HOME", "PWD", "SHELL", "USER", "TEMP", "TMP", "LD_PRELOAD", "LD_LIBRARY_PATH", "NODE_OPTIONS",
                     "PYTHONPATH", "RUBYOPT", "RUSTFLAGS", "NODE_ENV", "RAILS_ENV", "RACK_ENV", "MIX_ENV", "APP_ENV", "CI", "PORT"})
+_MODE_KEY = re.compile(r"(?:^|_)(?:ENV|ENVIRONMENT)$")
 _BIND_NAMES = frozenset({"HOST", "ADDR", "ADDRESS", "SERVER_HOST", "APP_HOST", "API_HOST", "HTTP_HOST", "SERVER_ADDR",
                          "HTTP_ADDR", "SERVER_ADDRESS", "HTTP_ADDRESS"})
 _PORT_NAMES = frozenset({"SERVER_PORT", "APP_PORT", "API_PORT", "HTTP_PORT", "WEB_PORT"})
@@ -98,8 +99,17 @@ def _search_dirs(lines, repo_dir: Path, svc_dir: Path) -> list[Path]:
     return list(dict.fromkeys([*_source_dirs(lines, repo_dir), svc_dir, repo_dir, *children]))
 
 
+def container_app_env(repo_dir: Path, cmd: list[str]) -> dict[str, str]:
+    """Fix #443: `docker run` ile kosan uygulamaya compose servisinin verecegi ortam (kip/sistem anahtarlari haric)."""
+    pub = _PUBLISH.search(" ".join(cmd))
+    workdir = next((b for a, b in zip(cmd, cmd[1:]) if a == "-w"), "/app")
+    values = _clean(main_app_env(repo_dir, workdir), "")
+    return bind_to_port(values, int(pub.group(2)), container=True) if pub else values
+
+
 def _clean(values: dict[str, str], key: str) -> dict[str, str]:
-    return {k: v for k, v in values.items() if v != "" and "${" not in v and (k == key or k not in _NEVER)}
+    return {k: v for k, v in values.items() if v != "" and "${" not in v and (
+        k == key or not (k in _NEVER or (_MODE_KEY.search(k) and v.lower() in ("production", "prod", "test"))))}
 
 
 def values_for(key: str, lines, repo_dir: Path, svc_dir: Path) -> tuple[dict[str, str], str]:
