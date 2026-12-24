@@ -250,6 +250,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     # #323 (Madde 10aa): cok servisli kosuda arka uc cikti/dinlemediyse yalniz on yuz dev sunucusunun (ya da HMR portunun) yaniti basari degil; sinif backend_exited (olcum duzeltmesi)
     ("#323", "57fd447", ["exa-studio/ApiVault", "steponeerror/ip-radar", "Soju06/codex-lb", "ithtelab/workbuddy-manager",
                          "megabyte0x/healthysync", "activist-org/activist"]),
+    # #324 (Madde 10ab): `.nvmrc`/`.node-version` yerel Node'dan yeni olsa da package.json engines.node bir ARALIK (>=, >, <) ve yerel ana surum onu kesin karsiliyorsa #224 konteynere gecirmez (AMC-WebUI: .nvmrc 26, engines ">=24 <27", yerel 24 -> gereksiz node:26 konteyneri, 980 sn yanit yok)
+    ("#324", "21fc9fc", ["yeahhe365/AMC-WebUI"]),
 ]
 
 
