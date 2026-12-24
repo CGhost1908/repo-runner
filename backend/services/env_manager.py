@@ -759,6 +759,7 @@ class EnvManager:
         run_id: str = ""
     ) -> int:
         env = os.environ.copy()
+        env.setdefault("PYTHONUTF8", "1")  # Fix #591: kurulum/derleme betikleri ve setup.py dosyalari UTF-8 okunur
         env["PYTHONUNBUFFERED"] = "1"
         env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
         env["DOTNET_NOLOGO"] = "1"

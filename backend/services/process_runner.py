@@ -411,6 +411,7 @@ class ProcessRunner:
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        env.setdefault("PYTHONUTF8", "1")  # Fix #591: open()/read_text() Linux'taki gibi UTF-8 okur (Windows cp1252/cp1254)
         env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
         env.setdefault("DOTNET_NOLOGO", "1")
         env.setdefault("DOTNET_ROLL_FORWARD", "LatestMajor")
