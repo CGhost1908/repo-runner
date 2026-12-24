@@ -350,10 +350,11 @@ def _ws_json(pkg: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _ws_entry_paths(data: dict) -> list[str]:
-    """Fix #160: main/module ve exports icindeki import/default/require (alt yol anahtarlari dahil) dosya yollari."""
+def _ws_entry_paths(data: dict, include_main: bool = True) -> list[str]:
+    """Fix #160: main/module ve exports icindeki import/default/require (alt yol anahtarlari dahil) dosya yollari.
+    `include_main=False` (Fix #344): yalniz exports yollari."""
     out: list[str] = []
-    for key in ("main", "module"):
+    for key in ("main", "module") if include_main else ():
         if isinstance(data.get(key), str) and data[key].strip():
             out.append(data[key].strip())
 
@@ -411,7 +412,11 @@ def _ws_needs_build(pkg: Path, source_conditions: frozenset = frozenset()) -> Op
     scripts = data.get("scripts") if isinstance(data.get("scripts"), dict) else {}
     root = pkg.parent.resolve()
     missing = False
-    for rel in _ws_entry_paths(data):
+    # Fix #344: `exports` varsa paketi cozen o'dur (vite/node `main`/`module`'a bakmaz); tum exports hedefleri kaynak
+    # olmayan dosyalarsa ve biri diskte yoksa, `module: src/...` gibi bir kaynak alani derleme ihtiyacini gizlemez.
+    exp = _ws_entry_paths(data, include_main=False)
+    exports_built = bool(exp) and not any(r.lower().endswith(_SOURCE_EXT) for r in exp)
+    for rel in (exp if exports_built else _ws_entry_paths(data)):
         rel = rel[2:] if rel.startswith("./") else rel
         if not _SAFE_REL_PATH.match(rel) or ".." in rel.split("/"):
             return None
