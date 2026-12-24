@@ -537,6 +537,24 @@ async def _try_container_retry(run_id: str, request: RunRequest, target_dir: Pat
     return True
 
 
+async def _service_container_retry(run_id: str, request: RunRequest, target_dir: Path, svc: ServiceConfig,
+                                   lines: list[str], log) -> Optional[ServiceConfig]:
+    """Fix #461: cok servisli kosuda Windows'a ozgu imzayla dusen TEK servisin konteynerde kosacak hali; yoksa None.
+    Yalniz plan yapar: hicbir servisi durdurmaz ya da baslatmaz, riskli komut kapisi burada da gecerlidir."""
+    from backend.services import windows_container
+    run = active_runs[run_id]
+    if run.get("status") == StatusEnum.STOPPED:
+        return None
+    plan = await asyncio.to_thread(windows_container.plan_service_retry, run, lines, svc.model_dump(), target_dir)
+    if plan is None or command_risk.gate([plan[0]["run_command"]], request.approved_risky):
+        return None
+    out, sig = plan
+    log(f"[RETRY] [{svc.role.upper()}] Windows imzasi ({sig.family}, Fix {sig.fix}): yalniz bu servis ayni komutla resmi "
+        "Linux imajinda bir kez yeniden deneniyor; oteki servisler calismaya devam ediyor.")
+    return svc.model_copy(update={"framework": out["framework"], "install_command": None,
+                                  "run_command": out["run_command"]})
+
+
 async def _try_hugo_version_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                   stack_info, log) -> bool:
     """Fix #251: `is not compatible with this Hugo version: Min X` imzasiyla dusen Hugo konteynerini X surumune uyan
@@ -1326,7 +1344,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             active_runs[run_id]["services"] = [s.model_dump() for s in enabled_services]
             active_runs[run_id]["status"] = StatusEnum.INSTALLING
 
-            for svc in enabled_services:
+            for idx, svc in enumerate(enabled_services):
                 if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
                     return
                 svc_dir = recipes.safe_service_dir(target_dir, svc.working_dir) or target_dir
@@ -1339,10 +1357,16 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     if first_tok in ("pip", "python"):
                         await asyncio.to_thread(env_manager.create_venv, svc_dir, log, run_id)
                     log(f"[{svc.role.upper()}] $ {svc.install_command}")
+                    log_start = len(active_runs[run_id]["logs"])
                     ok = await asyncio.to_thread(
                         env_manager.install_dependencies, svc_dir, svc.install_command, log, run_id
                     )
                     if not ok:
+                        moved = await _service_container_retry(  # Fix #461
+                            run_id, request, target_dir, svc, active_runs[run_id]["logs"][log_start:], log)
+                        if moved is not None:
+                            enabled_services[idx] = moved
+                            continue
                         log(f"[ERROR] Dependency installation failed for {svc.name} ({svc.role.upper()})!")
                         # Fix #84: single environmental hint (disk -> OOM) + FAILED record, as in single-service
                         from backend.services.oom_classify import pick_install_hint
@@ -1368,7 +1392,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             active_runs[run_id]["status"] = StatusEnum.RUNNING
             spawned_procs = []
 
-            for idx, svc in enumerate(enabled_services):
+            async def _launch_service(idx: int, svc: ServiceConfig) -> tuple:
                 svc_dir = recipes.safe_service_dir(target_dir, svc.working_dir) or target_dir
                 if not svc_dir.exists():
                     svc_dir = target_dir
@@ -1397,15 +1421,29 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     log_cb=lambda m, pfx=prefix: log(f"{pfx}{m}"),
                     extra_env=svc_extra_env
                 )
-                spawned_procs.append((svc, proc, proc_key))
+                return svc, proc, proc_key
+
+            for idx, svc in enumerate(enabled_services):
+                spawned_procs.append(await _launch_service(idx, svc))
 
             log("--> Performing multi-service port health checks...")
             any_healthy = False
             all_healthy = True
             svc_health: list[tuple] = []
-            for svc, proc, proc_key in spawned_procs:
+            for idx, (svc, proc, proc_key) in enumerate(spawned_procs):
                 hc_timeout = max(_health_timeout(svc.framework), _health_timeout(stack_info.framework))
                 h, live_port = await _health_with_port_discovery(svc.port, proc_key, hc_timeout, log)
+                if not h or live_port != svc.port:  # baska port: uygulama degil, dev sunucusunun HMR ucu olabilir
+                    prefix = f"[{svc.role.upper()} :{svc.port}] "
+                    own = [ln[len(prefix):] for ln in active_runs[run_id]["logs"] if ln.startswith(prefix)]
+                    moved = await _service_container_retry(run_id, request, target_dir, svc, own, log)
+                    if moved is not None:  # Fix #461: yalniz bu servisin sureci durur, otekiler calisir
+                        await asyncio.to_thread(process_runner.stop, proc_key, False)
+                        active_runs[run_id].pop("app_error", None)
+                        svc = enabled_services[idx] = moved
+                        _, proc, proc_key = await _launch_service(idx, svc)
+                        h, live_port = await _health_with_port_discovery(
+                            svc.port, proc_key, _health_timeout(svc.framework), log)
                 svc_health.append((svc, h))
                 if h:
                     svc.port = live_port
@@ -1414,6 +1452,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 else:
                     all_healthy = False
                     log(f"[ERROR] {svc.name} ({svc.role.upper()}) failed to respond on port :{svc.port}.")
+            active_runs[run_id]["services"] = [s.model_dump() for s in enabled_services]
 
             if _backend_down_behind_frontend([(s.role, h) for s, h in svc_health]):
                 # Fix #323: arka uc cikti ya da hic dinlemedi; yalniz on yuz dev sunucusunun (ya da HMR portunun) yaniti basari degil

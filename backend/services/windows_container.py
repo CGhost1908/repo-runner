@@ -262,3 +262,18 @@ def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> tuple[dict, Signa
         return None
     run[RETRY_KEY] = sig.family
     return out, sig
+
+
+SERVICE_RETRY_KEY = "service_container_retry"
+
+
+def plan_service_retry(run: dict, lines, svc: dict, repo_dir: Path) -> tuple[dict, Signature] | None:
+    """Fix #461: cok servisli kosuda YALNIZ bu servis icin `plan_retry`; ust sinir servis basina 1. `lines` yalniz bu
+    servisin satirlaridir (baska servisin imzasi bunu konteynere tasimaz). Oteki servislerin kaydina dokunulmaz."""
+    done = run.get(SERVICE_RETRY_KEY, {})
+    if svc["id"] in done:
+        return None
+    plan = plan_retry({}, lines, svc, repo_dir)
+    if plan is not None:
+        run[SERVICE_RETRY_KEY] = {**done, svc["id"]: plan[1].family}
+    return plan

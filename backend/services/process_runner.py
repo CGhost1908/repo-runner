@@ -507,15 +507,17 @@ class ProcessRunner:
 
         return process
 
-    def stop(self, run_id: str) -> bool:
-        keys_to_stop = [
-            k for k in list(self._processes.keys())
-            if k == run_id or k.startswith(f"{run_id}:")
-        ]
+    def stop(self, run_id: str, children: bool = True) -> bool:
+        """`children=False` (Fix #461): yalniz bu anahtar durur; ilk servisin anahtari kosunun kendi kimligi oldugundan
+        normal durdurma `<kosu>:<servis>` anahtarli oteki servisleri de kapatir."""
+        def mine(key: str) -> bool:
+            return key == run_id or (children and key.startswith(f"{run_id}:"))
+
+        keys_to_stop = [k for k in list(self._processes.keys()) if mine(k)]
         # Fix #102: surec kaydi olmayan (sidecar-only) anahtarlarin konteynerleri de temizlenir
         container_keys = [
             k for k in list(self._containers.keys())
-            if (k == run_id or k.startswith(f"{run_id}:")) and k not in keys_to_stop
+            if mine(k) and k not in keys_to_stop
         ]
         if not keys_to_stop and not container_keys:
             return False
