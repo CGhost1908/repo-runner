@@ -401,7 +401,8 @@ def _load_compose(path: Path, repo_dir: Path) -> dict:
     if not isinstance(services, dict):
         return data if isinstance(data, dict) else {}
     merged = {n: _extended(n, services, path, repo_dir, 0) if isinstance(s, dict) else s for n, s in services.items()}
-    return {**data, "services": merged}
+    from backend.services import compose_companion  # Fix #626: README opens a second compose file together with this one
+    return {**data, "services": {**compose_companion.infra_services(repo_dir, path, merged), **merged}}
 
 
 def _env_map(env) -> dict:
