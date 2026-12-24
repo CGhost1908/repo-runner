@@ -529,7 +529,7 @@ async def _start_sidecars_if_needed(
     """Bring up compose-declared databases/caches before the app; containerized apps join their network.
 
     `pod`/`others` (Fix #607): the run's shared pod and its other services that may need it."""
-    from backend.services import ci_services_sidecar, companion_sidecar, compose_published_app, dotenv_override, symlink_clone
+    from backend.services import ci_services_sidecar, companion_sidecar, compose_published_app, dotenv_override, script_compose, symlink_clone
     if pod is not None and pod.names:
         return await _use_shared_pod(cmd, run_key, svc_dir, target_dir, log, explicit_env, pod)
     await asyncio.to_thread(dotenv_override.restore, target_dir, svc_dir)  # Fix #601
@@ -543,6 +543,7 @@ async def _start_sidecars_if_needed(
     # Fix #624; cok servisli kosuda (Fix #600) deneme kaydi servise aittir
     recorded = retry_run if retry_run is not None else active_runs.get(run_key.split(":", 1)[0])
     infra = infra + ci_services_sidecar.for_run(recorded, target_dir, infra)
+    infra = script_compose.without_owned(infra, cmd, svc_dir, target_dir, log)  # Fix #660
     if not infra or not await asyncio.to_thread(env_manager.ensure_docker_daemon, log):
         return cmd
     is_docker_app = bool(cmd) and cmd[0] == "docker"
