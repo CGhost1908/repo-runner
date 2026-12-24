@@ -863,6 +863,37 @@ async def _try_ruby_ffi_retry(run_id: str, request: RunRequest, target_dir: Path
     return True
 
 
+async def _try_missing_env_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                 stack_info, log) -> bool:
+    """Fix #441: uygulama eksik ortam degiskeni bildirip cikti; degeri repodaki env dosyasinda/compose'ta varsa o
+    dosyanin degerleri surece verilip yeniden denenir (missing_env_retry.plan_retry, en cok MAX_TRIES)."""
+    from backend.services import missing_env_retry
+    try:
+        wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
+    except ValueError:
+        return False
+    svc = {"framework": stack_info.framework, "install_command": stack_info.install_command,
+           "run_command": stack_info.run_command, "port": request.port, "working_dir": wd}
+    run = active_runs[run_id]
+    plan = await asyncio.to_thread(missing_env_retry.plan_retry, run, run.get("logs", []), svc, target_dir, svc_work_dir,
+                                   tuple(request.env_vars or {}))
+    if plan is None:
+        return False
+    out, name, source = plan
+    if command_risk.gate([out["run_command"]], request.approved_risky):
+        return False
+    log(f"[RETRY] Uygulama {name} ortam değişkenini bulamadı (Fix #441): değerler repodaki {source} kaynağından sürece "
+        "verilip yeniden deneniyor.")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
+                                        framework=out["framework"], working_dir=wd, install_command=None,
+                                        run_command=out["run_command"], port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 async def _try_next_nudge_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                 stack_info, log) -> bool:
     """Fix #256: Next CLI'nin tek seferlik yukseltme onerisiyle (`Retry the same command`) duran komut AYNEN bir kez
@@ -1567,6 +1598,10 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 repo_url=request.repo_url
             )
             return
+        if active_runs[run_id].get("missing_env_values"):  # Fix #441 (degerler gunluge yazilmaz)
+            from backend.services import missing_env_retry
+            infra = sidecars.infra_services(svc_work_dir) or sidecars.infra_services(target_dir)
+            cmd, svc_extra_env = missing_env_retry.apply(active_runs[run_id], cmd, svc_extra_env, infra, request.port)
         pre_sidecar_cmd = cmd
         cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log)
         await _django_makemigrations_step(stack_info.run_command, pre_sidecar_cmd, cmd, svc_work_dir, target_dir,
@@ -1625,6 +1660,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             if len(enabled_services) <= 1 and await _try_hugo_version_retry(
                     run_id, request, target_dir, svc_work_dir, stack_info, log):
                 return  # Fix #251: Hugo surum yeniden denemesi sonucu o cagrida yazildi
+            if len(enabled_services) <= 1 and await _try_missing_env_retry(
+                    run_id, request, target_dir, svc_work_dir, stack_info, log):
+                return  # Fix #441: eksik ortam degiskeni repodaki kaynaktan verilip yeniden denendi, sonuc o cagrida yazildi
             if len(enabled_services) <= 1 and await _try_go_runtime_retry(
                     run_id, request, target_dir, svc_work_dir, stack_info, log):
                 return  # Fix #283/#284: Go calisma zamani imzasi sonrasi golang:1.X ile tek yeniden deneme
