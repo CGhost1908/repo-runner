@@ -24,7 +24,7 @@ def test_libclang_installed_before_build(tmp_path, monkeypatch, crate):
     _project(tmp_path, f'[[package]]\nname = "{crate}"\nversion = "0.72.1"\n')
     info = _analyze(tmp_path, monkeypatch)
     assert "apt-get install -y --no-install-recommends libclang-dev" in info.run_command
-    assert info.run_command.index("libclang-dev") < info.run_command.index("cargo build")
+    assert info.run_command.index("libclang-dev") < info.run_command.index("cargo run")
     assert polyglot.RUST_LIBCLANG_NOTE in info.detected_files
 
 

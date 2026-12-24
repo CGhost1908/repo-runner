@@ -17,7 +17,7 @@ def test_workspace_build_targets_run_package(tmp_path, monkeypatch):
     (tmp_path / "lib" / "Cargo.toml").write_text(LIB, encoding="utf-8")
     (tmp_path / "lib" / "src" / "lib.rs").write_text("", encoding="utf-8")
     info = polyglot.analyze_polyglot(tmp_path, 9000, [], [])
-    assert "cargo build -p srv --bin srv && cargo run -p srv --bin srv" in info.run_command
+    assert "cargo run -p srv --bin srv" in info.run_command and "cargo build" not in info.run_command
 
 
 def test_single_crate_build_unchanged(tmp_path, monkeypatch):
@@ -26,4 +26,4 @@ def test_single_crate_build_unchanged(tmp_path, monkeypatch):
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
     info = polyglot.analyze_polyglot(tmp_path, 9000, [], [])
-    assert "cargo build && cargo run" in info.run_command
+    assert "cargo run" in info.run_command and "cargo build" not in info.run_command
