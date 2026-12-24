@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services.node_pm import posix_script_env, resolve_node_cmd, with_corepack_shims
-from backend.services import loopback_forward, native_tools, port_guard, sidecars, streamlit_health
+from backend.services import loopback_forward, native_loopback, native_tools, port_guard, sidecars, streamlit_health
 
 logger = logging.getLogger(__name__)
 
@@ -444,14 +444,20 @@ class ProcessRunner:
 
         # Strip leading KEY=VALUE env assignments (e.g. PORT=3000 npm start)
         actual_cmd = list(cmd)
+        assigned: set[str] = set()
         while actual_cmd and "=" in actual_cmd[0] and not actual_cmd[0].startswith("-"):
             k, v = actual_cmd.pop(0).split("=", 1)
             if k.isidentifier():
                 env[k] = sidecars.remap_env({k: v}, moved).get(k, v)  # onek, yukaridaki port duzeltmesini ezmesin
+                assigned.add(k)
             else:
                 actual_cmd.insert(0, f"{k}={v}")
                 break
 
+        actual_cmd, env, local_only = native_loopback.bind_locally(actual_cmd, env, assigned)
+        if local_only and log_cb:
+            log_cb(f"[INFO] Uygulama yalnız bu bilgisayara açılıyor (127.0.0.1, Fix #590); "
+                   f"ağa açmak için {native_loopback.ALLOW_ENV}=1.")
         actual_cmd = resolve_node_cmd(actual_cmd)
         env.setdefault("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
         # Fix #148: create-react-app ve benzerleri dev sunucusu acilinca tarayici sekmesi acar (mamgad/DVBLab,
