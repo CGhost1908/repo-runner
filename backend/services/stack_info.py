@@ -79,7 +79,8 @@ def _is_purpose_requirements(d: Path, name: str) -> bool:
     parts = [p for p in re.split(r"[-_.\s]+", name.lower().removesuffix(".txt")) if p]
     if not parts or not (set(parts[1:]) & _PURPOSE_QUALIFIERS):
         return False
-    return any((d / f).is_file() for f in _PROJECT_DEP_FILES)
+    # Fix #549: baska ekosistemin deposunda da `requirements-docs.txt` uygulama bagimliligi degildir (AliRizaAynaci/gorl)
+    return any((d / f).is_file() for f in (*_PROJECT_DEP_FILES, *_OTHER_ECOSYSTEM_MARKERS))
 
 
 def find_requirements(d: Path) -> Optional[str]:

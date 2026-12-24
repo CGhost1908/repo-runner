@@ -7,5 +7,7 @@ OUT_OF_SCOPE_REASONS: dict[str, str] = {
     "browser_extension": "Kapsam dışı (browser_extension): tarayıcı eklentisi, yerel HTTP sunucusu olarak çalıştırılamaz.",
     "desktop": "Kapsam dışı (desktop): masaüstü uygulaması, web portu üzerinden çalıştırılamaz.",
     "native": "Kapsam dışı (native): C/C++ programı veya kütüphanesi, web sunucusu yok.",
+    "system_service": "Kapsam dışı (system_service): ana makineye root yetkisiyle kurulan Linux sistem hizmeti (systemd).",
+    "kubernetes": "Kapsam dışı (kubernetes): yalnız bir Kubernetes kümesine kurulabiliyor.",
     "no_web_entry": "Web uygulaması bulunamadı: sunucu giriş noktası ya da index.html yok.",
 }

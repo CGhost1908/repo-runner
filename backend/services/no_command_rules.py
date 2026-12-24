@@ -111,4 +111,8 @@ RULES = (_console_server, _python_entry, _own_dockerfile, _subdir_apps, _makefil
 def apply(repo_dir: Path, port: int, info: StackInfo) -> StackInfo:
     if has_command(info) or info.framework in OUT_OF_SCOPE_REASONS:
         return info
-    return next((found for rule in RULES if (found := rule(repo_dir, port, info))), info)
+    found = next((r for rule in RULES if (r := rule(repo_dir, port, info))), None)
+    if found:
+        return found
+    from backend.services.scope_rules import out_of_scope
+    return out_of_scope(repo_dir, info) or info

@@ -849,6 +849,11 @@ class LanguageAnalyzeMixin:
                 "Aspire AppHost bulundu (dashboard + Docker ister, doğrudan web projesi çalıştırılıyor)"
             )
 
+        # Fix #549: urun NuGet araci (PackAsTool), web projesi yalniz samples/ altinda (dotnet-pilot) -> ornek uygulama degil
+        shipped = [p for p in non_test_projs if not p["is_sample"]]
+        if len(shipped) < len(non_test_projs) and any("<packastool>true" in p["content_lower"] for p in shipped):
+            non_test_projs = [{**p, "is_cli": p["is_cli"] or "<packastool>true" in p["content_lower"]} for p in shipped]
+
         if (
             non_test_projs
             and not any(p["is_web_host"] or p["is_blazor_wasm"] or p["has_ui"] for p in non_test_projs)
