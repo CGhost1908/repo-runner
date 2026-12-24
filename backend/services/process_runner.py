@@ -393,7 +393,11 @@ class ProcessRunner:
         # (extra_env ve cwd/.env icinde eski porta isaret eden girdiler; surec env'i .env dosyasindan once okunur).
         moved = sidecars.port_overrides(self._containers.get(run_id, []))
         if moved:
-            env.update(sidecars.remap_env({**sidecars.read_dotenv(Path(cwd) / ".env"), **(extra_env or {})}, moved))
+            declared = {**sidecars.read_dotenv(Path(cwd) / ".env"), **(extra_env or {})}
+            env.update(sidecars.remap_env(declared, moved))
+            # Fix #345: ayar dosyasi portu `os.getenv("X", "5432")` gibi ESKI port varsayilaniyla okuyorsa (env/.env'de
+            # bildirilmemisse) o degisken yeni porta baglanir.
+            env.update(sidecars.getenv_port_env(Path(cwd), moved, exclude=set(declared) | set(env)))
             if cmd and Path(str(cmd[0])).stem.lower() == "dotnet":  # Fix #325: appsettings ConnectionStrings -> env override
                 env.update(sidecars.dotnet_connection_env(Path(cwd), moved))
 

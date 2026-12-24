@@ -751,6 +751,58 @@ def dotnet_connection_env(root: Path, moved: dict[int, int]) -> dict[str, str]:
     return out
 
 
+_ENV_PORT_RES = (
+    # Python: os.getenv("X", "5432") / os.environ.get("X", 5432) / env("X", default=5432) / config("X", "5432")
+    re.compile(r"""\b(?:getenv|environ\.get|env|config)\(\s*['"]([A-Z][A-Z0-9_]*)['"]\s*,\s*(?:default\s*=\s*)?['"]?(\d{2,5})['"]?\s*[,)]"""),
+    # Node: process.env.X || 5432 / process.env.X ?? "5432"
+    re.compile(r"""\bprocess\.env\.([A-Z][A-Z0-9_]*)\s*(?:\|\||\?\?)\s*['"]?(\d{2,5})['"]?"""),
+    # Ruby: ENV.fetch("X", 5432)
+    re.compile(r"""\bENV\.fetch\(\s*['"]([A-Z][A-Z0-9_]*)['"]\s*,\s*['"]?(\d{2,5})['"]?\s*\)"""),
+)
+_ENV_PORT_EXTS = {".py", ".js", ".mjs", ".cjs", ".ts", ".rb"}
+_ENV_PORT_SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "env", "vendor", "dist", "build", "site-packages",
+                       "test", "tests", "spec", "docs", "migrations", "__pycache__"}
+
+
+def getenv_port_env(root: Path, moved: dict[int, int], exclude: Optional[set[str]] = None) -> dict[str, str]:
+    """Fix #345: a native app whose settings read the sidecar port from the environment with the OLD port as default
+    (`os.getenv("DATABASE_PORT", "5432")`, `process.env.DB_PORT || 5432`, `ENV.fetch("DB_PORT", 5432)`) kept dialing
+    the old port once the sidecar's host port moved (openstax-cms: pod published :52060, Django dialed :5432). Every
+    such variable whose default is a moved port is returned as env with the new port; repo files stay unchanged.
+    Variables in `exclude` (already set by the repo's .env / the runner) are left alone. Source files (.py/.js/.ts/.rb)
+    are scanned at <=4 levels below root, skipping vendored/test/build dirs; unreadable or huge files are ignored."""
+    out: dict[str, str] = {}
+    if not moved:
+        return out
+    skip = exclude or set()
+    stack = [(Path(root), 0)]
+    seen = 0
+    while stack and seen < 600:
+        cur, depth = stack.pop()
+        try:
+            entries = sorted(cur.iterdir())
+        except OSError:
+            continue
+        for e in entries:
+            if e.is_dir():
+                if depth < 4 and e.name.lower() not in _ENV_PORT_SKIP_DIRS and not e.name.startswith("."):
+                    stack.append((e, depth + 1))
+            elif e.suffix.lower() in _ENV_PORT_EXTS:
+                seen += 1
+                try:
+                    if e.stat().st_size > 200_000:
+                        continue
+                    text = e.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                for rx in _ENV_PORT_RES:
+                    for m in rx.finditer(text):
+                        name, default = m.group(1), int(m.group(2))
+                        if default in moved and name not in skip:
+                            out.setdefault(name, str(moved[default]))
+    return out
+
+
 def read_dotenv(path: Path) -> dict[str, str]:
     """Plain KEY=VALUE lines of a .env file (no interpolation); unreadable file -> {}."""
     out: dict[str, str] = {}
