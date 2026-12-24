@@ -253,6 +253,43 @@ DEV_COMPOSE_DIRS = ("deploy", "docker", "deployment")
 _DEV_DB_KEYWORDS = ("postgres", "mysql", "mariadb", "redis")
 
 
+# Fix #442: (a) root compose files named per variant (`compose.mysql.yml` + `compose.tidb.yml`) and (b) a database service that
+# is only `build:` (its Dockerfile is `FROM mariadb:latest` plus tweaks) were both invisible, so the app had no database
+# (katayama8000/axum-ddd-rust). (a) counts only when the root has no standard compose file and exactly ONE variant defines a
+# database; (b) the Dockerfile's final FROM image is used when it is an infra image (repo tweaks on top are not applied).
+_VARIANT_COMPOSE = re.compile(r"^(?:docker-)?compose[.-]([\w-]+)\.ya?ml$")
+_VARIANT_SKIP = re.compile(r"(?:^|[-_.])(?:test|tests|ci|e2e|prod|production|staging)(?:[-_.]|$)")
+_FROM_LINE = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)", re.IGNORECASE | re.MULTILINE)
+
+
+def service_image(svc: dict, base: Path) -> Optional[str]:
+    """The service's `image:`; for a `build:`-only service the final FROM of its Dockerfile when that is an infra image."""
+    if isinstance(svc.get("image"), str):
+        return svc["image"]
+    build = svc.get("build")
+    context = build.get("context", ".") if isinstance(build, dict) else build
+    dockerfile = build.get("dockerfile", "Dockerfile") if isinstance(build, dict) else "Dockerfile"
+    if not isinstance(context, str) or not isinstance(dockerfile, str):
+        return None
+    try:
+        path = (base / context / dockerfile).resolve()
+        path.relative_to(base.resolve())
+        found = _FROM_LINE.findall(path.read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return None
+    return found[-1] if found and "$" not in found[-1] and _is_infra_image(_image_base(found[-1])) else None
+
+
+def _variant_compose(repo_dir: Path) -> Optional[Path]:
+    try:
+        names = sorted(p.name for p in repo_dir.iterdir() if p.is_file())
+    except OSError:
+        return None
+    hits = [repo_dir / n for n in names if (m := _VARIANT_COMPOSE.match(n)) and not _VARIANT_SKIP.search(m.group(1).lower())]
+    hits = [p for p in hits if _defines_db(p)]
+    return hits[0] if len(hits) == 1 else None
+
+
 def _defines_db(path: Path) -> bool:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8", errors="ignore")) or {}
@@ -262,8 +299,9 @@ def _defines_db(path: Path) -> bool:
     if not isinstance(services, dict):
         return False
     for svc in services.values():
-        if isinstance(svc, dict) and isinstance(svc.get("image"), str):
-            base = _image_base(svc["image"])
+        image = service_image(svc, path.parent) if isinstance(svc, dict) else None
+        if image:
+            base = _image_base(image)
             if any(k in base for k in _DEV_DB_KEYWORDS) and _is_infra_image(base):
                 return True
     return False
@@ -277,6 +315,8 @@ def dev_compose(repo_dir: Path) -> Optional[Path]:
     name) in the same conventional directories that defines a database is used instead. Zero or several -> None."""
     if any((repo_dir / f).exists() for f in COMPOSE_FILES):
         return None
+    if variant := _variant_compose(repo_dir):  # Fix #442
+        return variant
     found, base = [], []
     for d in DEV_COMPOSE_DIRS:
         folder = repo_dir / d
@@ -310,9 +350,10 @@ def _compose_services(repo_dir: Path) -> list[tuple[str, dict, str]]:
     if not isinstance(services, dict):
         return []
     return [
-        (str(name), svc, _image_base(svc["image"]))
+        (str(name), {**svc, "image": image}, _image_base(image))
         for name, svc in services.items()
-        if isinstance(svc, dict) and isinstance(svc.get("image"), str) and not is_test_only_profile(svc)  # Fix #271
+        if isinstance(svc, dict) and not is_test_only_profile(svc)  # Fix #271
+        and (image := service_image(svc, compose.parent))  # Fix #442
     ]
 
 

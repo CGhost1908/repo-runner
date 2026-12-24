@@ -49,24 +49,25 @@ def _env_file_paths(svc: dict, base: Path, root: Path) -> list[Path]:
     return out
 
 
-def _is_app(svc) -> bool:
+def _is_app(svc, base: Path) -> bool:
     if not isinstance(svc, dict) or sidecars.is_test_only_profile(svc):
         return False
-    image = svc.get("image")
-    if isinstance(image, str) and sidecars._is_infra_image(sidecars._image_base(image)):
+    image = sidecars.service_image(svc, base)
+    if image and sidecars._is_infra_image(sidecars._image_base(image)):
         return False
     return "build" in svc
 
 
 def app_services_env(repo_dir: Path, compose: Optional[Path] = None) -> dict[str, dict[str, str]]:
     """{servis adi: {ANAHTAR: deger}} - repodan derlenen servisler; `environment`, `env_file`'i ezer (compose kurali)."""
-    path = compose or next((repo_dir / f for f in sidecars.COMPOSE_FILES if (repo_dir / f).exists()), None)
+    path = compose or next((repo_dir / f for f in sidecars.COMPOSE_FILES if (repo_dir / f).exists()),
+                           None) or sidecars.dev_compose(repo_dir)
     if path is None:
         return {}
     variables, root = sidecars.compose_variables(repo_dir), repo_dir.resolve()
     out: dict[str, dict[str, str]] = {}
     for name, svc in _load(path).items():
-        if not _is_app(svc):
+        if not _is_app(svc, path.parent):
             continue
         env: dict[str, str] = {}
         for f in _env_file_paths(svc, path.parent, root):
