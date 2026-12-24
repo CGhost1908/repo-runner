@@ -14,7 +14,7 @@ fi
 '''
 URL = "distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.16/apache-maven-3.9.16-bin.zip\n"
 SHA = "distributionSha256Sum=" + "5a" * 32 + "\n"
-POM = "<project><build><plugins><plugin><artifactId>exec-maven-plugin</artifactId></plugin></plugins></build></project>"
+POM = "<project><build><plugins><plugin><artifactId>exec-maven-plugin</artifactId><configuration><mainClass>a.B</mainClass></configuration></plugin></plugins></build></project>"
 
 
 def _repo(root, props, mvnw=MVNW):

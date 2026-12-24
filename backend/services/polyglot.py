@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from backend.services import maven_build
+from backend.services import maven_build, maven_modules
 from backend.services.detector import StackInfo
 from backend.services.stack_info import REPO_SKIP_DIRS, dockerfile_serves, iter_repo_files, read_text_any
 
@@ -2550,6 +2550,18 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
                     note="Go modül öncesi (dep) → go.mod üretilecek", readme_note=readme_note, **_health(extra))
     if has("pom.xml"):
         mvn = "./mvnw" if has("mvnw") else "mvn"
+        module = maven_modules.select_module(repo_dir)
+        if module:  # Fix #421: toplayici kok pom; yalniz secilen modul ve bagimliliklari derlenir
+            profile = maven_modules.local_profile(repo_dir / module)
+            extras = maven_build.with_unzip(repo_dir, _java_node_extras(repo_dir))
+            note = maven_modules.module_note(module, profile)
+            # `install` yalniz konteynerin gecici ~/.m2'sine yazsin: Docker varken yerel mvn kullanilmaz
+            return dict(framework="java_maven", tool="mvn", image=_java_image(repo_dir, "maven"),
+                        install=f"{mvn} -q -DskipTests -pl {module} -am install",
+                        run=f"{mvn} -q -pl {module} {maven_modules.run_goal(repo_dir)} -Dspring-boot.run.arguments=--server.port={port}"
+                            + (f" -Dspring-boot.run.profiles={profile}" if profile else ""),
+                        docker_only=bool(shutil.which("docker")), **_spring_headless_extras(repo_dir / module),
+                        **{**extras, "note": " | ".join(x for x in (note, extras.get("note")) if x)})
         spring = "spring-boot" in read("pom.xml")
         run = f"{mvn} -q spring-boot:run -Dspring-boot.run.arguments=--server.port={port}" if spring \
             else f"{mvn} -q exec:java"
@@ -3135,10 +3147,10 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         return None
 
     # Fix #240: EXPOSE'suz, sunucu komutsuz Dockerfile (yalniz test/derleme asamalari) kutuphane kararini engellemez
-    if plan and plan["framework"] in ("go", "rust", "ruby_rack", "ruby_rails", "java_gradle", "php") and not dockerfile_serves(repo_dir):
+    if plan and plan["framework"] in ("go", "rust", "ruby_rack", "ruby_rails", "java_gradle", "java_maven", "php") and not dockerfile_serves(repo_dir):
         lib_reason = {"go": _go_library_reason, "rust": _rust_library_reason,
                       "ruby_rack": _ruby_gem_library_reason, "ruby_rails": _ruby_gem_library_reason,
-                      "java_gradle": _gradle_library_reason, "php": _php_library_reason}[plan["framework"]](repo_dir)
+                      "java_gradle": _gradle_library_reason, "java_maven": maven_modules.library_reason, "php": _php_library_reason}[plan["framework"]](repo_dir)
         if lib_reason:
             return StackInfo(
                 framework="library", is_standard=True, install_command=None, run_command=None,
