@@ -441,6 +441,42 @@ def _prepare_python_cmd_and_env(
     return cmd, svc_extra_env
 
 
+async def _django_makemigrations_step(raw_cmd: str, cmd_before: list[str], cmd_after: list[str], svc_dir: Path,
+                                      target_dir: Path, entrypoint: Optional[str], extra_env: dict[str, str],
+                                      approved_risky, log: Callable[[str], None]) -> None:
+    """Fix #357: repo that declares `manage.py makemigrations` but does not commit migrations -> `makemigations --noinput` +
+    `migrate --noinput` once before runserver. Only when a Runner-owned sidecar database was just started (it added the
+    `KEY=value` prefix to the command), so a real or remote database is never migrated. A failure only logs a warning."""
+    from backend.services import django_makemigrations
+    if len(cmd_after) <= len(cmd_before):
+        return
+    steps = await asyncio.to_thread(django_makemigrations.plan, raw_cmd, target_dir, svc_dir)
+    if not steps or command_risk.gate(steps, approved_risky):
+        return
+    env = {**os.environ, **extra_env}
+    for tok in cmd_after:
+        m = re.match(r"([A-Za-z_]\w*)=(.*)$", tok)
+        if not m:
+            break
+        env[m.group(1)] = m.group(2)
+    log("[MIGRATE] Repo `makemigrations` çalıştırıyor ama göç dosyalarını tutmuyor (Fix #357): sunucudan önce "
+        "`makemigrations --noinput` ve `migrate --noinput` yan servis veritabanında bir kez çalışıyor.")
+    for step in steps:
+        cmd, step_env = _prepare_python_cmd_and_env(step, svc_dir, target_dir, entrypoint, {})
+        try:
+            done = await asyncio.to_thread(
+                subprocess.run, cmd, cwd=str(svc_dir), env={**env, **step_env}, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log(f"[WARNING] {step.split()[2]} çalıştırılamadı: {exc}")
+            return
+        for line in ((done.stdout or "") + (done.stderr or "")).splitlines()[-8:]:
+            log(f"[migrate] {line}")
+        if done.returncode != 0:
+            log(f"[WARNING] {step.split()[2]} başarısız (çıkış {done.returncode}); sunucu yine de başlatılıyor.")
+            return
+
+
 async def _start_sidecars_if_needed(
     cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None]
 ) -> list[str]:
@@ -1273,7 +1309,10 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 if cmd and cmd[0] == "docker":
                     await asyncio.to_thread(env_manager.ensure_docker_daemon, log)
                 if idx == 0:
+                    pre_sidecar_cmd = cmd
                     cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log)
+                    await _django_makemigrations_step(svc.run_command, pre_sidecar_cmd, cmd, svc_dir, target_dir,
+                                                      stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
 
                 proc = process_runner.start(
                     proc_key,
@@ -1449,7 +1488,10 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 repo_url=request.repo_url
             )
             return
+        pre_sidecar_cmd = cmd
         cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log)
+        await _django_makemigrations_step(stack_info.run_command, pre_sidecar_cmd, cmd, svc_work_dir, target_dir,
+                                          stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
         proc = process_runner.start(
             run_id,
             cmd,
