@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, early_verdict, env_placeholders, late_health, named_env_retry, service_links, service_retry, shared_pod
+from backend.services import build_progress, documented_config, early_verdict, env_placeholders, late_health, named_env_retry, placeholder_login, service_links, service_retry, shared_pod
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -486,7 +486,7 @@ async def _django_makemigrations_step(raw_cmd: str, cmd_before: list[str], cmd_a
 
 
 async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, target_dir: Path, entrypoint: Optional[str],
-                       extra_env: dict[str, str], approved_risky, log: Callable[[str], None]) -> None:
+                       extra_env: dict[str, str], approved_risky, log: Callable[[str], None], server_cmd: Optional[list] = None) -> None:
     """Fix #488: deponun commit'li Alembic/Prisma gocu, bu kosunun kendi pod veritabaninda sunucudan once bir kez calisir.
     Kosullar ve guvenlik siniri schema_step modulunde; basarisizlik yalniz uyari yazar."""
     from backend.services import schema_step
@@ -498,6 +498,7 @@ async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, targ
     if step is None or command_risk.gate([step.command], approved_risky):
         return
     declared = {**sidecars.read_dotenv(target_dir / ".env"), **sidecars.read_dotenv(svc_dir / ".env"), **extra_env}
+    declared = placeholder_login.declared_with(declared, server_cmd or [])  # Fix #608
     pinned = schema_step.pinned_env(declared, await asyncio.to_thread(sidecars.pod_host_ports, pod))
     if pinned is None:
         return
@@ -594,6 +595,7 @@ async def _with_native_sidecar_env(cmd: list[str], svc_dir: Path, target_dir: Pa
               **sidecars.compose_app_host_env(target_dir, infra, own_envs), **native}  # Fix #355 (compose environment wins over env_file)
     native = {**{k: v for s in infra if s.get("native_env") for k, v in s["app_env"].items()}, **native}  # Fix #492
     native = {**declared, **native}  # Fix #368: lowest priority, every rule above keeps its value
+    native.update(placeholder_login.env((svc_dir, target_dir), infra, [*lead, *(explicit_env or {})]))  # Fix #608
     if native:  # Fix #538: the sibling X_PORT of every X_HOST turned into 127.0.0.1 (repo-stated container port only)
         from backend.services import native_sibling_port
         own_env = next((e for d in (svc_dir, target_dir) for n in (".env", ".env.example", ".env.sample", ".env.template")
@@ -1941,7 +1943,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     await _django_makemigrations_step(svc.run_command, pre_sidecar_cmd, cmd, svc_dir, target_dir,
                                                       stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
                     await _schema_step(pod.owner or proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
-                                       request.approved_risky, log)
+                                       request.approved_risky, log, server_cmd=cmd)
 
                 launched_time[svc.id] = time.monotonic()
                 proc = process_runner.start(
@@ -2185,7 +2187,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         await _django_makemigrations_step(stack_info.run_command, pre_sidecar_cmd, cmd, svc_work_dir, target_dir,
                                           stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
         await _schema_step(run_id, stack_info.run_command, svc_work_dir, target_dir, stack_info.entrypoint, svc_extra_env,
-                           request.approved_risky, log)
+                           request.approved_risky, log, server_cmd=cmd)
         proc = process_runner.start(
             run_id,
             cmd,
