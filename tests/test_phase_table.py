@@ -330,3 +330,47 @@ def test_madde_10bb_rules_map_to_their_repos():
     assert rules["#535"] == ("d8c67a7", ["code4romania/redirectioneaza"])
     assert rules["#461"] == ("57b9bcd", ["steponeerror/ip-radar"])
     assert rules["#533"][1] == ["All-Rated-Extreme-Demon-List/aredl-backend-v2"]
+
+
+# --- Madde 10bc: #368-#535 urun commit'lerinin tamami RULES'ta ---
+# Bu numaralarla backend/ ya da tools/ degistiren bir commit yok (numara ayrilmis, kullanilmamis).
+UNUSED_FIX_NUMBERS = (set(range(369, 400)) | set(range(413, 420)) | set(range(429, 440)) | set(range(448, 460))
+                      | set(range(475, 480)) | set(range(498, 520)))
+
+
+def test_madde_10bc_rules_cover_every_product_fix_368_to_535():
+    ids = {f for f, _, _ in phase_table.RULES}
+    expected = {f"#{n}" for n in range(368, 536) if n not in UNUSED_FIX_NUMBERS}
+    assert expected <= ids, sorted(expected - ids)
+    assert not {f"#{n}" for n in UNUSED_FIX_NUMBERS} & ids  # kanitsiz numara uretilmez
+    assert len(ids) == len(phase_table.RULES)
+
+
+def test_madde_10bc_rules_map_to_their_repos():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#400"] == ("02843d8", ["BenLorantfy/nestjs-zod"])
+    assert rules["#421"][0] == "05ed3d3" and "terrakube-io/terrakube" in rules["#421"][1]
+    assert rules["#462"] == ("7ec369d", ["letsrevel/revel-backend"])
+    assert rules["#463"] == ("7ec369d", ["exa-studio/ApiVault"])
+    assert rules["#486"][1][2] == "palavido-dev/gratis-gis"
+    assert rules["#496"] == ("e3d242a", ["klinux/gocdnext", "euanwm/OpenWeightlifting"])
+    assert rules["#520"] == ("313735e", ["ElixirTeSS/TeSS"])
+    assert rules["#522"] == ("1116658", ["DFE-Digital/early-years-foundation-recovery"])
+    assert rules["#534"] == ("6fad486", ["All-Rated-Extreme-Demon-List/aredl-backend-v2"])
+    # repo kaniti olmayan iki kural bos liste tasir
+    assert rules["#467"][1] == [] and rules["#497"][1] == []
+
+
+def test_madde_10bc_every_rule_commit_is_an_ancestor_of_head():
+    import subprocess
+    root = Path(phase_table.__file__).resolve().parents[2]
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "HEAD"], capture_output=True)
+    if head.returncode != 0:
+        import pytest
+        pytest.skip("git deposu yok")
+    for fix, commit, _ in phase_table.RULES:
+        p = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", commit, "HEAD"],
+                           capture_output=True)
+        if p.returncode == 128:  # sığ klon: commit nesnesi yok
+            continue
+        assert p.returncode == 0, (fix, commit)
