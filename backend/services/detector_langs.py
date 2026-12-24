@@ -324,6 +324,24 @@ def _flask_script_launch(repo_dir: Path, entry: str, port: int) -> Optional[str]
     return f"python {entry}"
 
 
+def _toplevel_match(text: str, pattern: re.Pattern) -> Optional[re.Match]:
+    """Fix #329: `pattern` eslesmesi yalniz ust duzey bir atama satirindaysa kabul edilir. Duz metin regex'i
+    dize/docstring icindeki ornek kodu da yakaliyordu (VibeDoc: samples.py'deki `app = FastAPI(` ornegi gercek
+    `app:app` yerine secildi). Dosya ayristirilamazsa eski davranis (ilk eslesme) korunur.
+    """
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse(text.lstrip("\ufeff"))
+    except (SyntaxError, ValueError, RecursionError):
+        return pattern.search(text)
+    lines = {n.lineno for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign))}
+    for m in pattern.finditer(text):
+        if text.count("\n", 0, m.start()) + 1 in lines:
+            return m
+    return None
+
+
 def _fastapi_app_target(repo_dir: Path, preferred: Optional[str],
                         pattern: re.Pattern = _FASTAPI_APP) -> Optional[tuple[str, str, Optional[str]]]:
     """Fix #117: FastAPI nesnesinin tanimlandigi dosya -> (entrypoint, 'modul:degisken', app_dir).
@@ -334,7 +352,7 @@ def _fastapi_app_target(repo_dir: Path, preferred: Optional[str],
     """
     def target(rel: str) -> Optional[tuple[str, str, Optional[str]]]:
         text = read_text_any(repo_dir / rel)
-        m = pattern.search(text)
+        m = _toplevel_match(text, pattern)
         if not m:
             return None
         app_dir = "src" if rel.startswith("src/") else None
