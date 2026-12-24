@@ -326,6 +326,11 @@ def skipped_tool_services(repo_dir: Path) -> list[str]:
     ]
 
 
+def _compose_dir(repo_dir: Path) -> Path:
+    found = next((repo_dir / f for f in COMPOSE_FILES if (repo_dir / f).exists()), None) or dev_compose(repo_dir)
+    return found.parent if found else repo_dir
+
+
 def _resolved_port(entry, variables: dict[str, str]):
     """Fix #485: `${REDIS_PORT-6379}:${REDIS_PORT-6379}` / `${DB_PORT:-5433}:5432` are resolved before they are read (the first
     form gave no port at all, the second lost the host side); an unresolvable entry is read as before."""
@@ -373,6 +378,8 @@ def infra_services(repo_dir: Path) -> list[dict]:
             entry["entrypoint"] = entrypoint[0]
         if len(names) > 1:
             entry["aliases"] = names[1:]
+        if files := compose_details.repo_files(repo_dir, _compose_dir(repo_dir), svc, variables):  # Fix #484
+            entry["files"] = files
         if dev_compose(repo_dir) and (url := _dev_database_url(repo_dir, image_base, env, port_pairs)):  # Fix #282
             entry["app_env"] = {"DATABASE_URL": url}
         out.append(entry)
@@ -706,6 +713,23 @@ def _docker(args: list[str], timeout: float = DOCKER_SHORT_S) -> subprocess.Comp
         return subprocess.CompletedProcess(["docker", *args], 127, "", f"Docker bulunamadı (docker komutu PATH'te yok): {exc}")
 
 
+def _run_with_files(name: str, spec: list[str], files: list, log: Optional[Callable[[str], None]]) -> subprocess.CompletedProcess:
+    """Fix #484: create -> copy the repo's own init/config files in -> start. A copy, never a bind mount of a host folder."""
+    res = _docker(["create", *spec], timeout=DOCKER_RUN_S)
+    if res.returncode != 0:
+        return res
+    try:
+        done = subprocess.run(["docker", "cp", "-", f"{name}:/"], input=compose_details.tar_bytes(files), capture_output=True,
+                              check=False, timeout=DOCKER_SHORT_S)
+        error = done.stderr.decode("utf-8", "replace").strip() if done.returncode else ""
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        error = str(exc)
+    if log:
+        log(f"[SIDECAR] {name}: repo'daki {len(files)} başlangıç/ayar dosyası kapsayıcıya "
+            + (f"kopyalanamadı: {error[:200]}" if error else "kopyalandı"))
+    return _docker(["start", name], timeout=DOCKER_RUN_S)
+
+
 def _wait_port(port: int, deadline: float) -> bool:
     while time.time() < deadline:
         try:
@@ -997,7 +1021,7 @@ def start_pod(
         env_args = [a for e in svc["env"] for a in ("-e", e)]
         entry = ["--entrypoint", svc["entrypoint"]] if svc.get("entrypoint") else []
         spec = ["--name", name, "--network", f"container:{pod}", *env_args, *entry, svc["image"], *svc["command"]]
-        res = _docker(["run", "-d", *spec], timeout=DOCKER_RUN_S)
+        res = _run_with_files(name, spec, svc["files"], log) if svc.get("files") else _docker(["run", "-d", *spec], timeout=DOCKER_RUN_S)
         if log:
             log(f"[SIDECAR] {svc['name']} ({svc['image']}) " + ("started" if res.returncode == 0 else f"FAILED: {res.stderr.strip()[:200]}"))
 
