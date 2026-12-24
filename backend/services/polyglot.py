@@ -17,7 +17,8 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from backend.services import gradle_library, maven_build, maven_modules, module_env, sibling_build
+from backend.services import (gradle_library, maven_build, maven_modules, module_env, rust_system_libs,
+                              sibling_build)
 from backend.services.detector import StackInfo
 from backend.services.stack_info import REPO_SKIP_DIRS, dockerfile_serves, iter_repo_files, read_text_any
 
@@ -3263,6 +3264,11 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         if plan["framework"] == "rust" and _rust_needs_libclang(repo_dir):  # Fix #192
             docker_pre = f"{docker_pre}; {RUST_LIBCLANG_PRELUDE}" if docker_pre else RUST_LIBCLANG_PRELUDE
             found_markers = list(found_markers) + [RUST_LIBCLANG_NOTE]
+        if plan["framework"] == "rust":  # Fix #536
+            gtk_pre, gtk_note = rust_system_libs.prelude(repo_dir)
+            if gtk_pre:
+                docker_pre = f"{docker_pre}; {gtk_pre}" if docker_pre else gtk_pre
+                found_markers = list(found_markers) + [gtk_note]
         if plan["framework"] == "rust" and _rust_wants_musl(repo_dir):  # Fix #316
             docker_pre = f"{docker_pre}; {RUST_MUSL_PRELUDE}" if docker_pre else RUST_MUSL_PRELUDE
             found_markers = list(found_markers) + [RUST_MUSL_NOTE]
