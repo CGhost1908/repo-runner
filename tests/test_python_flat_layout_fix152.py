@@ -220,9 +220,9 @@ def test_dynamic_dependencies_are_not_invented(tmp_path, monkeypatch):
     assert any("dynamic" in l for l in h.logs)
 
 
-def test_poetry_only_keeps_current_behavior_and_logs_reason(tmp_path, monkeypatch):
+def test_untranslatable_poetry_dep_keeps_current_behavior_and_logs_reason(tmp_path, monkeypatch):
     h, _ = _setup(tmp_path, monkeypatch,
-                  '[tool.poetry]\nname = "a"\n[tool.poetry.dependencies]\npython = "^3.11"\ndjango = "^5"\n'
+                  '[tool.poetry]\nname = "a"\n[tool.poetry.dependencies]\npython = "^3.11"\ndjango = {git = "https://example.invalid/d.git"}\n'
                   '[build-system]\nrequires = ["setuptools"]\nbuild-backend = "setuptools.build_meta"\n')
     h.run()
     _assert_unchanged(h)

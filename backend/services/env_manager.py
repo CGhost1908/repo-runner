@@ -111,10 +111,28 @@ def _declares_non_package(data: dict) -> bool:
     return uv_cfg.get("package") is False or poetry_cfg.get("package-mode") is False
 
 
+def _poetry_has_installable_package(repo_dir: Path, data: dict, poetry: dict) -> bool:
+    """Fix #340: Poetry'nin kuracagi paket var mi? `packages`/`include` bildirimi ya da proje adindan tureyen modul
+    (kok ya da src/ altinda dizin ya da .py). Adi okunamazsa True (belirsizlikte bugunku `pip install .` korunur)."""
+    if poetry.get("packages") or poetry.get("include"):
+        return True
+    project = data.get("project") if isinstance(data.get("project"), dict) else {}
+    name = project.get("name") if isinstance(project.get("name"), str) else poetry.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return True
+    module = re.sub(r"[-.\s]+", "_", name.strip().lower())
+    return any((base / module).is_dir() or (base / f"{module}.py").is_file()
+               for base in (repo_dir, repo_dir / "src"))
+
+
 def _is_non_package_project(repo_dir: Path, data: dict) -> tuple[bool, str]:
     """(paket degil mi, kisa neden). Belirsizlikte False: bugunku `pip install .` korunur."""
     if _declares_non_package(data):
         return True, "package=false / package-mode=false"
+    tool0 = data.get("tool") if isinstance(data.get("tool"), dict) else {}
+    poetry0 = tool0.get("poetry")
+    if isinstance(poetry0, dict) and not _poetry_has_installable_package(repo_dir, data, poetry0):
+        return True, "[tool.poetry] var ama kurulabilir paket dizini yok (poetry install --no-root)"
     build = data.get("build-system")
     backend = build.get("build-backend") if isinstance(build, dict) else None
     if isinstance(backend, str) and backend.strip() and not backend.strip().startswith("setuptools"):
@@ -135,13 +153,92 @@ def _is_non_package_project(repo_dir: Path, data: dict) -> tuple[bool, str]:
     return False, ""
 
 
+_POETRY_VERSION = re.compile(r"\d+(?:\.\d+)*")
+_POETRY_PASSTHROUGH = re.compile(r"(?:>=|<=|==|!=|~=|>|<)\s*[A-Za-z0-9][A-Za-z0-9.*+!_-]*")
+_POETRY_SAFE_KEYS = {"version", "extras", "markers", "optional", "allow-prereleases"}
+
+
+def _poetry_constraint(spec: str) -> Optional[str]:
+    """Poetry surum kisitini PEP 440 kisitina cevir ("" = kisitsiz); guvenle cevrilemezse None."""
+    parts = []
+    for raw in spec.split(","):
+        part = raw.strip()
+        if part in ("", "*"):
+            continue
+        if part[0] in "^~" and not part.startswith("~="):
+            caret = part[0] == "^"
+            m = _POETRY_VERSION.fullmatch(part[1:].strip())
+            if not m:
+                return None
+            nums = [int(x) for x in m.group(0).split(".")]
+            if caret:
+                idx = next((i for i, n in enumerate(nums) if n), len(nums) - 1)
+                upper = nums[:idx] + [nums[idx] + 1]
+            else:
+                upper = [nums[0] + 1] if len(nums) == 1 else [nums[0], nums[1] + 1]
+            upper += [0] * (len(nums) - len(upper))
+            parts += [">=" + m.group(0), "<" + ".".join(str(n) for n in upper)]
+        elif _POETRY_PASSTHROUGH.fullmatch(part):
+            parts.append(part.replace(" ", ""))
+        elif _POETRY_VERSION.fullmatch(part) or re.fullmatch(r"\d+(?:\.\d+)*\.\*", part):
+            parts.append("==" + part)
+        else:
+            return None
+    return ",".join(parts)
+
+
+def _poetry_dependencies(poetry: dict) -> tuple[Optional[list[str]], str]:
+    """Fix #340: [tool.poetry.dependencies] (+ group.main) -> pip gereksinim satirlari (`poetry install --no-root`
+    esdegeri: yalniz bagimliliklar). `python` anahtari ve optional girdiler atlanir; git/yol/url/coklu kisit ya da
+    taninmayan anahtar varsa (None, neden): bugunku komut korunur."""
+    sections = [poetry.get("dependencies")]
+    groups = poetry.get("group")
+    if isinstance(groups, dict) and isinstance(groups.get("main"), dict):
+        sections.append(groups["main"].get("dependencies"))
+    lines: list[str] = []
+    for section in sections:
+        if not isinstance(section, dict):
+            continue
+        for name, value in section.items():
+            if not isinstance(name, str) or name.lower() == "python":
+                continue
+            if not _PIPFILE_NAME.fullmatch(name):
+                return None, f"Poetry girdisi güvenle çevrilemedi ({name})"
+            extras: list[str] = []
+            markers, spec = "", "*"
+            if isinstance(value, str):
+                spec = value
+            elif isinstance(value, dict):
+                if any(k not in _POETRY_SAFE_KEYS for k in value):
+                    return None, f"Poetry girdisi güvenle çevrilemedi ({name})"
+                if value.get("optional") is True:
+                    continue
+                spec = value.get("version", "*")
+                extras = value.get("extras") or []
+                markers = value.get("markers") or ""
+                if (not isinstance(spec, str) or not isinstance(extras, list) or not isinstance(markers, str)
+                        or any(not isinstance(x, str) or not _PIPFILE_NAME.fullmatch(x) for x in extras)
+                        or any(c in markers for c in "\r\n#")):
+                    return None, f"Poetry girdisi güvenle çevrilemedi ({name})"
+            else:
+                return None, f"Poetry girdisi güvenle çevrilemedi ({name})"
+            constraint = _poetry_constraint(spec) if "||" not in spec else None
+            if constraint is None:
+                return None, f"Poetry sürüm kısıtı çevrilemedi ({name})"
+            line = name + (f"[{','.join(extras)}]" if extras else "") + constraint
+            lines.append(f"{line} ; {markers.strip()}" if markers.strip() else line)
+    if not lines:
+        return None, "[tool.poetry.dependencies] boş ya da yok"
+    return lines, ""
+
+
 def _project_dependencies(data: dict) -> tuple[Optional[list[str]], str]:
     """[project].dependencies (statik, guvenli) ya da (None, neden)."""
     project = data.get("project")
     if not isinstance(project, dict):
         tool = data.get("tool") if isinstance(data.get("tool"), dict) else {}
         if isinstance(tool.get("poetry"), dict):
-            return None, "bağımlılıklar yalnız Poetry biçiminde"
+            return _poetry_dependencies(tool["poetry"])  # Fix #340
         return None, "[project] tablosu yok"
     dynamic = project.get("dynamic")
     if isinstance(dynamic, list) and "dependencies" in dynamic:
