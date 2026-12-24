@@ -5,6 +5,7 @@ sidecars (and a containerized app) join it with --network container:<pod>, so th
 127.0.0.1 *and* by compose service name (--add-host <name>:127.0.0.1). Natively-run apps reach them
 through the ports the pod publishes on the host.
 """
+import json
 import re
 import socket
 import subprocess
@@ -511,6 +512,57 @@ def remap_env(env: dict[str, str], moved: dict[int, int]) -> dict[str, str]:
         new = loop.sub(lambda m: m.group(1) + str(moved.get(int(m.group(2)), m.group(2))), str(val))
         if new != val:
             out[key] = new
+    return out
+
+
+_DOTNET_SETTINGS = ("appsettings.json", "appsettings.Development.json")
+_DOTNET_SKIP_DIRS = {"node_modules", ".git", "bin", "obj", "test", "tests", "docs"}
+_LOCAL_HOST = r"(?:localhost|127\.0\.0\.1|\[::1\])"
+
+
+def _dotnet_remap_connection(text: str, moved: dict[int, int]) -> Optional[str]:
+    """`Host=localhost;Port=5432` / `Server=localhost,1433` / `Server=tcp:localhost,1433` with a moved port, rewritten; else None."""
+    new = re.sub(rf"(?i)((?:host|server|data source|address|addr)\s*=\s*(?:tcp:)?{_LOCAL_HOST}\s*,\s*)(\d+)",
+                 lambda m: m.group(1) + str(moved.get(int(m.group(2)), m.group(2))), text)
+    if re.search(rf"(?i)(?:^|;)\s*(?:host|server)\s*=\s*{_LOCAL_HOST}\s*(?:;|$)", new):
+        if re.search(r"(?i)(?:^|;)\s*port\s*=\s*\d+", new):
+            new = re.sub(r"(?i)((?:^|;)\s*port\s*=\s*)(\d+)", lambda m: m.group(1) + str(moved.get(int(m.group(2)), m.group(2))), new)
+        elif 5432 in moved and re.search(r"(?i)(?:^|;)\s*host\s*=", new):  # Npgsql: no Port= means 5432
+            new = new.rstrip("; ") + f";Port={moved[5432]}"
+    return new if new != text else None
+
+
+def dotnet_connection_env(root: Path, moved: dict[int, int]) -> dict[str, str]:
+    """Fix #325: a native .NET app reads `ConnectionStrings:<Name>` from appsettings*.json, which no env/.env remap touches. When
+    a sidecar's host port moved (its default was busy) every loopback connection string pointing at the old port becomes the
+    env override `ConnectionStrings__<Name>` (double underscore is .NET's config separator; the file stays unchanged and the
+    value, which may hold a password, is never logged). Searched: appsettings.json/.Development.json at <=3 levels below root."""
+    out: dict[str, str] = {}
+    if not moved:
+        return out
+    stack = [(Path(root), 0)]
+    while stack:
+        cur, depth = stack.pop()
+        try:
+            entries = sorted(cur.iterdir())
+        except OSError:
+            continue
+        for e in entries:
+            if e.is_dir():
+                if depth < 3 and e.name.lower() not in _DOTNET_SKIP_DIRS and not e.name.startswith("."):
+                    stack.append((e, depth + 1))
+            elif e.name in _DOTNET_SETTINGS:
+                try:
+                    raw = e.read_text(encoding="utf-8-sig", errors="replace")
+                    data = json.loads(re.sub(r"(?m)^\s*//.*$", "", raw))
+                except (OSError, ValueError):
+                    continue
+                conns = data.get("ConnectionStrings") if isinstance(data, dict) else None
+                for name, val in (conns.items() if isinstance(conns, dict) else []):
+                    if isinstance(val, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", str(name)):
+                        new = _dotnet_remap_connection(val, moved)
+                        if new:
+                            out[f"ConnectionStrings__{name}"] = new
     return out
 
 

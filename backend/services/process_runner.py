@@ -394,6 +394,8 @@ class ProcessRunner:
         moved = sidecars.port_overrides(self._containers.get(run_id, []))
         if moved:
             env.update(sidecars.remap_env({**sidecars.read_dotenv(Path(cwd) / ".env"), **(extra_env or {})}, moved))
+            if cmd and Path(str(cmd[0])).stem.lower() == "dotnet":  # Fix #325: appsettings ConnectionStrings -> env override
+                env.update(sidecars.dotnet_connection_env(Path(cwd), moved))
 
         # Strip leading KEY=VALUE env assignments (e.g. PORT=3000 npm start)
         actual_cmd = list(cmd)
