@@ -252,7 +252,7 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
         if non_web:  # Fix #168
             return StackInfo(framework=non_web[0], is_standard=True, install_command=None, run_command=None,
                              has_dockerfile=False, detected_files=[non_web[1]], services=[], env_vars=[])
-        from backend.services import no_command_rules
+        from backend.services import documented_entry, no_command_rules
         web_ui = no_command_rules.web_ui_script(repo_dir, port, info)  # Fix #540
         if web_ui:
             return web_ui
@@ -262,6 +262,7 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
         if self._is_python_cli(repo_dir, info):
             return StackInfo(framework="cli", is_standard=True, install_command=None, run_command=None,
                              has_dockerfile=False, detected_files=info.detected_files, services=[], env_vars=[])
+        info = documented_entry.wrapped_asgi(repo_dir, port, info)  # Fix #557
         info = no_command_rules.apply(repo_dir, port, info)  # Fix #540+: komutsuz biten algilama
         return self._apply_node_era(info, repo_dir)
 
