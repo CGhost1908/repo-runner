@@ -86,7 +86,7 @@ _C_HEADER = re.compile(r"fatal error C1083: Cannot open include file: '([^']+\.h
 _WHEEL_FAILED = re.compile(r"Failed building wheel for|failed-wheel-build-for-install|Failed to build ", re.IGNORECASE)
 _DEB_NAME = re.compile(r"[a-z0-9][a-z0-9+.\-]{0,63}")
 # Fix #460: bu ailelerde paket ve surum deponun kendi Linux bildiriminden (packages.txt, Dockerfile) okunur.
-LINUX_PYTHON_FAMILIES = ("posix_module",)
+LINUX_PYTHON_FAMILIES = ("posix_module", "geo_library")
 PACKAGES_FILE = "packages.txt"
 MAX_APT_PACKAGES = 40
 
@@ -109,6 +109,15 @@ def _apt_packages_file(repo_dir: Path, wd: str) -> list[str]:
 # Fix #460: POSIX'e ozgu standart kutuphane modulu (Windows CPython'da yoktur); ayni uygulama Linux imajinda calisir.
 _POSIX_MODULE = re.compile(r"(?:ModuleNotFoundError|ImportError): No module named "
                            r"'(?:fcntl|pwd|grp|termios|resource|pty|syslog|spwd|readline|_?curses)'")
+
+
+# Fix #462: GeoDjango (django.contrib.gis) GDAL/GEOS sistem kitapligini ister; pip ile gelmez. Django belgesindeki
+# Debian paketleri: `binutils libproj-dev gdal-bin`. Surec StatReloader yuzunden hayatta kalabilir.
+_GEO_LIBRARY = re.compile(r"Could not (?:find|import) the (?:GDAL|GEOS) library")
+GEO_PACKAGES = ("binutils", "libproj-dev", "gdal-bin")
+
+# Fix #463: Windows mutlak yolu ESM adresi olarak yukleniyor (`C:/...` -> protokol 'c:'); Linux yolunda sorun yoktur.
+_ESM_DRIVE_PATH = re.compile(r"absolute paths must be valid file:// URLs\. Received protocol '[a-z]:'", re.IGNORECASE)
 
 
 def _venv_python(pkg_dir: Path) -> str:
@@ -164,6 +173,10 @@ def windows_signature(lines) -> Signature | None:
         return Signature("system_header", "#341")
     if _POSIX_MODULE.search(text):
         return Signature("posix_module", "#460")
+    if _GEO_LIBRARY.search(text):
+        return Signature("geo_library", "#462")
+    if _ESM_DRIVE_PATH.search(text):
+        return Signature("esm_drive_path", "#463")
     return None
 
 
@@ -222,7 +235,8 @@ def _python_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
         image = _python_image(repo_dir / wd if wd else repo_dir)
     elif sig.family in LINUX_PYTHON_FAMILIES:
         from backend.services import dockerfile_facts
-        extra = tuple(dict.fromkeys([*_apt_packages_file(repo_dir, wd or ""),
+        geo = GEO_PACKAGES if sig.family == "geo_library" else ()
+        extra = tuple(dict.fromkeys([*geo, *_apt_packages_file(repo_dir, wd or ""),
                                      *dockerfile_facts.apt_packages(repo_dir, wd or "")]))
         image = _linux_python_image(repo_dir, wd or "")
     cd = f"cd {wd} && " if wd else ""
@@ -265,6 +279,13 @@ def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> tuple[dict, Signa
 
 
 SERVICE_RETRY_KEY = "service_container_retry"
+
+
+def retryable_while_alive(run: dict, lines) -> bool:
+    """Fix #462: surec hayatta ama sunucu kurulamadi. Yalniz uygulamanin acilisini kesin olduren imza (GDAL/GEOS
+    kitapligi) sayilir; oteki imzalar calisan bir uygulamanin gunlugunde de gorulebilir."""
+    sig = windows_signature(lines)
+    return not run.get(RETRY_KEY) and sig is not None and sig.family == "geo_library"
 
 
 def plan_service_retry(run: dict, lines, svc: dict, repo_dir: Path) -> tuple[dict, Signature] | None:

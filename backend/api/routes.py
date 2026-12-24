@@ -1695,7 +1695,10 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     and await _try_container_web_port_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
                 return  # Fix #308: log'daki http(s) dinleme portuna cevrilip tek yeniden deneme sonucu o cagrida yazildi
             if len(enabled_services) <= 1 and proc.poll() is None:
-                from backend.services import log_dir_retry
+                from backend.services import log_dir_retry, windows_container
+                if (windows_container.retryable_while_alive(active_runs[run_id], active_runs[run_id].get("logs", []))
+                        and await _try_container_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
+                    return  # Fix #462: acilis istisnasi sureci oldurmedi (Django yeniden yukleyicisi)
                 if await asyncio.to_thread(log_dir_retry.retryable_while_alive, active_runs[run_id],
                                            active_runs[run_id].get("logs", []), target_dir):
                     await asyncio.to_thread(process_runner.stop, run_id)
