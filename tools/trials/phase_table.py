@@ -274,6 +274,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#334", "78b0d3a", ["iqasport/referee_hub"]),
     # #335 (Madde 10ag): aws-lc-sys >= 0.37 (cmake kurulu) NASM istemez; #175 bunu konteynere gonderiyordu, yerel yol korunur (Stratum: yerel 304 sn basarili, rust_docker 972 sn cap)
     ("#335", "590e3b2", ["YEDASAVG/Stratum"]),
+    # #336 (Madde 10ah): #333 yan servis girisini appsettings*.json ConnectionStrings (Npgsql/MySql bicimi, yerel host, varsayilan port) bildiriminden de alir (Moonglade: yan servis .env.example parolasi, uygulama appsettings parolasi, 28P01)
+    ("#336", "e5f128e", ["EdiWang/Moonglade"]),
 ]
 
 
