@@ -13,6 +13,12 @@ Fix #153 (devam):
   (Our-Umbraco-TagHelpers, dotnet-pilot: sdk:11.0 imajinda Microsoft.NETCore.App 10.0.0 bulunamadi).
 - Kural C: rafaelfgx/Architecture'da global.json source/ altinda, TargetFramework (net11.0) ise
   source/Directory.Build.props icinde; kokte ikisi de yoktu, Fix #135 devreye girmedi.
+
+Fix #334: csproj bir MSBuild hedefinde npm/yarn/pnpm cagiriyorsa (SpaRoot, Exec Command="npm ...", Yarn.MSBuild SDK)
+`dotnet/sdk` imajinda Node yoktur (iqasport/referee_hub: MSB6006 "yarn" exited with code 1). Konteynerde, derlemeden
+once, nodejs.org'un surumu belirtilmis resmi ikili arsivi /usr/local'e acilir (apt yok; #250/#318 ile ayni
+konteyner-ici `docker_pre` yolu). Surum: package.json engines.node / .nvmrc, yoksa #318'in Node 24 varsayilani.
+Sinyal yoksa komutlar ve imaj birebir eskisi gibi kalir.
 """
 import json
 import re
@@ -36,6 +42,81 @@ _RUN = re.compile(r'^dotnet run --project "([^"]+)"')
 _VERSION = re.compile(r"(\d{1,3})\.(\d{1,3})\.(\d{1,5})(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?")
 _BUILD_PROPS = ("directory.build.props", "directory.build.targets")
 _PROJECT_REF = re.compile(r'<ProjectReference\b[^>]*?\bInclude\s*=\s*"([^"]+)"', re.IGNORECASE)
+
+
+# Fix #334: Node gerektiren MSBuild sinyalleri (yorum satirlari ayiklandiktan sonra aranir)
+_XML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_SPA_ROOT = re.compile(r"<SpaRoot\b", re.IGNORECASE)
+_EXEC_NODE = re.compile(r"""<Exec\b[^>]*\bCommand\s*=\s*["']\s*(?:call\s+)?(npm|npx|yarn|pnpm)(?:\.cmd)?\b""",
+                        re.IGNORECASE)
+_NODE_SDK_TASK = re.compile(r"""<Sdk\b[^>]*\bName\s*=\s*["'](Yarn|Npm)\.MSBuild["']|<(Yarn|Npm)\s[^>]*\bCommand\s*=""",
+                            re.IGNORECASE)
+# Fix #318 ile ayni varsayilan (Node 24); tam surumler nodejs.org/dist'te var olan yayinlardir
+NODE_DEFAULT_MAJOR = 24
+NODE_FULL = {18: "18.20.8", 20: "20.19.5", 22: "22.21.0", 24: "24.11.0"}
+_NODE_VER = re.compile(r"(\d{1,3})(?:\.(\d{1,3})\.(\d{1,3}))?")
+
+
+def dotnet_node_signal(repo_dir: Path, project: Path) -> Optional[tuple[str, Optional[str]]]:
+    """(csproj goreli yolu, yarn|pnpm|None): proje zincirinde npm/yarn cagiran MSBuild hedefi varsa; yoksa None."""
+    root = repo_dir.resolve()
+    for f in sorted(_project_closure(repo_dir, project)):
+        text = _XML_COMMENT.sub("", read_text_any(f))
+        tool = None
+        m = _EXEC_NODE.search(text)
+        if m:
+            tool = m.group(1).lower()
+        elif _NODE_SDK_TASK.search(text):
+            tool = "yarn" if re.search(r"Yarn", text) else None
+        elif not _SPA_ROOT.search(text):
+            continue
+        return f.relative_to(root).as_posix(), tool if tool in ("yarn", "pnpm") else None
+    return None
+
+
+def _node_pin_text(repo_dir: Path) -> Optional[str]:
+    """package.json engines.node (node_modules disinda, en sig dizin once) ya da .nvmrc; yoksa None."""
+    root = repo_dir.resolve()
+    found = []
+    for f in iter_repo_files(repo_dir, (".json", ".nvmrc", ".node-version"), max_files=400):
+        if f.name in ("package.json", ".nvmrc", ".node-version"):
+            found.append(f)
+    for f in sorted(found, key=lambda x: (len(x.relative_to(root).parts), x.as_posix())):
+        text = read_text_any(f)
+        if f.name == "package.json":
+            try:
+                eng = (json.loads(text) or {}).get("engines")
+                val = eng.get("node") if isinstance(eng, dict) else None
+            except (ValueError, AttributeError):
+                val = None
+            if isinstance(val, str) and _NODE_VER.search(val):
+                return val
+        elif _NODE_VER.search(text):
+            return text
+    return None
+
+
+def node_version_for(repo_dir: Path) -> str:
+    """Tam Node surumu (yalniz rakam ve nokta; kabuga girer). Aralik >=20.19.0 ise o surum, yalniz ana surum ise tablo."""
+    m = _NODE_VER.search(_node_pin_text(repo_dir) or "")
+    if m:
+        major = int(m.group(1))
+        if m.group(2) is not None and 16 <= major <= 40:
+            return f"{major}.{int(m.group(2))}.{int(m.group(3))}"
+        if major in NODE_FULL:
+            return NODE_FULL[major]
+    return NODE_FULL[NODE_DEFAULT_MAJOR]
+
+
+def node_prelude(version: str, tool: Optional[str]) -> str:
+    """Konteyner-ici hazirlik: resmi ikili arsiv /usr/local'e; `$` ve cift tirnak yok (sh -c "..." icine girer).
+    Mimari uname -m'den sed ile eslenir; hata derlemeyi durdurmaz (yalniz uyari)."""
+    url = f"https://nodejs.org/dist/v{version}/node-v{version}-linux-{{}}.tar.gz"
+    cmd = ("uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/' | xargs -I{} curl -fsSL " + url +
+           " | tar -xz -C /usr/local --strip-components=1")
+    if tool:
+        cmd += f" && npm install -g {tool}"
+    return f"({cmd} || echo 'UYARI: Node {version} kurulamadi, derlemeye devam ediliyor')"
 
 
 @lru_cache(maxsize=1)
@@ -236,6 +317,8 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
     # Fix #311: ortak ProjectReference'i olan servisler ayni bagli klasorde esanli `dotnet run` ile ortak projeyi
     # birlikte derler (yaris: "Could not load file or assembly"). Ortak durumda her servis once SIRAYLA
     # (kurulum adimi) kendi `dotnet build`ini yapar, calistirma `--no-build` olur. Aksi halde komutlar eskisi gibi.
+    # Fix #334: csproj npm/yarn cagiriyorsa (SDK imajinda Node yok) derlemeden once konteynerde Node kurulur.
+    node_notes: list[str] = []
     shared = shares_project_reference(repo_dir, [p[2] for p in plans if p[2]])
     services, images = [], []
     for svc, port, project, image, _need in plans:
@@ -246,17 +329,23 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
         images.append(image)
         cmd = f"dotnet run --project {project} --urls http://0.0.0.0:{port}"
         install = None
+        pre = ""
+        sig = dotnet_node_signal(repo_dir, repo_dir / project)
+        if sig:
+            ver = node_version_for(repo_dir)
+            pre = node_prelude(ver, sig[1])
+            node_notes.append(f"Fix #334: {sig[0]} npm/yarn çağırıyor; konteynerde Node {ver} kurulur")
         if shared:
             cmd = f"dotnet run --no-build --project {project} --urls http://0.0.0.0:{port}"
             install = _containerize(repo_dir, port, image, None, f"dotnet build {project}",
-                                    extra_env=DOTNET_CONTAINER_ENV, app_port=port)
+                                    extra_env=DOTNET_CONTAINER_ENV, app_port=port, **({"pre": pre} if pre else {}))
         services.append({**svc, "framework": "dotnet_docker", "install_command": install,
                          "run_command": _containerize(repo_dir, port, image, None, cmd, extra_env=DOTNET_CONTAINER_ENV,
-                                                      app_port=port)})
+                                                      app_port=port, **({"pre": pre} if pre else {}))})
     if not services:
         return info
     note = (f"Fix #135/Fix #153: .NET SDK gereksinimi kurulu SDK'larla ({', '.join(map(str, have_versions)) or 'yok'}) "
             f"karşılanmıyor; resmî SDK imajı ({', '.join(dict.fromkeys(images))}) ve DOTNET_ROLL_FORWARD=Major kullanıldı")
     primary = services[0]
     return replace(info, framework="dotnet_docker", install_command=None, run_command=primary["run_command"],
-                   entrypoint=None, services=services, detected_files=list(info.detected_files or []) + [note])
+                   entrypoint=None, services=services, detected_files=list(info.detected_files or []) + [note] + list(dict.fromkeys(node_notes)))
