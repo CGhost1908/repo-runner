@@ -216,6 +216,7 @@ def plan_go_runtime_retry(run: dict, lines, svc: dict, repo_dir: Path, manifest_
 RUST_LOCAL_EXIT_RETRY_KEY = "rust_local_exit_retry"
 _CARGO_RAN = re.compile(r"^\s*Running `")
 _CARGO_EXIT = re.compile(r"process didn't exit successfully")
+_BACKTRACE_NOTE = re.compile(r"note: run with `RUST_BACKTRACE=")  # her panikte yazilir, eksik girdi degil
 _RUST_EXIT_NEEDS_INPUT = re.compile(
     r"not found|no such file|does not exist|connection refused|database|api[_ -]?key|token|secret|password|"
     r"credential|environment variable|missing|access denied|permission denied|address already in use|"
@@ -234,7 +235,8 @@ def rust_local_exit_signature(lines) -> bool:
         return False
     tail = items[idx + 1:]
     return any(_CARGO_EXIT.search(x) for x in tail) and not any(
-        _RUST_EXIT_NEEDS_INPUT.search(x) for x in tail if not _CARGO_EXIT.search(x) and "[ERROR]" not in x)
+        _RUST_EXIT_NEEDS_INPUT.search(x) for x in tail
+        if not _CARGO_EXIT.search(x) and not _BACKTRACE_NOTE.search(x) and "[ERROR]" not in x)
 
 
 def plan_rust_local_exit_retry(run: dict, lines, svc: dict, repo_dir: Path) -> Optional[dict]:

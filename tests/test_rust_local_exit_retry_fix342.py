@@ -64,3 +64,16 @@ def test_default_detection_stays_local(repo):
     info = polyglot.analyze_polyglot(repo, 8301, [], [])
     assert info.framework == "rust"
     assert polyglot.analyze_polyglot(repo, 8301, [], [], force_container=True).framework == "rust_docker"
+
+
+def test_standard_backtrace_note_is_not_missing_input():
+    """Rust her panikte `RUST_BACKTRACE=1 environment variable` notunu yazar; kairos-rs'te kural bu yuzden hic calismadi."""
+    log = [
+        "     Running `target\\debug\\kairos-gateway.exe`",
+        "thread 'main' (119940) panicked at crates\\kairos-gateway\\src\\main.rs:35:44:",
+        'Failed to load settings: "Config path outside working directory"',
+        "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
+        "error: process didn't exit successfully: `target\\debug\\kairos-gateway.exe` (exit code: 101)",
+    ]
+    assert polyglot.rust_local_exit_signature(log)
+    assert not polyglot.rust_local_exit_signature(log[:2] + ["PORT environment variable is not set"] + log[3:])
