@@ -57,7 +57,7 @@ def test_lower_bound_ranges_never_selected(tmp_path):
 
 
 def test_nvmrc_and_node_version_come_first(tmp_path):
-    _pkg(tmp_path, engines={"node": ">=18"})
+    _pkg(tmp_path, engines={"node": ">=26"})  # Madde 10ab: yerel Node'u karsilayan aralik .nvmrc'yi bastirir
     (tmp_path / ".nvmrc").write_text("v26.1.0\n", encoding="utf-8")
     assert node_pm.newer_node_major(tmp_path, NATIVE) == 26
     (tmp_path / ".nvmrc").unlink()
@@ -75,7 +75,7 @@ def test_alias_nvmrc_falls_through_to_engines(tmp_path):
 def test_volta_after_engines(tmp_path):
     _pkg(tmp_path, volta={"node": "26.2.0", "npm": "11.0.0"})
     assert node_pm.newer_node_major(tmp_path, NATIVE) == 26
-    _pkg(tmp_path, engines={"node": ">=18"}, volta={"node": "26.2.0"})  # engines okunamaz -> volta
+    _pkg(tmp_path, engines={"node": ">=26"}, volta={"node": "26.2.0"})  # engines okunamaz -> volta
     assert node_pm.newer_node_major(tmp_path, NATIVE) == 26
 
 

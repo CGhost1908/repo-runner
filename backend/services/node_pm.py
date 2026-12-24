@@ -293,7 +293,47 @@ def newer_node_major(pkg_dir: Path, native: int | None) -> int | None:
     if native is None:
         return None
     major = declared_node_major(pkg_dir)
-    return major if major is not None and major > native else None
+    if major is None or major <= native:
+        return None
+    if engines_range_allows_native(pkg_dir, native):
+        return None  # Madde 10ab: engines araligi yerel Node'u karsiliyor; .nvmrc yalniz gelistirici tercihi
+    return major
+
+
+_RANGE_COMPARATOR = re.compile(r"^(>=|<|>)\s*v?(\d{1,3})(?:\.(\d{1,4}|[xX*]))?(?:\.(\d{1,4}|[xX*]))?$")
+
+
+def engines_range_allows_native(pkg_dir: Path, native: int) -> bool:
+    """Madde 10ab: `engines.node` bir ARALIK (>=, >, < karsilastiricilari) ise ve yerel Node ana surumu onu KESIN
+    karsiliyorsa True. Surum alt/ust sinirinda belirsizlik (yerel yalniz ana surum bilinir), `||` / `-` / `^` / `~`
+    / okunamayan metin ya da engines yoksa False: davranis #224'teki gibi kalir (yerel `^26.14.0` ise False)."""
+    try:
+        data = json.loads((pkg_dir / "package.json").read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return False
+    engines = data.get("engines") if isinstance(data, dict) else None
+    spec = engines.get("node") if isinstance(engines, dict) else None
+    if not isinstance(spec, str) or "||" in spec:
+        return False
+    parts = re.sub(r"(>=|<|>)\s+", r"\1", spec.strip()).replace(",", " ").split()
+    if not parts:
+        return False
+    for part in parts:
+        m = _RANGE_COMPARATOR.match(part)
+        if not m:
+            return False
+        op, bound = m.group(1), int(m.group(2))
+        rest = [x for x in (m.group(3), m.group(4)) if x is not None]
+        exact_major = all(x in ("0", "x", "X", "*") for x in rest)  # `>=24`, `>=24.0.0`, `<27.x`
+        if op == ">=":
+            ok = native > bound or (native == bound and exact_major)
+        elif op == ">":
+            ok = native > bound
+        else:  # "<"
+            ok = native < bound
+        if not ok:
+            return False
+    return True
 
 
 def native_node_major() -> int | None:
