@@ -986,6 +986,43 @@ async def _try_django_migrate_retry(run_id: str, request: RunRequest, target_dir
     return True
 
 
+async def _try_prepare_step_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                  stack_info, log) -> bool:
+    """Fix #577: uygulama "once `X index` calistir" deyip ciktiysa kendi alt komutu bir kez kosulur, ayni komut yinelenir."""
+    from backend.services import prepare_step_retry
+    try:
+        wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
+    except ValueError:
+        return False
+    run = active_runs[run_id]
+    raw = await asyncio.to_thread(prepare_step_retry.plan, run, run.get("logs", []), stack_info.run_command)
+    if raw is None or command_risk.gate([raw], request.approved_risky):
+        return False
+    cmd, extra_env = _prepare_python_cmd_and_env(raw, svc_work_dir, target_dir, stack_info.entrypoint, {})
+    run["status"] = StatusEnum.INSTALLING
+    log(f"[RETRY] Uygulama önce `{raw}` komutunu istiyor (Fix #577): bir kez çalıştırılıyor.")
+    try:
+        done = await asyncio.to_thread(
+            subprocess.run, cmd, cwd=str(svc_work_dir), env={**os.environ, **extra_env}, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=prepare_step_retry.TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"[WARNING] `{raw}` tamamlanamadı: {exc}")
+        return False
+    for line in ((done.stdout or "") + (done.stderr or "")).splitlines()[-15:]:
+        log(f"[prepare] {line}")
+    if done.returncode != 0 or run.get("status") == StatusEnum.STOPPED:
+        log(f"[WARNING] `{raw}` başarısız (çıkış {done.returncode}); yeniden denenmiyor.")
+        return False
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({stack_info.framework})",
+                                        framework=_running_framework(request, stack_info), working_dir=wd,
+                                        install_command=None, run_command=stack_info.run_command, port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 async def _try_ruby_ffi_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                              stack_info, log) -> bool:
     """Fix #255: `Could not open library 'libX.so'` (ruby ffi) imzasiyla dusen Ruby KONTEYNERINDE, tablodaki kutuphanenin
@@ -1110,6 +1147,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_rust_build_retry,  # Fix #525/#526
         _try_rust_local_exit_retry,  # Fix #342: port acmadan cikan yerel cargo uygulamasi
         _try_log_dir_retry,  # Fix #254
+        _try_prepare_step_retry,  # Fix #577: uygulamanin istedigi kendi alt komutu
         _try_ruby_ffi_retry,  # Fix #255
         _try_next_nudge_retry,  # Fix #256
         _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
