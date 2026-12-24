@@ -2599,6 +2599,9 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             run = f"([ -f config/database.yml ] || cp config/{tpl} config/database.yml) && {RAILS_SERVER_DB_PREPARE} && {run}"
         elif rails and _rails_engine_dummy_prepare(repo_dir):  # Fix #270, Fix #289 (motorda db:prepare yok -> db:migrate)
             run = f"{RAILS_ENGINE_DB_MIGRATE} && {run}"
+        if not rails:
+            from backend.services import ruby_db_setup
+            run = ruby_db_setup.with_setup(repo_dir, run)  # Fix #494
         apt = _ruby_apt_packages(repo_dir, gemfile)
         js_build = _rails_js_build_cmd(repo_dir, gemfile) if rails else None
         if js_build:  # Fix #219
