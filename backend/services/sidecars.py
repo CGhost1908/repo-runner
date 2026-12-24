@@ -7,6 +7,7 @@ through the ports the pod publishes on the host.
 """
 import json
 import re
+import shlex
 import socket
 import subprocess
 import threading
@@ -254,6 +255,16 @@ def skipped_tool_services(repo_dir: Path) -> list[str]:
     ]
 
 
+def _split_command(cmd: str) -> list[str]:
+    """Fix #349: a compose `command:` string is split into words the way the shell/compose does, so quotes group and are
+    removed (`--console-address ":8900"` -> `:8900`); a plain `.split()` kept the quote characters and the server refused
+    the value (`Unable to split host port ":8900"`). Unbalanced quotes -> the old whitespace split (unchanged behaviour)."""
+    try:
+        return shlex.split(cmd)
+    except ValueError:
+        return cmd.split()
+
+
 def infra_services(repo_dir: Path) -> list[dict]:
     """Infra services from the first compose file found: name, image, env, command, container ports."""
     out = []
@@ -281,7 +292,7 @@ def infra_services(repo_dir: Path) -> list[dict]:
             "image": official_image(svc, image_base),  # Fix #234
             "env": env + auth_defaults,
             "auth_defaults": auth_defaults,
-            "command": cmd if isinstance(cmd, list) else (cmd.split() if isinstance(cmd, str) else []),
+            "command": cmd if isinstance(cmd, list) else (_split_command(cmd) if isinstance(cmd, str) else []),
             "ports": [h for h, _ in port_pairs],  # host side (kept for callers that only need host ports)
             "port_pairs": port_pairs,              # (host, container): container side is where the service listens
         }
