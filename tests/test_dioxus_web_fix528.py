@@ -38,7 +38,7 @@ def test_fullstack_app_builds_with_the_locked_cli_and_runs_the_server(tmp_path):
     cmd = info.run_command
     assert info.framework == "rust_docker" and " rust:1 sh -c " in cmd and "cargo run" not in cmd
     assert "/v0.7.9/dx-$(uname -m)-unknown-linux-gnu.tar.gz" in cmd
-    assert "dx build --web --debug-symbols false --fullstack && IP=0.0.0.0 PORT=8301 ./target/dx/rust-ui-dioxus/debug/web/server" in cmd
+    assert "dx build --web --debug-symbols false --fullstack --force-sequential true && IP=0.0.0.0 PORT=8301 ./target/dx/rust-ui-dioxus/debug/web/server" in cmd
     assert "-p 8301:8301" in cmd
 
 
