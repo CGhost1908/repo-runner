@@ -320,6 +320,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#357", "a59bbc1", ["activist-org/activist"]),
     # #358 (Madde 10au): kok compose yok, deploy/ altindaki *dev* dosyasi yalniz ust uste binen derleme dosyasi -> deploy/ temel compose.yml'deki PostgreSQL yan servisi ve uygulama DATABASE_URL'i (rim-server: `missing configuration field "database_url"`)
     ("#358", "196e13f", ["rim-platform/rim-server"]),
+    # #359 (Madde 10av): Runner'in kurdugu yan servis (PostgreSQL) varken Django migrate yeniden denemesi sunucuyu/pod'u DURDURMAZ, migrate sunucunun ortamiyla yerinde kosar (openstax-cms: `relation "wagtailcore_site" does not exist`, stop pod'u siliyordu)
+    ("#359", "8398fc3", ["openstax/openstax-cms"]),
+    # #360 (Madde 10av): Laravel dump'ini yukleyen mariadb-client 11.8 TLS ister, yerel yan servis TLS sunmaz -> kapsayicida `[client] skip-ssl` (RAWeb: `ERROR 2026 (HY000): TLS/SSL error: SSL is required`)
+    ("#360", "10127ea", ["RetroAchievements/RAWeb"]),
 ]
 
 
