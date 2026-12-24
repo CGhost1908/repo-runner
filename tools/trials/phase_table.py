@@ -304,6 +304,12 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#349", "f39ef71", ["RetroAchievements/RAWeb"]),
     # #350 (Madde 10ar): her yan servis portu paylasilan hazir olma suresi bitmis olsa da en az bir kez yoklanir (RAWeb redis: minio sureyi tuketti, redis yoklanmadan "ulasilamaz" yazildi)
     ("#350", "47a9ef5", ["RetroAchievements/RAWeb"]),
+    # #351 (Madde 10as): modul duzeyinde `from .x import` yapan ASGI giris dosyasi `uvicorn <dizin>.main:app --app-dir ..` ile baslar (healthysync, workbuddy-manager: `attempted relative import`)
+    ("#351", "0191af6", ["megabyte0x/healthysync", "ithtelab/workbuddy-manager"]),
+    # #352 (Madde 10as): compose `env_file` (repo ici, parolasiz) degisken kaynagi ve yerel uygulamanin baglanti ortami olur (activist: `.env.dev` DATABASE_USER bos kaliyordu)
+    ("#352", "e31a3a5", ["activist-org/activist"]),
+    # #353 (Madde 10as): Rust kapsayicisinda ayri `cargo build &&` kalkar, yalniz `cargo run -p X --bin X` kosar (fluidbox: Finished 6m59s sonra 246 crate yeniden, 973 sn cap)
+    ("#353", "d90aca7", ["hrishikeshdkakkad/fluidbox"]),
 ]
 
 
