@@ -66,7 +66,9 @@ SERVER_ERROR_GRACE_S = 120.0
 # surec ayakta, port acik) istek basina sure bu basamaklarla ve kalan toplam sureyle sinirli olarak uzatilir. Baglanti
 # hatalarinda ve yanit veren projelerde sure 0.5 sn kalir; kabul olcutu (2xx-4xx) ve toplam sure degismez.
 BASE_REQUEST_TIMEOUT_S = 0.5
-SLOW_REQUEST_TIMEOUT_STEPS = (2.0, 8.0, 30.0)
+# Fix #424: istek basina suresi 30 sn'yi asan tek is parcacikli sunucuda her yeni istek terk edilenlerin arkasina girer;
+# son basamaklar kuyrugun bosalmasini bekleyecek kadar uzundur (project-real-estate: istek basina 19-89 sn).
+SLOW_REQUEST_TIMEOUT_STEPS = (2.0, 8.0, 30.0, 120.0, 300.0)
 
 # Fix #172: yalniz https sunan gelistirme sunuculari (vite `server.https`, `Local: https://localhost:8301/`) http
 # sagligina yanit vermez; uygulamanin KENDI log satirinda bildirdigi yerel https adresi bu kume ile saglik
