@@ -1174,9 +1174,12 @@ def read_dotenv(path: Path) -> dict[str, str]:
 
 def start_pod(
     repo_dir: Path, services: list[dict], app_ports: list[tuple[int, int]],
-    log: Optional[Callable[[str], None]] = None,
+    log: Optional[Callable[[str], None]] = None, host_access: Optional[bool] = None,
 ) -> list[str]:
-    """Start pod + sidecars; returns container names to remove on stop (sidecars first, pod last)."""
+    """Start pod + sidecars; returns container names to remove on stop (sidecars first, pod last).
+
+    `host_access` (Fix #607): publish the sidecar ports on the loopback although a containerized app joins the pod, because
+    another service of the same run is native. None: decided by `app_ports` (Fix #212)."""
     pod = pod_name(repo_dir)
     names = [f"{pod}_{_slug(s['name'])}" for s in services]
     for n in names + [pod]:
@@ -1194,7 +1197,7 @@ def start_pod(
     # Fix #212: a containerized app joins the pod namespace and reaches sidecars on 127.0.0.1:<container port>
     # (or by service name), so its sidecar ports stay inside the pod. Only a natively-run app (no app ports are
     # published by us) reaches them from the host through published ports.
-    host_access = not app_ports
+    host_access = not app_ports if host_access is None else host_access
     app_publish = []
     for host, cont in app_ports:
         app_publish += ["-p", f"{LOOPBACK}:{host}:{cont}"]
