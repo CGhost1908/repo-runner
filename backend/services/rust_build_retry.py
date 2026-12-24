@@ -64,11 +64,27 @@ def _in_container(svc: dict, repo_dir: Path) -> Optional[dict]:
     return {**svc, **info.services[0]}
 
 
+def _published_app(tried: list, lines, svc: dict, repo_dir: Path) -> Optional[dict]:
+    from backend.services import node_pm, published_cli_app
+    if "npm" in tried or not shutil.which("docker"):
+        return None
+    app = published_cli_app.plan(_last_attempt(lines), repo_dir, int(svc.get("port") or 0))
+    if app is None:
+        return None
+    pkg_dir = app.pop("package_dir")
+    major = node_pm.declared_node_major(pkg_dir) or node_pm.native_node_major()
+    return node_pm.containerize_node_service(app, repo_dir, major) if major else None
+
+
 def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> Optional[tuple[dict, str]]:
     """(yeni servis, gunluk aciklamasi) ya da None. Ayni duzeltme iki kez uygulanmaz, en cok MAX_TRIES deneme."""
     tried = list(run.get(RETRY_KEY) or [])
     if len(tried) >= MAX_TRIES or not str(svc.get("framework") or "").startswith("rust"):
         return None
+    if site := _published_app(tried, lines, svc, repo_dir):  # Fix #529
+        run[RETRY_KEY] = [*tried, "npm"]
+        return site, ("Rust kaynağı depoda olmayan üretilmiş dosyayı istiyor; deponun talimatındaki uygulama aracın npm'de "
+                      "yayımlanan hazır sürümüyle çalıştırılıyor (Fix #529)")
     crate = None if never_type_signature(lines) else gated_crate(lines)
     key = crate or (PREVIOUS_RUST if never_type_signature(lines) else None)
     if key is None or key in tried:
