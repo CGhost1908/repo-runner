@@ -18,6 +18,7 @@ from backend.services import native_tools
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.node_pm import resolve_node_cmd
 from backend.services.process_runner import UnsafeShimArgsError, _shim_char_label, unsafe_shim_args
+from backend.services.python_switch import PythonSwitch
 from backend.services.stack_info import REPO_SKIP_DIRS, find_requirements, iter_repo_files, read_text_any
 
 # Repos touched more recently than this already match today's package versions
@@ -762,11 +763,13 @@ class EnvManager:
             log_cb(f"[ERROR] Docker engine did not start within {wait_seconds}s.")
         return False
 
-    def create_venv(self, repo_dir: Path, log_cb: Optional[Callable[[str], None]] = None, run_id: str = "") -> Path:
+    def create_venv(self, repo_dir: Path, log_cb: Optional[Callable[[str], None]] = None, run_id: str = "",
+                    version: Optional[str] = None) -> Path:
+        """`version` verilirse var olan ortam o Python ile yeniden kurulur (Fix #655)."""
         venv_dir = repo_dir / ".venv"
         python_bin = self.get_python_bin(repo_dir)
 
-        if python_bin.exists():
+        if python_bin.exists() and not version:
             if log_cb:
                 log_cb(f"[OK] Reusing existing virtual environment at {venv_dir}")
             return python_bin
@@ -775,10 +778,10 @@ class EnvManager:
             log_cb(f"Creating isolated virtual environment at {venv_dir}...")
 
         cmd = [sys.executable, "-m", "venv", str(venv_dir)]
-        py_ver = self.pick_python_version(repo_dir) if shutil.which("uv") else None
+        py_ver = version or (self.pick_python_version(repo_dir) if shutil.which("uv") else None)
         if py_ver:
             # uv fetches the era-appropriate interpreter so old pins still find wheels
-            cmd = ["uv", "venv", "--seed", "--python", py_ver, str(venv_dir)]
+            cmd = ["uv", "venv", "--seed", *(["--clear"] if version else []), "--python", py_ver, str(venv_dir)]
             if log_cb:
                 log_cb(f"[ENV] Repo era interpreter selected: Python {py_ver} (via uv)")
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -1032,7 +1035,8 @@ class EnvManager:
         repo_dir: Path,
         install_command: str,
         log_cb: Optional[Callable[[str], None]] = None,
-        run_id: str = ""
+        run_id: str = "",
+        allow_python_switch: bool = True
     ) -> bool:
         raw_install = install_command.strip()
         if '"' in raw_install:
@@ -1167,12 +1171,17 @@ class EnvManager:
         if returncode < 0 or (run_id and run_id not in self._active_procs and returncode == 15):
             return False
 
+        switch = self._python_switch(repo_dir, install_command, log_cb, run_id, allow_python_switch)
+        switched = switch.retry("\n".join(pip_output))  # Fix #655: sabit gevsetmeden once
+        if switched is not None:
+            return switched
+
         # Fallback: If requirements.txt failed due to strict old version pins (e.g. Pillow==9.5.0 on Python 3.13)
         req_match = re.search(r"-r\s+(\S+)", install_command)
         req_file = repo_dir / (req_match.group(1) if req_match else "requirements.txt")
         if req_match and req_file.exists():
             kept = self._retry_keeping_pins(repo_dir, python_bin, req_match.group(1), extra_pip_packages(tokens),
-                                            "\n".join(pip_output), log_cb, run_id)  # Fix #623
+                                            "\n".join(pip_output), log_cb, run_id, switch)  # Fix #623
             if kept is not None:
                 return kept
             if log_cb:
@@ -1220,8 +1229,18 @@ class EnvManager:
 
         return False
 
+    def _python_switch(self, repo_dir: Path, install_command: str, log_cb: Optional[Callable[[str], None]],
+                       run_id: str, enabled: bool) -> PythonSwitch:
+        """Fix #655: PyO3 en yuksek Python surumunu yazdiysa ortami o surumle kurup ayni komutu bir kez yineler."""
+        bounds = self.declared_python_range(repo_dir)
+        return PythonSwitch(
+            repo_dir, lambda v: self.python_in_range(v, bounds),
+            lambda v: self.create_venv(repo_dir, log_cb, run_id=run_id, version=v),
+            lambda: self.install_dependencies(repo_dir, install_command, log_cb, run_id, allow_python_switch=False),
+            log_cb or (lambda _line: None), enabled)
+
     def _retry_keeping_pins(self, repo_dir: Path, python_bin: Path, req_name: str, extras: list[str], output: str,
-                            log_cb: Optional[Callable[[str], None]], run_id: str) -> Optional[bool]:
+                            log_cb: Optional[Callable[[str], None]], run_id: str, switch: PythonSwitch) -> Optional[bool]:
         """Fix #623: yalniz derlenemeyen paketin sabiti gevser (pinned_retry). None -> eski esnek kurulum."""
         from backend.services import pinned_retry
 
@@ -1233,8 +1252,8 @@ class EnvManager:
             return self._run_pip_cmd(cmd, repo_dir, tee, run_id=run_id)
 
         kept = pinned_retry.install(python_bin, repo_dir, req_name, extras, output, run,
-                                    log_cb or (lambda _line: None), is_os_bound_requirement)
-        if kept:
+                                    log_cb or (lambda _line: None), is_os_bound_requirement, switch.retry)
+        if kept and not switch.done:
             self._install_undeclared_imports(repo_dir, python_bin, log_cb, run_id)
             self.ensure_ollama_service(repo_dir, log_cb)
         return kept

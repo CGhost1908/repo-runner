@@ -87,8 +87,10 @@ def _command(python_bin: Path, req_name: str, extras: list[str], override: Path,
 
 def install(python_bin: Path, repo_dir: Path, req_name: str, extras: list[str], output: str,
             run: Callable[[list[str], Callable[[str], None]], int], log: Callable[[str], None],
-            unusable: Callable[[str], bool] = lambda _n: False) -> Optional[bool]:
-    """True: kuruldu. False: kullanici durdurdu. None: bu yol uygulanamadi, cagiran eski esnek kuruluma doner."""
+            unusable: Callable[[str], bool] = lambda _n: False,
+            recover: Callable[[str], Optional[bool]] = lambda _out: None) -> Optional[bool]:
+    """True: kuruldu. False: kullanici durdurdu. None: bu yol uygulanamadi, cagiran eski esnek kuruluma doner.
+    `recover`: dusen turun ciktisina sabit gevsetmeyen bir care (Fix #655); None disindaki sonucu kesindir."""
     req_file = repo_dir / req_name
     reqs = requirements(req_file, repo_dir)
     failed = failed_packages(output)
@@ -116,6 +118,8 @@ def install(python_bin: Path, repo_dir: Path, req_name: str, extras: list[str], 
             return True
         if rc < 0 or rc == 15:
             return False
+        if (recovered := recover("\n".join(seen))) is not None:
+            return recovered
         failed = failed_packages("\n".join(seen))
         if not failed:
             return None
