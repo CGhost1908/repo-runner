@@ -62,7 +62,16 @@ def test_toolchain_file_does_not_bring_the_new_compiler_back(tmp_path):
 def test_only_the_broken_registry_crate_is_updated(tmp_path):
     assert rb.gated_crate(GLOSSARY) == "actix-server@2.7.0"
     out, _ = rb.plan_retry({}, GLOSSARY, _svc(), tmp_path)
-    assert out["run_command"].endswith('"mkdir -p assets; cargo update -p actix-server@2.7.0 && cargo run"')
+    assert out["run_command"].endswith('"mkdir -p assets; (cargo update -p actix-server@2.7.0 --recursive || true) && cargo run"')
+
+
+def test_a_second_update_survives_the_already_changed_lock_file(tmp_path):
+    """Fix #572: ilk komut kilidi 2.8.0 yapti; `actix-server@2.7.0` artik eslesmez ama zinciri kesmemeli."""
+    run = {}
+    first, _ = rb.plan_retry(run, GLOSSARY, _svc(), tmp_path)
+    second, _ = rb.plan_retry(run, [x.replace("actix-server-2.7.0", "actix-server-2.8.0") for x in GLOSSARY], first, tmp_path)
+    assert second["run_command"].endswith("(cargo update -p actix-server@2.7.0 --recursive || true) && "
+                                          '(cargo update -p actix-server@2.8.0 --recursive || true) && cargo run"')
 
 
 def test_errors_of_the_repos_own_code_or_of_an_earlier_attempt_are_left_alone(tmp_path):
@@ -129,5 +138,5 @@ def test_failed_local_install_continues_in_the_container(tmp_path, monkeypatch):
     monkeypatch.setattr(routes, "active_runs", runs)
     monkeypatch.setattr(routes, "broadcast_log", lambda rid, m: runs[rid]["logs"].append(m))
     asyncio.run(routes._execute_pipeline("g", RunRequest(port=8301)))
-    assert len(started) == 1 and "cargo update -p actix-server@2.7.0 && cargo run" in started[0], runs["g"]["logs"]
+    assert len(started) == 1 and "(cargo update -p actix-server@2.7.0 --recursive || true) && cargo run" in started[0], runs["g"]["logs"]
     assert runs["g"]["is_healthy"] is True

@@ -6,6 +6,9 @@ Derleyici iletisi degisikligi kendisi soyler (issue #148922). Ayni komut bir kez
 Fix #526 (duyet/glossary-rs 6c868ad): `unresolved import `actix_rt::net`` + `the item is gated behind the `net` feature`:
 Cargo.lock'taki actix-server 2.7.0, bagimliliginin yeni surumunun ozellik arkasina aldigi modulu istemeden kullaniyor.
 Kusur kayit defterindeki crate'te oldugundan yalniz O crate `cargo update -p ad@surum` ile uyumlu surume cikarilir.
+Fix #572 (duyet/glossary-rs 4c206d0): `actix-server` guncellendi ama kilitteki tokio 1.51'in altinda kaldigi icin yalniz 2.8.0'a
+cikti; `net` ozelligini isteyen ilk surum 2.10.0, o da tokio ^1.51 istiyor. `--recursive` crate'in kendi bagimliliklarinin
+kilidini de acar. Kilit dosyasi calisma klasorunde kaldigindan ikinci kosuda `ad@eskisurum` eslesmez: bu, derlemeyi durdurmaz.
 Depo kodundaki hata bu kurallara girmez. Yerel (Windows) derleme de resmi Linux imajinda yeniden denenir.
 """
 import re
@@ -94,8 +97,9 @@ def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> Optional[tuple[di
         return None
     cmd = base["run_command"]
     if crate:
-        new = _CARGO.sub(lambda m: f"cargo update -p {crate} && {m.group(0)}", cmd, count=1)
-        note = f"{crate} kendi bağımlılığıyla uyumsuz; `cargo update -p {crate}` ile uyumlu sürüme çıkarılıyor (Fix #526)"
+        new = _CARGO.sub(lambda m: f"(cargo update -p {crate} --recursive || true) && {m.group(0)}", cmd, count=1)
+        note = (f"{crate} kendi bağımlılığıyla uyumsuz; `cargo update -p {crate} --recursive` ile uyumlu sürüme "
+                "çıkarılıyor (Fix #526/#572)")
     else:
         new = _IMAGE.sub(f"rust:{PREVIOUS_RUST}", cmd, count=1)
         if new != cmd and any((repo_dir / f).is_file() for f in ("rust-toolchain.toml", "rust-toolchain")):
