@@ -78,6 +78,43 @@ def _plain_pip_install_extras(tokens: list[str]) -> Optional[list[str]]:
     return extras
 
 
+_PIP_VALUE_OPTS = frozenset({"-r", "--requirement", "-c", "--constraint", "-e", "--editable", "-i", "--index-url",
+                             "--extra-index-url", "-f", "--find-links", "-t", "--target", "--prefix", "--root",
+                             "--python", "--platform", "--implementation", "--abi", "--only-binary", "--no-binary"})
+_PLAIN_PIP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[A-Za-z0-9._,-]+\])?(?:[=~<>!]=?\S*)?")
+_NOT_PACKAGE_SUFFIX = (".txt", ".toml", ".cfg", ".whl", ".zip", ".gz", ".in", ".json", ".yml", ".yaml")
+
+
+def _norm_pkg(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def extra_pip_packages(tokens: list[str]) -> list[str]:
+    """Fix #595: `pip install -r requirements.txt uvicorn` komutunda `-r` dosyasinin yaninda yazan duz paket adlari.
+
+    Siki surum sabitleri derlenemeyince (Pillow/torch) esnek yeniden denemede yalniz requirements dosyasinin adlari kuruluyordu;
+    komutun kendi ekledigi paket (algilayicinin fastapi icin yazdigi `uvicorn`) dusuyor, sunucu `No module named uvicorn` ile
+    aciliyordu (streamlit-fastapi-model-serving 63cc551.log:403; AI-RVC f341548.log:7 -> :209 ayni dusme). Dosya, yol, URL, secenek
+    ve secenek degerleri paket sayilmaz; ek paket yoksa [] (davranis ayni). Surum kisiti atilir (yeniden deneme zaten esnektir)."""
+    idx = next((i for i, t in enumerate(tokens) if t.lower() == "install"), None)
+    if idx is None:
+        return []
+    out: list[str] = []
+    skip = False
+    for tok in tokens[idx + 1:]:
+        if skip:
+            skip = False
+        elif tok in _PIP_VALUE_OPTS:
+            skip = True
+        elif tok.startswith("-") or not _PLAIN_PIP_NAME.fullmatch(tok):
+            continue
+        else:
+            name = re.split(r"[=~<>!]", tok)[0].strip()
+            if name and not name.lower().endswith(_NOT_PACKAGE_SUFFIX) and not is_os_bound_requirement(name):
+                out.append(name)
+    return out
+
+
 def _flat_layout_top_level(repo_dir: Path) -> tuple[list[str], list[str]]:
     """setuptools flat-layout'un kokte bulacagi (paketler, moduller); __init__.py aranmaz (PEP 420)."""
     pkgs: list[str] = []
@@ -1119,6 +1156,12 @@ class EnvManager:
                 pkg_name = re.split(r"[=~<>!]", clean)[0].strip()
                 if pkg_name and not is_os_bound_requirement(pkg_name):
                     unpinned_pkgs.append(pkg_name)
+            if unpinned_pkgs:  # Fix #595: komutun `-r` dosyasinin yaninda yazdigi paketler de kurulur (uvicorn)
+                have = {_norm_pkg(p) for p in unpinned_pkgs}
+                for extra in extra_pip_packages(tokens):
+                    if _norm_pkg(extra) not in have:
+                        have.add(_norm_pkg(extra))
+                        unpinned_pkgs.append(extra)
 
             if unpinned_pkgs:
                 fallback_cmd = [str(python_bin), "-m", "pip", "install", "--progress-bar", "off", "--prefer-binary"] + unpinned_pkgs
