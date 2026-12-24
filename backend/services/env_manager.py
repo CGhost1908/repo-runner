@@ -840,6 +840,14 @@ class EnvManager:
                        f"kurulum yalnizca bu sefer {flag} ile yeniden deneniyor (repo dosyalarina yazilmaz). "
                        "Uygulama sonradan bu paketlerin derlemesi yuzunden dusurse sorunun kaynagi budur.")
             return list(tokens) + [flag]
+        from backend.services.node_public_mirror import public_mirror_retry
+        mirrored = public_mirror_retry(tokens, output)  # Fix #406
+        if mirrored:
+            if log_cb:
+                log_cb(f"[WARN] {mirrored[1]} kimlik istiyor (401); bu adres herkese acik npm paketlerinin aynasidir. "
+                       "Kurulum bir kez asil npm deposundan ve KILITSIZ deneniyor: surumler ve paket ozetleri deponun "
+                       "kilit dosyasindakinden farkli olabilir (repo dosyalarina yazilmaz).")
+            return mirrored[0]
         if head == "pnpm" and PNPM_STORE_IMPORT_RE.search(output):
             # Fix #189: ortak pnpm deposundan dosya alinamadi (paralel kurulum yarisi / eksik dosya); depo
             # eksik dosyayi bir sonraki kurulumda yeniden indirir. Komut ayni, bayrak eklenmez, tek deneme.
