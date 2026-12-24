@@ -11,6 +11,8 @@ from backend.config import Settings
 from backend.models import RunRequest
 from backend.services.project_meta import ProjectMetaManager
 from backend.services.env_classify import DISK_MARKERS as _DISK_MARKERS
+from backend.services.submodule_recovery import META_KEY as MISSING_SUBMODULES
+from backend.services.submodule_recovery import is_submodule_failure, recover_without_submodules, strip_progress
 
 # Fix #64: per-process, per-destination clone lock (RepoManager is created per request/thread)
 _GIT_CLONE_TIMEOUT = 600  # Fix #49 git clone timeout (s)
@@ -329,18 +331,25 @@ class RepoManager:
             # Fix #194: NTFS-gecersiz adli dosyalar yuzunden dusen klon, gecerli yollarla kurtarilir
             if _recover_ntfs_checkout(target_dir):
                 result = subprocess.CompletedProcess(cmd, 0, result.stdout, result.stderr)
-        if result.returncode != 0:
+        missing: Optional[list[str]] = None
+        if (result.returncode != 0 and is_submodule_failure(result.stderr or "")
+                and not classify_disk_error(result.stderr or "")):
+            # Fix #440: ana depo indi, yalniz alt modul alinamadi (silinmis ya da ozel depo)
+            missing = recover_without_submodules(target_dir, clone_env())
+        if result.returncode != 0 and missing is None:
             _mark_incomplete_clone(target_dir)
             stderr = result.stderr or ""
             if classify_disk_error(stderr):
                 raise RuntimeError(f"{DISK_FULL_MESSAGE} ({_disk_error_detail(stderr)})")
-            raise RuntimeError(f"Git clone failed: {stderr.strip()}")
+            raise RuntimeError(f"Git clone failed: {strip_progress(stderr)}")
 
         # Initialize and save metadata
         meta = ProjectMetaManager.get_meta(target_dir)
         meta["repo_name"] = repo_name
         meta["repo_owner"] = repo_owner
         meta["repo_url"] = clean_url
+        if missing:
+            meta[MISSING_SUBMODULES] = missing
         ProjectMetaManager.save_meta(target_dir, meta)
 
         return target_dir

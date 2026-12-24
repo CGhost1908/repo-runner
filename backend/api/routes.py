@@ -1204,6 +1204,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         target_dir = await asyncio.to_thread(repo_manager.prepare_repo, request, run_id)
         active_runs[run_id]["target_dir"] = target_dir
         log(f"Repository ready: {target_dir}")
+        missing_submodules = ProjectMetaManager.get_meta(target_dir).get("missing_submodules")  # Fix #440
+        if missing_submodules:
+            log(f"[UYARI] Alt modüller indirilemedi (silinmiş ya da özel depo), onlarsız devam ediliyor: {', '.join(missing_submodules)}")
 
         # ==========================================
         # 2. ADIM: TEKNOLOJİYİ TESPİT ET
