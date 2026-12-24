@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from backend.services.node_tool_missing import missing_script_tool
 from backend.services.stack_info import (  # noqa: F401
     PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, read_text_any,
 )
@@ -595,6 +596,9 @@ def workspace_app_package(repo_dir: Path) -> Optional[Path]:
         name = pkg.parent.name.lower()
         if any(h == name or name.startswith(h + "-") or name.endswith("-" + h) for h in _NON_APP_HINTS):
             continue
+        body = next(scripts[k] for k in _RUN_SCRIPTS if k in scripts)
+        if missing_script_tool(pkg, repo_dir, body, _script_tool):  # Fix #400: betigin araci depoda hic kurulmuyor
+            continue
         pref = _APP_DIR_PREF.index(name) if name in _APP_DIR_PREF else len(_APP_DIR_PREF)
         web = 0 if any(d in deps for d in _WEB_DEPS) else 1
         key = (web, pref, len(pkg.relative_to(repo_dir).parts), pkg.parent.as_posix())
@@ -603,7 +607,7 @@ def workspace_app_package(repo_dir: Path) -> Optional[Path]:
     return best[1] if best else None
 
 
-_SUBPKG_SERVER_TOOLS = frozenset({"vite", "next", "nuxt", "nuxi", "astro", "docusaurus"})
+_SUBPKG_SERVER_TOOLS = frozenset({"vite", "next", "nuxt", "nuxi", "astro", "docusaurus", "nest"})  # Fix #400: nest start
 _SUBPKG_KINDS = (("playground", ("playground", "playgrounds")),
                  ("example", ("example", "examples", "demo", "demos", "sandbox")),
                  ("docs", ("docs", "doc")))
