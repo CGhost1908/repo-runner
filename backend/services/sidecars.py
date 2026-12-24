@@ -290,7 +290,7 @@ def _role_compose(repo_dir: Path) -> Optional[Path]:
 # (katayama8000/axum-ddd-rust). (a) counts only when the root has no standard compose file and exactly ONE variant defines a
 # database; (b) the Dockerfile's final FROM image is used when it is an infra image (repo tweaks on top are not applied).
 _VARIANT_COMPOSE = re.compile(r"^(?:docker-)?compose[.-]([\w-]+)\.ya?ml$")
-_VARIANT_SKIP = re.compile(r"(?:^|[-_.])(?:test|tests|ci|e2e|prod|production|staging)(?:[-_.]|$)")
+_VARIANT_SKIP = re.compile(r"(?:^|[-_.])(?:test|tests|ci|e2e|prod|production|staging|override)(?:[-_.]|$)")
 _FROM_LINE = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)", re.IGNORECASE | re.MULTILINE)
 
 

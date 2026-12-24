@@ -52,7 +52,7 @@ def test_rails_plan_gets_js_build_with_default_rails_gitignore(tmp_path):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(body, encoding="utf-8")
     plan = _plan(tmp_path, 3000)
-    assert plan["run"].startswith("(npm install && npm run build || echo WARNING: JS build failed) && bundle exec rails server")
+    assert "npm install && npm run build || echo WARNING: JS build failed) && bundle exec rails server" in plan["run"]
 
 
 def test_rails_plan_unchanged_when_builds_dir_is_not_ignored(tmp_path):

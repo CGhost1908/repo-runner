@@ -488,7 +488,7 @@ async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, targ
     from backend.services import schema_step
     from backend.services.node_pm import resolve_node_cmd, with_corepack_shims
     pod = sidecars.pod_name(target_dir)
-    if pod not in process_runner._containers.get(run_key, []):
+    if pod not in getattr(process_runner, "_containers", {}).get(run_key, []):
         return
     step = await asyncio.to_thread(schema_step.plan, raw_cmd, target_dir, svc_dir)
     if step is None or command_risk.gate([step.command], approved_risky):
