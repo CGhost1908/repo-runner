@@ -256,6 +256,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#325", "e435ed6", ["EdiWang/Moonglade"]),
     # #326 (Madde 10ad): vite resolve.conditions'ta listelenen ozel kosul (@x/source) kaynak dosyaya gidiyorsa #160 o workspace bagimliligini on-derlemez (kaoto: ~112 sn gereksiz forms+kaoto derlemesi)
     ("#326", "cd4ffcc", ["KaotoIO/kaoto"]),
+    # #327 (Madde 10ae): yapilandirma dosyasi .gitignore'daki, diskte olmayan goreli bir .json'u ice aktariyorsa o dosyayi yazan tek betik (build:register) baslatmadan once calisir (open-fixture-library: nuxt.config.js:3 fixtures/register.json eksik, 380951c.log:120)
+    ("#327", "fe63930", ["OpenLightingProject/open-fixture-library"]),
+    # #328 (Madde 10ae): Hugo `.Site.IsServer` v0.139.0'da kaldirildi; imza (can't evaluate field IsServer in type page.Site) gorulunce #310 tek yeniden deneme 0.124.1 imajinda (the-secret-bit: 6c868ad.log:18, tema google-analytics-async.html:1:15)
+    ("#328", "606dd25", ["bit-orbit/the-secret-bit"]),
 ]
 
 
