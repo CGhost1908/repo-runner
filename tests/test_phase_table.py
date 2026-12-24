@@ -387,3 +387,14 @@ def test_madde_10bd_rules_map_to_their_repos():
     assert rules["#538"] == ("1ce4f89", ["code4romania/redirectioneaza"])
     assert rules["#539"] == ("4c206d0", ["ElixirTeSS/TeSS"])
     assert "#537" not in rules
+
+
+def test_madde_10be_rules_cover_merged_fixes_540_to_595():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    expected = {f"#{n}" for n in (*range(540, 563), *range(570, 582), 590, 595)}
+    assert expected <= set(rules), sorted(expected - set(rules))
+    assert not {f"#{n}" for n in range(563, 570)} & set(rules)  # kullanilmamis numara uretilmez
+    assert rules["#578"] == ("048fe6c", ["mCaptcha/mCaptcha", "rust-ui/ui"])
+    assert rules["#580"] == ("133135f", ["Crossmint/crossmint-sdk"])
+    assert rules["#595"][1] == ["davidefiocco/streamlit-fastapi-model-serving", "mason369/AI-RVC"]
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
