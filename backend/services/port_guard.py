@@ -9,6 +9,8 @@ TRIAL_SERVER_PORTS = {7097, 7098, 7099}  # tools/restart_server.sh deneme sunucu
 MIN_FREEABLE_PORT = 1024
 MAX_PORT = 65535
 PARENT_CHAIN_DEPTH = 5
+# Kapsayici/WSL portlarini bu surecler dinler; oldurmek tek portu degil butun Docker'i (ya da WSL'i) kapatir.
+DOCKER_PROCESS_NAMES = {"com.docker.backend.exe", "docker desktop.exe", "vpnkit.exe", "wslrelay.exe"}
 
 
 def _parse_port(value) -> int | None:
@@ -82,6 +84,10 @@ def protected_pids() -> set[int]:
     if shell.isdigit():
         pids.add(int(shell))
     return pids
+
+
+def is_docker_process(name: str) -> bool:
+    return (name or "").lower() in DOCKER_PROCESS_NAMES
 
 
 def is_protected_pid(pid: int) -> bool:

@@ -27,6 +27,10 @@ class UnsafeShimArgsError(ValueError):
     """Windows .cmd/.bat shim'ine cmd.exe metakarakteri gidecekti (BatBadBut); surec baslatilmadi."""
 
 
+class PortBusyError(RuntimeError):
+    """Port, Repo Runner'a ait olmayan bir Docker kapsayicisinda; bosaltilamaz."""
+
+
 def unsafe_shim_args(argv: list, os_name: Optional[str] = None) -> list[str]:
     """nt + argv[0] .cmd/.bat ise argv[1:]'de bulunan cmd metakarakterlerini (sirayla, tekrarsiz) dondurur."""
     if (os_name or os.name) != "nt" or not argv or not str(argv[0]).lower().endswith((".cmd", ".bat")):
@@ -324,6 +328,27 @@ class ProcessRunner:
             "suggested_free_port": suggested
         }
 
+    def _free_docker_port(self, port: int, log_cb: Optional[Callable[[str], None]] = None) -> None:
+        """Portu Docker yayimliyorsa yalniz kendi rr_ kapsayicimizi kaldirir; Docker'in surecine dokunmaz.
+
+        2026-12-24 10:02: 5173'u dinleyen com.docker.backend.exe'ye taskkill gitti, butun kapsayicilar durdu.
+        """
+        try:
+            res = subprocess.run(
+                ["docker", "ps", "--filter", f"publish={port}", "--format", "{{.Names}}"],
+                capture_output=True, text=True, timeout=15, check=False, stdin=subprocess.DEVNULL)
+            names = res.stdout.split() if res.returncode == 0 else []
+        except (OSError, subprocess.SubprocessError):
+            names = []
+        if not names or any(not n.startswith("rr_") for n in names):
+            owner = ", ".join(names) or "bilinmiyor / unknown"
+            raise PortBusyError(f"Port {port} is already in use by a Docker/WSL process (container: {owner}). Stop it or "
+                                f"choose another port. / Port {port} Docker ya da WSL tarafından kullanılıyor.")
+        for name in names:
+            if log_cb:
+                log_cb(f"[INFO] Port {port} is published by our container {name}. Removing it...")
+            self._remove_container(name)
+
     def free_port(self, port: int, log_cb: Optional[Callable[[str], None]] = None) -> list[int]:
         """
         Ensures the target port is free before launching a new application.
@@ -342,10 +367,13 @@ class ProcessRunner:
                 port_map = self._scan_all_tcp_listeners()
                 listeners = port_map.get(port, [])
                 protected_pids = port_guard.protected_pids()
+                if any(port_guard.is_docker_process(item.get("process_name", "")) for item in listeners):
+                    self._free_docker_port(port, log_cb)
                 pids_to_kill = {
                     item["pid"]
                     for item in listeners
                     if item["pid"] > 4 and item["pid"] not in protected_pids
+                    and not port_guard.is_docker_process(item.get("process_name", ""))
                 }
 
                 for pid in pids_to_kill:
@@ -359,6 +387,8 @@ class ProcessRunner:
                         check=False
                     )
                     killed_pids.append(pid)
+            except PortBusyError:
+                raise
             except Exception:
                 pass
         return killed_pids

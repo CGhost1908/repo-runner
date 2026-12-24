@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
 
@@ -500,6 +501,36 @@ class Backend:
 
 # ---------------------------------------------------------------- tek repo denemesi
 
+def extra_service_ports(det: dict, own_port: int) -> set[int]:
+    """Cok servisli reponun, isciye ozel port disindaki sabit portlari (on yuz hep 5173)."""
+    return {s["port"] for s in det.get("services") or []
+            if isinstance(s, dict) and s.get("port") and s.get("enabled", True)} - {own_port}
+
+
+class PortLeases:
+    """Ayni sabit portu isteyen iki deneme ayni anda kosmaz: biri otekinin on yuzunu kapatiyor ya da saglik
+    kontrolune otekinin sayfasi yanit veriyordu. Portlar topluca alinir, bu yuzden kilitlenme olmaz."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._held: set[int] = set()
+
+    @contextmanager
+    def hold(self, ports: set[int]):
+        with self._cond:
+            self._cond.wait_for(lambda: not (self._held & ports))
+            self._held |= ports
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._held -= ports
+                self._cond.notify_all()
+
+
+PORT_LEASES = PortLeases()
+
+
 class Trial:
     def __init__(self, client: httpx.Client, port: int, commit: str) -> None:
         self.c = client
@@ -534,7 +565,8 @@ class Trial:
         verdict, _ = scope_verdict(det)
         if verdict != "in_scope":
             return {**rec, "verdict": verdict}
-        return self._run(rec, url, det)
+        with PORT_LEASES.hold(extra_service_ports(det, self.port)):
+            return self._run(rec, url, det)
 
     def _run(self, rec: dict, url: str, det: dict) -> dict[str, Any]:
         t0 = time.monotonic()

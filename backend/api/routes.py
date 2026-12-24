@@ -29,7 +29,7 @@ from backend.services.repo_manager import RepoManager
 from backend.services.detector import StackDetector
 from backend.services.env_manager import EnvManager
 from backend.services.process_runner import (
-    ProcessRunner, UnsafeShimArgsError, shell_metachars, shell_refusal_message,
+    PortBusyError, ProcessRunner, UnsafeShimArgsError, shell_metachars, shell_refusal_message,
 )
 from backend.services.project_meta import ProjectMetaManager
 from backend.services import desktop_runner
@@ -1559,6 +1559,12 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
     except UnsafeShimArgsError as e:
         # Fix #57: Fix #46 reddi (kurulum ya da baslatma) Turkce hata olarak durum kaydina ulasir
         _refuse_unsafe_command(run_id, str(e), active_runs[run_id].get("target_dir"), request, log)
+    except PortBusyError as e:
+        await asyncio.to_thread(process_runner.stop, run_id)  # cok servisli kosuda once acilan servisler kalmasin
+        log(f"[ERROR] {e}")
+        active_runs[run_id]["error"] = str(e)
+        active_runs[run_id]["status"] = StatusEnum.FAILED
+        ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
     except Exception as e:
         log(f"[ERROR] Critical Error: {str(e)}")
         active_runs[run_id]["status"] = StatusEnum.FAILED

@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException
 from backend.models import StatusEnum
 from backend.services.project_meta import ProjectMetaManager
 from backend.services import port_guard
+from backend.services.process_runner import PortBusyError
 from backend.api.routes import active_runs, process_runner, settings
 
 router = APIRouter(prefix="/api")
@@ -160,7 +161,10 @@ async def free_target_port(port: int):
             r_data["status"] = StatusEnum.STOPPED
             r_data["is_healthy"] = False
 
-    killed_pids = await asyncio.to_thread(process_runner.free_port, port)
+    try:
+        killed_pids = await asyncio.to_thread(process_runner.free_port, port)
+    except PortBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
         "status": "freed",
         "port": port,
