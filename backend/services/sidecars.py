@@ -326,6 +326,14 @@ def skipped_tool_services(repo_dir: Path) -> list[str]:
     ]
 
 
+def _resolved_port(entry, variables: dict[str, str]):
+    """Fix #485: `${REDIS_PORT-6379}:${REDIS_PORT-6379}` / `${DB_PORT:-5433}:5432` are resolved before they are read (the first
+    form gave no port at all, the second lost the host side); an unresolvable entry is read as before."""
+    if not isinstance(entry, str) or "$" not in entry:
+        return entry
+    return resolve_vars(entry, variables) or entry
+
+
 def infra_services(repo_dir: Path) -> list[dict]:
     """Infra services from the first compose file found: name, image, env, command, container ports."""
     out = []
@@ -336,7 +344,7 @@ def infra_services(repo_dir: Path) -> list[dict]:
         if isinstance(env, dict):
             env = [f"{k}={'' if v is None else v}" for k, v in env.items()]
         variables = compose_variables(repo_dir)
-        port_pairs = [pair for p in svc.get("ports") or [] if (pair := _port_pair(p))]
+        port_pairs = [pair for p in svc.get("ports") or [] if (pair := _port_pair(_resolved_port(p, variables)))]
         if not port_pairs and (dp := default_port(image_base)):  # Fix #236
             port_pairs = [(dp, dp)]
         entrypoint = compose_details.words(svc.get("entrypoint"), variables)  # Fix #483
