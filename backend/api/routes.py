@@ -863,11 +863,9 @@ async def _try_ruby_ffi_retry(run_id: str, request: RunRequest, target_dir: Path
     return True
 
 
-async def _try_next_nudge_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
-                                stack_info, log) -> bool:
-    """Fix #256: Next CLI'nin tek seferlik yukseltme onerisiyle (`Retry the same command`) duran komut AYNEN bir kez
-    yeniden denenir (next_nudge_retry.plan_retry). Uyari gunlukte kalir; yukseltme calistirilmaz."""
-    from backend.services import next_nudge_retry
+async def _rerun_same_command(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path, stack_info,
+                              log, planner, message: str) -> bool:
+    """`planner.plan_retry` imzayi taniyorsa AYNI komutu kurulumsuz bir kez yeniden calistirir."""
     try:
         wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
     except ValueError:
@@ -875,14 +873,13 @@ async def _try_next_nudge_retry(run_id: str, request: RunRequest, target_dir: Pa
     svc = {"framework": stack_info.framework, "install_command": stack_info.install_command,
            "run_command": stack_info.run_command, "port": request.port, "working_dir": wd}
     run = active_runs[run_id]
-    out = await asyncio.to_thread(next_nudge_retry.plan_retry, run, run.get("logs", []), svc)
+    out = await asyncio.to_thread(planner.plan_retry, run, run.get("logs", []), svc)
     if out is None:
         return False
     if command_risk.gate([out["run_command"]], request.approved_risky):
-        run.pop(next_nudge_retry.RETRY_KEY, None)
+        run.pop(planner.RETRY_KEY, None)
         return False
-    log("[RETRY] Next.js yükseltme önerisi gösterip durdu (Fix #256, tek seferlik): aynı komut bir kez yeniden deneniyor; "
-        "uyarı yukarıda duruyor, yükseltme çalıştırılmıyor.")
+    log(message)
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
@@ -891,6 +888,27 @@ async def _try_next_nudge_retry(run_id: str, request: RunRequest, target_dir: Pa
     run["status"] = StatusEnum.CLONING
     await _execute_pipeline(run_id, retry_req)
     return True
+
+
+async def _try_next_nudge_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                stack_info, log) -> bool:
+    """Fix #256: Next CLI'nin tek seferlik yukseltme onerisiyle (`Retry the same command`) duran komut AYNEN bir kez
+    yeniden denenir (next_nudge_retry.plan_retry). Uyari gunlukte kalir; yukseltme calistirilmaz."""
+    from backend.services import next_nudge_retry
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, next_nudge_retry,
+        "[RETRY] Next.js yükseltme önerisi gösterip durdu (Fix #256, tek seferlik): aynı komut bir kez yeniden deneniyor; "
+        "uyarı yukarıda duruyor, yükseltme çalıştırılmıyor.")
+
+
+async def _try_docker_pull_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                 stack_info, log) -> bool:
+    """Fix #409: imaj indirmesi gecici ag hatasiyla kesildi -> ayni komut bir kez (docker_pull_retry.plan_retry)."""
+    from backend.services import docker_pull_retry
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, docker_pull_retry,
+        "[RETRY] Docker imajı indirilirken ağ bağlantısı kesildi (Fix #409, tek seferlik): aynı komut yeniden deneniyor; "
+        "inen katmanlar korunur.")
 
 
 async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path, stack_info,
@@ -907,6 +925,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_log_dir_retry,  # Fix #254
         _try_ruby_ffi_retry,  # Fix #255
         _try_next_nudge_retry,  # Fix #256
+        _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
     )
     for attempt in attempts:
         if await attempt(run_id, request, target_dir, svc_work_dir, stack_info, log):
