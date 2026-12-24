@@ -541,9 +541,9 @@ async def _start_sidecars_if_needed(
     declared = compose_native_env.app_environment(  # Fix #368: other `environment:` keys of the compose app (healthysync: API_TOKEN)
         target_dir, infra, own_envs, [*lead, *(explicit_env or {}), *os.environ])
     native = {**sidecars.compose_env_file_env(target_dir, infra, own_envs),  # Fix #352
-              **declared,
               **sidecars.compose_app_host_env(target_dir, infra, own_envs), **native}  # Fix #355 (compose environment wins over env_file)
     native = {**{k: v for s in infra if s.get("native_env") for k, v in s["app_env"].items()}, **native}  # Fix #492
+    native = {**declared, **native}  # Fix #368: lowest priority, every rule above keeps its value
     if native:
         log("[SIDECAR] yerel uygulama: yan servis adı 127.0.0.1'e çevrildi: " + ", ".join(native))
     return [f"{k}={v}" for k, v in native.items()] + cmd
@@ -1587,8 +1587,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     await asyncio.to_thread(env_manager.ensure_docker_daemon, log)
                 if idx == 0:
                     pre_sidecar_cmd = cmd
-                    cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False,
-                                                          explicit_env=svc_extra_env)
+                    cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False, explicit_env=svc_extra_env)
                     await _django_makemigrations_step(svc.run_command, pre_sidecar_cmd, cmd, svc_dir, target_dir,
                                                       stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
                     await _schema_step(proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
