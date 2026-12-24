@@ -522,7 +522,7 @@ async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, targ
 
 async def _start_sidecars_if_needed(
     cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None], companions: bool = True,
-    explicit_env: Optional[dict] = None,
+    explicit_env: Optional[dict] = None, retry_run: Optional[dict] = None,
 ) -> list[str]:
     """Bring up compose-declared databases/caches before the app; containerized apps join their network."""
     from backend.services import ci_services_sidecar, companion_sidecar, compose_native_env, dotenv_override, symlink_clone
@@ -531,7 +531,9 @@ async def _start_sidecars_if_needed(
     infra = sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir)
     if companions:  # Fix #496: the frontend's own backend; a multi-service run already starts it itself
         infra = infra + companion_sidecar.services(svc_dir, target_dir)
-    infra = infra + ci_services_sidecar.for_run(active_runs.get(run_key.split(":", 1)[0]), target_dir, infra)  # Fix #624
+    # Fix #624; cok servisli kosuda (Fix #600) deneme kaydi servise aittir
+    recorded = retry_run if retry_run is not None else active_runs.get(run_key.split(":", 1)[0])
+    infra = infra + ci_services_sidecar.for_run(recorded, target_dir, infra)
     if not infra or not await asyncio.to_thread(env_manager.ensure_docker_daemon, log):
         return cmd
     is_docker_app = bool(cmd) and cmd[0] == "docker"
@@ -1225,6 +1227,8 @@ async def _service_rule_retry(rules, run_id: str, request: RunRequest, target_di
     if plan is None or active_runs[run_id].get("status") == StatusEnum.STOPPED:
         return None
     moved, install = plan
+    if values := state.get(named_env_retry.ENV_KEY):  # Fix #621: uretilen parola kullaniciya durum kaydinda gorunur
+        active_runs[run_id][named_env_retry.ENV_KEY] = {**active_runs[run_id].get(named_env_retry.ENV_KEY, {}), **values}
     if install and not await asyncio.to_thread(env_manager.install_dependencies, svc_dir, install, log, run_id):
         return None
     log(f"[RETRY] [{svc.role.upper()}] Fix #600: yalnız bu servis yeniden başlatılıyor; öteki servisler çalışmaya devam ediyor.")
@@ -1864,7 +1868,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     await asyncio.to_thread(env_manager.ensure_docker_daemon, log)
                 if idx == 0:
                     pre_sidecar_cmd = cmd
-                    cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False, explicit_env=svc_extra_env)
+                    cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False,
+                                                          explicit_env=svc_extra_env, retry_run=retry_state.get(svc.id, {}))
                     await _django_makemigrations_step(svc.run_command, pre_sidecar_cmd, cmd, svc_dir, target_dir,
                                                       stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
                     await _schema_step(proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
@@ -1907,7 +1912,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                             h, live_port = await _health_with_port_discovery(
                                 svc.port, proc_key, _health_timeout(svc.framework), log)
                             continue
-                        if proc.poll() == 0:
+                        if proc.poll() == 0 and not late_health.ended_with_exception(own):  # Fix #592
                             break
                         moved = await _service_rule_retry(
                             _retry_while_alive if proc.poll() is None else _retry_after_exit,

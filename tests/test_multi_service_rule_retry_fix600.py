@@ -10,7 +10,7 @@ import pytest
 
 from backend.api import routes
 from backend.models import RunRequest, ServiceConfig, StatusEnum
-from backend.services import missing_env_retry, named_env_retry, service_retry
+from backend.services import ci_services_sidecar, missing_env_retry, named_env_retry, service_retry
 
 DB_ENGINE = ["    'ENGINE': env('DB_ENGINE'),", "    raise ImproperlyConfigured(error_msg) from exc",
              "django.core.exceptions.ImproperlyConfigured: Set the DB_ENGINE environment variable"]
@@ -22,6 +22,8 @@ ENV_DEV = "DB_ENGINE=django.db.backends.sqlite3\nDB_NAME=apivault\n"
 
 class Runner:
     """`needs` adlarinin tumu ortamda olmadan arka uc `crash[i]` satirlariyla duser (alive=True: surec yasar, port acilmaz)."""
+
+    exit_code = 1
 
     def __init__(self, needs, crash, alive=False, frontend_noise=(), error_500=False):
         self.needs, self.crash, self.alive, self.noise, self.error_500 = needs, crash, alive, frontend_noise, error_500
@@ -41,7 +43,7 @@ class Runner:
                 log_cb(ln)
         self.started.append((key, list(cmd)))
         self.live[key], self.envs[key] = ok, env
-        code = 1 if missing and not self.alive else None
+        code = self.exit_code if missing and not self.alive else None
         return SimpleNamespace(poll=lambda: code, returncode=code)
 
     def stop(self, key, children=True):
@@ -111,7 +113,8 @@ def test_two_rules_in_a_row_recover_only_the_backend(tmp_path, monkeypatch, aliv
     assert run["is_healthy"] is True and run["status"] == StatusEnum.RUNNING
     assert installs == ["pip install .", "npm install"]                          # kurulum yinelenmez
     assert run["services"][0]["install_command"] == "pip install ."
-    assert missing_env_retry.ENV_KEY not in run and named_env_retry.ENV_KEY not in run
+    assert missing_env_retry.ENV_KEY not in run and named_env_retry.RETRY_KEY not in run   # sinirlar servise ait
+    assert "APP_SECRET_KEY" in run[named_env_retry.ENV_KEY]                      # Fix #621: deger durum kaydinda okunur
     assert "abcdefghijklmnopqrstuvwxyz123456" not in "\n".join(run["logs"])
 
 
@@ -120,6 +123,25 @@ def test_rule_that_does_not_help_ends_in_failure(tmp_path, monkeypatch):
     run, _ = _run(tmp_path, monkeypatch, runner)                                 # depoda deger yok
     assert len(runner.started) == 2 and runner.stopped == []
     assert run["is_healthy"] is False and run["status"] == StatusEnum.FAILED
+
+
+@pytest.mark.parametrize("tail,recovered", [([], True), (["bitti"] * 60, False)])
+def test_exit_code_zero_counts_only_with_an_exception(tmp_path, monkeypatch, tail, recovered):  # Fix #592
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend" / ".env.dev").write_text(ENV_DEV, encoding="utf-8")
+    runner = Runner(["DB_ENGINE"], [["RuntimeError: DB_ENGINE is required."] + tail])
+    runner.exit_code = 0
+    run, _ = _run(tmp_path, monkeypatch, runner)
+    assert run["is_healthy"] is recovered and len(runner.started) == (3 if recovered else 2)
+
+
+def test_ci_sidecar_record_belongs_to_the_service(tmp_path, monkeypatch):  # Fix #624
+    seen = []
+    monkeypatch.setattr(ci_services_sidecar, "for_run", lambda run, repo, infra: seen.append(dict(run)) or [])
+    monkeypatch.setattr(named_env_retry, "plan", lambda run, *a: run.update(
+        {ci_services_sidecar.ACTIVE_KEY: True, named_env_retry.RETRY_KEY: [["X"]]}) or ({"X": "1"}, "ci") if "X" not in run.get(named_env_retry.ENV_KEY, {}) else None)
+    run, _ = _run(tmp_path, monkeypatch, Runner(["X"], [["boom"]]))
+    assert run["is_healthy"] is True and not seen[0] and seen[1][ci_services_sidecar.ACTIVE_KEY] is True
 
 
 def test_rounds_are_bounded(tmp_path, monkeypatch):
