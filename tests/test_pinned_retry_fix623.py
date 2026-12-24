@@ -42,7 +42,7 @@ def manager(tmp_path, monkeypatch):
         cmds.append(cmd)
         if "--override" in cmd:
             overrides.append((tmp_path / ".venv" / pinned_retry.OVERRIDE_NAME).read_text(encoding="utf-8").splitlines())
-        rc, lines = script.pop(0)
+        rc, lines = (0, []) if cmd[:3] == ["uv", "pip", "check"] else script.pop(0)  # Fix #656 denetimi: eksik yok
         for line in lines:
             log_cb(line)
         return rc
