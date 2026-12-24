@@ -399,6 +399,10 @@ def provision_required_env_files(pkg_dir: Path, log_cb=None, repo_root: Optional
                 except OSError:
                     content = ""
                 break
+        if tpl_used is None:  # Fix #495: sablon `[{name, defaultValue, required}]` JSON listesi olabilir
+            from backend.services import env_json_template
+            content, json_name = env_json_template.content(target.parent)
+            tpl_used = json_name or None
         try:
             with open(target, "x", encoding="utf-8") as fh:  # 'x': var olan dosyanin ustune asla yazmaz
                 fh.write(content)
