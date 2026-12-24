@@ -20,7 +20,7 @@ from backend.services.config_templates import provision_config_templates
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import late_health
+from backend.services import build_progress, late_health
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -956,13 +956,32 @@ async def _run_build_services(run_id: str, builds: list[ServiceConfig], target_d
     return True
 
 
+async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str], None], server_error) -> bool:
+    """Portu `timeout` sn bekler; kapsayicida derleme ilerliyorsa bekleme uzar (services/build_progress.py)."""
+    async def check(seconds: float) -> bool:
+        return await process_runner.check_health(port, timeout_seconds=seconds, run_id=run_id)
+
+    run = active_runs.get(run_id.split(":", 1)[0])
+    if timeout < CONTAINER_HEALTH_TIMEOUT_S or run is None:
+        return await check(timeout)
+
+    def alive() -> bool:
+        proc = getattr(process_runner, "_processes", {}).get(run_id)
+        return (run.get("status") not in (StatusEnum.STOPPED, StatusEnum.FAILED)
+                and not (proc is not None and proc.poll() is not None)
+                and not (server_error and server_error(run_id)))
+
+    progress = build_progress.BuildProgress(lambda: list(run.get("logs") or []), port)
+    return await build_progress.wait_healthy(check, progress, timeout, alive, log)
+
+
 async def _health_with_port_discovery(
     port: int, run_id: str, timeout: float, log: Callable[[str], None]
 ) -> tuple[bool, int]:
     """Health-check the requested port; if the app bound a different one (hardcoded :8080 etc.), find and use it."""
-    if await process_runner.check_health(port, timeout_seconds=timeout, run_id=run_id):
-        return True, port
     server_error = getattr(process_runner, "server_error", None)  # sahte calistiricilarda olmayabilir
+    if await _wait_port(port, run_id, timeout, log, server_error):
+        return True, port
     if server_error and server_error(run_id):  # Fix #131: port dogru, uygulama hata veriyor; port aramasi gereksiz
         log(f"[ERROR] Sunucu :{port} portunda ayakta ama isteklere HTTP 500 dönüyor: uygulama hatası "
             f"(eksik veritabanı/şema, ulaşılamayan servis vb.; yukarıdaki günlüğe bakın). / The server is up on "

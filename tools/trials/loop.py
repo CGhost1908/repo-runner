@@ -34,6 +34,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend.api.routes import CONTAINER_HEALTH_TIMEOUT_S  # noqa: E402
+from backend.services.build_progress import EXTEND_MARKER, STEP_S as EXTEND_STEP_S  # noqa: E402
 from backend.services.scope import OUT_OF_SCOPE_REASONS  # noqa: E402
 from tools.trials.classify import classify_log  # noqa: E402
 
@@ -135,6 +136,11 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
                 if container_cap > deadline:
                     deadline, extended = container_cap, True
                 cap = max(cap, container_cap)
+            if any(isinstance(x, str) and x.lstrip().startswith(EXTEND_MARKER) for x in logs[last_len:]):
+                extend_cap = now + EXTEND_STEP_S + window  # urun derleme surdugu icin beklemeyi uzatti; dongu onu izler
+                if extend_cap > deadline:
+                    deadline, extended = extend_cap, True
+                cap = max(cap, extend_cap)
             last_len, last_progress = n, now
         if st.get("is_healthy") or s in ("failed", "stopped") or st.get("app_error") or st.get("health_timeout"):  # Fix #131, #138
             return st, statuses, False, None

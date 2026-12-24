@@ -1,0 +1,80 @@
+"""Kapsayici icinde derleme/kurulum surerken saglik bekleme suresini uzatir.
+
+Kapsayicida derleme calistirma adiminin icindedir; sabit 900 sn derlemeyi de sayiyordu. 24 Aralik 2026 taramasinda
+850 sn'den uzun surup basarisiz olan 17 deneme icinde 10'u kesildigi anda hala derleniyordu (qarax, WolfStack, miru,
+pretalx ...); referee_hub derlemeyi bitirip veritabanini kurarken kesildi. Sure yalniz ILERLEME kaniti varken uzar.
+"""
+import asyncio
+import re
+import time
+from typing import Awaitable, Callable, Optional
+
+BUILD_IDLE_S = 300.0   # son derleme izinden sonra uygulamaya taninan sure
+BUILD_CAP_S = 2700.0   # saglik beklemesinin kesin ust siniri
+STEP_S = 60.0          # her uzatmada beklenen dilim
+SAMPLE_S = 3.0
+EXTEND_MARKER = "[WAIT] Derleme sürüyor"  # deneme dongusu da kendi sinirini bu satirla uzatir
+
+_PREFIX = re.compile(r"^\s*\[[A-Z_]+ :(\d+)\]\s*")
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_OWN_LINE = re.compile(r"^(?:\[[A-Z]+\]|-->|\$ )")  # Repo Runner'in kendi satirlari ilerleme sayilmaz
+# Uzun sure cikti vermeden calisan adimlar: son satir buysa derleme hala suruyor demektir
+_SILENT_BUILD = re.compile(r"^(?:Building\.\.\.|Building wheels? for .*|Preparing metadata .*|Determining projects to restore\.\.\.)\s*$")
+_BUILD_LINE = re.compile(
+    r"^\s*(?:Compiling |Downloading |Downloaded |Checking |Fresh |Building |Installing |Collecting |Restored |Unpacking |"
+    r"Setting up |Get:\d+ |> Task :|\[\d+/\d+\]|\[INFO\] (?:Building|Compiling|Downloading|---)|go: downloading |"
+    r"Progress: resolved|Done in [\d.]+|added \d+ packages|Resolved, downloaded and extracted|Status: Downloaded newer image|.*\.(?:csproj|cs)\b.*(?:warning|->)|.*-> .*\.dll)")
+
+
+def _service_lines(logs: list, port: int) -> list[str]:
+    """Bu portun servis satirlari (cok servisli kosuda `[BACKEND :8308] ...`); onekli satir yoksa hepsi."""
+    rows = [(_PREFIX.match(x), x) for x in (_ANSI.sub("", str(l)) for l in logs)]
+    mine = [x[m.end():] for m, x in rows if m and int(m.group(1)) == port]
+    return [x for x in (mine or [x for m, x in rows if not m]) if x.strip() and not _OWN_LINE.match(x)]
+
+
+class BuildProgress:
+    """Gunlugu izler ve son derleme izinin zamanini tutar."""
+
+    def __init__(self, read_logs: Callable[[], list], port: int, clock: Callable[[], float] = time.monotonic) -> None:
+        self._read, self._port, self._clock = read_logs, port, clock
+        self._seen = 0
+        self._silent = False
+        self._last_build: Optional[float] = None
+
+    def observe(self) -> None:
+        lines = _service_lines(self._read(), self._port)
+        fresh, self._seen = lines[self._seen:], len(lines)
+        if not fresh:
+            return
+        if self._silent or any(_BUILD_LINE.match(x) or _SILENT_BUILD.match(x) for x in fresh):
+            self._last_build = self._clock()  # sessiz adim simdi bitti ya da yeni derleme satiri geldi
+        self._silent = bool(_SILENT_BUILD.match(fresh[-1]))
+
+    def active(self) -> bool:
+        self.observe()
+        return self._silent or (self._last_build is not None and self._clock() - self._last_build <= BUILD_IDLE_S)
+
+
+async def wait_healthy(check: Callable[[float], Awaitable[bool]], progress: BuildProgress, base_s: float,
+                       alive: Callable[[], bool], log: Callable[[str], None],
+                       clock: Callable[[], float] = time.monotonic, cap_s: float = BUILD_CAP_S) -> bool:
+    """`check(sure)` ile base_s bekler; derleme ilerledikce STEP_S'lik dilimlerle, en cok cap_s'ye kadar surdurur.
+
+    `alive()` False ise (surec bitti, kullanici durdurdu, sunucu 500 donuyor) uzatilmaz."""
+    async def sample() -> None:
+        while True:
+            progress.observe()
+            await asyncio.sleep(SAMPLE_S)
+
+    start = clock()
+    sampler = asyncio.create_task(sample())
+    try:
+        ok = await check(base_s)
+        while not ok and alive() and progress.active() and clock() - start + STEP_S <= cap_s:
+            log(f"{EXTEND_MARKER}: {int(clock() - start)} sn geçti, bekleme uzatılıyor (en çok {int(cap_s)} sn). / "
+                "Still building; waiting longer.")
+            ok = await check(STEP_S)
+        return ok
+    finally:
+        sampler.cancel()
