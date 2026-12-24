@@ -733,6 +733,58 @@ async def _try_log_dir_retry(run_id: str, request: RunRequest, target_dir: Path,
     return True
 
 
+async def _live_sidecar_env(run_id: str) -> Optional[dict[str, str]]:
+    """Fix #359: Runner'in kurdugu yan servis ayaktaysa sunucunun ortami (yoksa None: eski durdur+yeniden baslat yolu)."""
+    has_sidecar = getattr(process_runner, "has_sidecar", None)
+    if not has_sidecar or not await asyncio.to_thread(has_sidecar, run_id):
+        return None
+    return await asyncio.to_thread(process_runner.process_env, run_id)
+
+
+async def _django_migrate_in_place(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                   stack_info, log, cmd: list[str], env: dict[str, str]) -> bool:
+    """Fix #359: yan servis (PostgreSQL) VARKEN `migrate --noinput` sunucunun kendi ortamiyla (tasinan port/ad dahil)
+    calisir. Sunucu ve yan servis durdurulmaz (eskiden `stop` pod'u siliyor, migrate olmayan veritabanina baglaniyordu,
+    yeniden deneme bos bir pod kuruyordu); Django yeniden baslamadan yeni semayi gorur, saglik kontrolu yinelenir."""
+    run = active_runs[run_id]
+    run.pop("app_error", None)  # deneme dongusu bu isareti gorunce kosuyu bitirip /stop cagiriyor
+    run["status"] = StatusEnum.INSTALLING
+    log("[RETRY] Veritabanı şeması yok (Fix #290/#315/#359): sunucu ve yan servis AYAKTA bırakıldı, `migrate --noinput` "
+        "yan servis veritabanında bir kez çalıştırılıyor.")
+
+    def _give_up() -> bool:
+        run["app_error"] = "http_500"
+        run["status"] = StatusEnum.RUNNING
+        return False
+
+    try:
+        done = await asyncio.to_thread(
+            subprocess.run, cmd, cwd=str(svc_work_dir), env={**os.environ, **env}, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"[WARNING] migrate çalıştırılamadı: {exc}")
+        return _give_up()
+    for line in ((done.stdout or "") + (done.stderr or "")).splitlines()[-15:]:
+        log(f"[migrate] {line}")
+    if done.returncode != 0:
+        log(f"[WARNING] migrate başarısız (çıkış {done.returncode}); yeniden denenmiyor.")
+        return _give_up()
+    run["status"] = StatusEnum.RUNNING
+    healthy, live_port = await _health_with_port_discovery(
+        request.port, run_id, _single_service_health_timeout(_health_timeout(stack_info.framework), stack_info.framework), log)
+    if healthy:
+        request.port = live_port
+        run["port"] = live_port
+        run["is_healthy"] = True
+        log(f"[SUCCESS] Application is live at http://localhost:{request.port}")
+        ProjectMetaManager.record_run_result(
+            repo_dir=target_dir, status="SUCCESS", repo_url=request.repo_url,
+            recipe={"framework": stack_info.framework, "install_command": stack_info.install_command,
+                    "run_command": stack_info.run_command, "port": request.port, "entrypoint": stack_info.entrypoint,
+                    "is_standard": stack_info.is_standard, "services": getattr(stack_info, "services", []), "env_vars": {}})
+    return True
+
+
 async def _try_django_migrate_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                     stack_info, log) -> bool:
     """Fix #290: Django `runserver` ayakta, gunlukte `unapplied migration(s)` + `sqlite3.OperationalError: no such table`
@@ -751,6 +803,10 @@ async def _try_django_migrate_retry(run_id: str, request: RunRequest, target_dir
     if command_risk.gate([raw], request.approved_risky):
         run.pop(django_migrate_retry.RETRY_KEY, None)
         return False
+    live_env = await _live_sidecar_env(run_id)
+    if live_env is not None:
+        return await _django_migrate_in_place(run_id, request, target_dir, svc_work_dir, stack_info, log,
+                                              cmd, {**extra_env, **live_env})
     await asyncio.to_thread(process_runner.stop, run_id)
     log("[RETRY] SQLite şeması yok (Fix #290): sunucu durduruldu, `migrate --noinput` bir kez çalıştırılıyor.")
     try:

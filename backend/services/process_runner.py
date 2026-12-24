@@ -98,6 +98,7 @@ class ProcessRunner:
         self._processes: dict[str, subprocess.Popen] = {}
         self._pid_details_cache: dict[int, dict] = {}
         self._containers: dict[str, list[str]] = {}  # run key -> docker containers to remove on stop
+        self._envs: dict[str, dict[str, str]] = {}  # Fix #359: run key -> surecin son ortami (yerinde migrate icin)
         self._https_ports: dict[str, set[int]] = {}  # Fix #172: run key -> uygulamanin log'da bildirdigi yerel https portlari
         self._server_errors: dict[str, int] = {}  # Fix #131: run key -> sunucunun israrla dondurdugu HTTP 5xx
         self._started: dict[str, tuple[Path, float]] = {}  # Fix #139: run key -> (cwd, baslangic zamani)
@@ -481,6 +482,7 @@ class ProcessRunner:
             env=env
         )
         self._processes[run_id] = process
+        self._envs[run_id] = dict(env)
         self._started[run_id] = (Path(cwd), time.time() - 1.0)
 
         self._https_ports.pop(run_id, None)
@@ -538,6 +540,7 @@ class ProcessRunner:
                     pass
             finally:
                 self._processes.pop(key, None)
+                self._envs.pop(key, None)
                 for container in self._containers.pop(key, []):
                     self._remove_container(container)
         for key in container_keys:
@@ -552,6 +555,15 @@ class ProcessRunner:
                 except Exception:  # temizlik durdurmayi asla bozmamali
                     logger.exception("artik surec temizligi basarisiz")
         return True
+
+    def has_sidecar(self, run_id: str) -> bool:
+        """Fix #359: bu kosu anahtari icin Runner'in kurdugu (izlenen) yan servis kapsayicisi var mi."""
+        return bool(self._containers.get(run_id))
+
+    def process_env(self, run_id: str) -> Optional[dict[str, str]]:
+        """Fix #359: kayitli surecin baslatildigi son ortamin kopyasi (yan servis portu/adi eslenmis); yoksa None."""
+        env = self._envs.get(run_id)
+        return dict(env) if env else None
 
     def get_process(self, run_id: str) -> Optional[subprocess.Popen]:
         return self._processes.get(run_id)
