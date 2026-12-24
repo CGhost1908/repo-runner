@@ -260,6 +260,14 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#327", "fe63930", ["OpenLightingProject/open-fixture-library"]),
     # #328 (Madde 10ae): Hugo `.Site.IsServer` v0.139.0'da kaldirildi; imza (can't evaluate field IsServer in type page.Site) gorulunce #310 tek yeniden deneme 0.124.1 imajinda (the-secret-bit: 6c868ad.log:18, tema google-analytics-async.html:1:15)
     ("#328", "606dd25", ["bit-orbit/the-secret-bit"]),
+    # #329 (Madde 10af): ASGI nesnesi aranirken dize/docstring icindeki `app = FastAPI(` ornegi sayilmaz, yalniz ust duzey atama (VibeDoc: samples.py ornek kodu `app:app` yerine secildi)
+    ("#329", "5f8023f", ["calderbuild/VibeDoc"]),
+    # #330 (Madde 10af): zincirin ortasindaki `KEY=VALUE cmd` adimi kabuksuz sarmalayicida env olarak verilir (Nerimity: `&& PORT=8301 pnpm exec ...` [WinError 2])
+    ("#330", "2b24e04", ["Nerimity/nerimity-server"]),
+    # #331 (Madde 10af): konteynerde corepack pnpm'i engines.pnpm (sade ^/~/tam) alt surumune sabitler (python-starter-template: ^11.29.0 istenip 12.30.1 geldi)
+    ("#331", "47ca79e", ["iloveitaly/python-starter-template"]),
+    # #332 (Madde 10af): patch-package kullanan repoda `bun install --backend=copyfile` (or3-chat: sabit bag genel onbellegi bozdu, "Failed to apply patch")
+    ("#332", "2954471", ["Saluana/or3-chat"]),
 ]
 
 
