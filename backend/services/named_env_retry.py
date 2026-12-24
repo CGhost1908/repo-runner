@@ -10,6 +10,8 @@ Deger UYDURULMAZ: yalniz depodaki ornek .env dosyalari ve CI is akislarindaki du
 depo o anahtarin yerelde rastgele uretilmesini komutuyla soyluyorsa (local_secret).
 Fix #524 (arumes31/whois): sablon `ENVIRONMENT=production` tasiyor ve uygulama "... for production" diye yayin kosulu
 sayip cikiyor (`CONFIG_USER must be changed for production`); yerel kosu yayin degildir, kip bir kez development verilir.
+Fix #570 (arumes31/whois c73f255): kip, ornek degerlerden ONCE denenir. CI'daki kisa degerler (`CONFIG_USER`, `CONFIG_PASS`)
+bulundukca #524'e sira gelmiyor, her yayin kosulu ayri tur harcayip MAX_ROUNDS bitiyordu; kip hepsini birden kaldirir.
 """
 from __future__ import annotations
 
@@ -121,6 +123,9 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
         if not any(set(encoded) <= set(t) for t in tried):  # Fix #533
             run[RETRY_KEY] = [*tried, list(encoded)]
             return encoded, "örnek değerin base64 hali"
+    if mode := _local_mode(lines, repo_dir, svc_dir, given):  # Fix #524/#570
+        run[RETRY_KEY] = [*tried, list(mode)]
+        return mode, "yerel koşu için geliştirme kipi"
     wanted = [n for n in named_variables(lines) if n not in given and not any(n in t for t in tried)]
     if not wanted:
         return None
@@ -141,8 +146,6 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
         unset = declared_env.compose_unset(wanted, repo_dir, _known_values(repo_dir, svc_dir, given))
         found, source = {k: v for k, v in unset.items() if not _RESERVED.match(k)}, "compose (değersiz bırakılan adlar)"
         wanted = list(found) or wanted
-    if not found and (mode := _local_mode(lines, repo_dir, svc_dir, given)):  # Fix #524
-        wanted, found, source = list(mode), mode, "yerel koşu için geliştirme kipi"
     if not found:
         return None
     run[RETRY_KEY] = [*tried, wanted]
