@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services.node_pm import posix_script_env, resolve_node_cmd, with_corepack_shims
-from backend.services import loopback_forward, port_guard, sidecars
+from backend.services import loopback_forward, port_guard, sidecars, streamlit_health
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +99,7 @@ class ProcessRunner:
         self._pid_details_cache: dict[int, dict] = {}
         self._containers: dict[str, list[str]] = {}  # run key -> docker containers to remove on stop
         self._envs: dict[str, dict[str, str]] = {}  # Fix #359: run key -> surecin son ortami (yerinde migrate icin)
+        self._streamlit_keys: set[str] = set()  # Fix #467: betigi ayrica dogrulanacak kosular
         self._https_ports: dict[str, set[int]] = {}  # Fix #172: run key -> uygulamanin log'da bildirdigi yerel https portlari
         self._server_errors: dict[str, int] = {}  # Fix #131: run key -> sunucunun israrla dondurdugu HTTP 5xx
         self._started: dict[str, tuple[Path, float]] = {}  # Fix #139: run key -> (cwd, baslangic zamani)
@@ -459,6 +460,11 @@ class ProcessRunner:
                 f"Güvenlik: .cmd kabuğuna giden argümanda izin verilmeyen karakter ({chars}). Komut çalıştırılmadı."
             )
 
+        self._streamlit_keys.discard(run_id)
+        if streamlit_health.is_streamlit(actual_cmd):  # Fix #467
+            actual_cmd = streamlit_health.enable(actual_cmd, env)
+            self._streamlit_keys.add(run_id)
+
         actual_cmd = loopback_forward.loopback_publish(actual_cmd)  # Fix #233: yayimlanan port yalniz 127.0.0.1'e
         name = self._docker_container_name(actual_cmd)
         forwarder = None
@@ -645,6 +651,10 @@ class ProcessRunner:
         if run_id and last_status == 500:
             self._server_errors[run_id] = 500
         return False
+
+    async def script_failed(self, port: int, run_id: str) -> bool:
+        """Fix #467: kosu bir Streamlit uygulamasi ve betigi istisna atiyorsa True; oteki her durumda False."""
+        return run_id in self._streamlit_keys and await streamlit_health.script_failed(port)
 
     def server_error(self, run_id: str) -> Optional[int]:
         """Fix #131: son saglik kontrolunde sunucu ayaktaydi ama israrla HTTP 500 dondu ise kodu, degilse None."""

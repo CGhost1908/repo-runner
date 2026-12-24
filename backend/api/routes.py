@@ -1025,6 +1025,22 @@ async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str]
 async def _health_with_port_discovery(
     port: int, run_id: str, timeout: float, log: Callable[[str], None]
 ) -> tuple[bool, int]:
+    """Port yaniti + (Fix #467) Streamlit'te betigin istisnasiz calistiginin dogrulanmasi."""
+    healthy, live_port = await _port_health_with_discovery(port, run_id, timeout, log)
+    script_failed = getattr(process_runner, "script_failed", None)  # sahte calistiricilarda olmayabilir
+    if not healthy or script_failed is None or not await script_failed(live_port, run_id):
+        return healthy, live_port
+    log(f"[ERROR] Streamlit :{live_port} portunda yanıt veriyor ama uygulama betiği hata atıyor (script-health-check: "
+        "error; yukarıdaki günlüğe bakın). / Streamlit answers but the app script raises an exception.")
+    base_id = run_id.split(":", 1)[0]
+    if base_id in active_runs:
+        active_runs[base_id]["app_error"] = "script_error"
+    return False, live_port
+
+
+async def _port_health_with_discovery(
+    port: int, run_id: str, timeout: float, log: Callable[[str], None]
+) -> tuple[bool, int]:
     """Health-check the requested port; if the app bound a different one (hardcoded :8080 etc.), find and use it."""
     server_error = getattr(process_runner, "server_error", None)  # sahte calistiricilarda olmayabilir
     if await _wait_port(port, run_id, timeout, log, server_error):
