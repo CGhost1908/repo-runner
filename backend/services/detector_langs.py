@@ -861,9 +861,12 @@ class LanguageAnalyzeMixin:
             and all(p["is_cli"] for p in non_test_projs)
             and not any(p["is_aspire_host"] for p in non_test_projs)
             and not any(p["is_worker_sdk"] for p in non_test_projs)
+            # Fix #648: PackAsTool bir dotnet aracidir; Generic Host (stdio MCP sunucusu: Host.CreateApplicationBuilder +
+            # WithStdioServerTransport) onu servis yapmaz. Web/worker/Aspire zaten yukaridaki kosullarla dislanir.
             and not any(
                 k in p["prog_lower"]
                 for p in non_test_projs
+                if "<packastool>true" not in p["content_lower"]
                 for k in ("host.createdefaultbuilder", "host.createapplicationbuilder", "backgroundservice")
             )
         ):
