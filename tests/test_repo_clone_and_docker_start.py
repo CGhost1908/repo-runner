@@ -403,7 +403,7 @@ def test_fix9_ensure_docker_daemon_starts_desktop_and_returns_true_when_ready(tm
     monkeypatch.setattr(time, "sleep", lambda _s: None)
 
     assert EnvManager.ensure_docker_daemon(log_cb=logs.append, wait_seconds=10) is True
-    assert popen_cmds == [[str(desktop)]]
+    assert popen_cmds == [["cmd.exe", "/d", "/c", "start", "", str(desktop)]]
     assert any("starting Docker Desktop" in line for line in logs)
     assert any("Engine is up" in line for line in logs)
 
@@ -552,7 +552,7 @@ def test_fix63_daemon_down_start_timeout_behaviour_unchanged(tmp_path, monkeypat
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: popens.append(cmd) or SimpleNamespace(pid=1))
 
     assert EnvManager.ensure_docker_daemon(log_cb=logs.append, wait_seconds=9) is False
-    assert popens == [[str(desktop)]]
+    assert popens == [["cmd.exe", "/d", "/c", "start", "", str(desktop)]]
     assert sleeps == [3, 3, 3]
     assert logs == [
         "[DOCKER] Engine not running; starting Docker Desktop...",

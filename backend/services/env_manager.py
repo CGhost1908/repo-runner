@@ -490,7 +490,10 @@ class EnvManager:
                 return False
             if log_cb:
                 log_cb("[DOCKER] Engine not running; starting Docker Desktop...")
-            subprocess.Popen([str(desktop)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # `start` araya girer ve hemen cikar: Docker Desktop bizim alt surecimiz kalirsa sunucu kapanirken
+            # (taskkill /T) Docker da kapaniyordu ve kullanicinin butun kapsayicilari duruyordu (2026-12-24).
+            subprocess.Popen(["cmd.exe", "/d", "/c", "start", "", str(desktop)],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
             deadline = time.time() + wait_seconds
             while time.time() < deadline:
                 time.sleep(3)
