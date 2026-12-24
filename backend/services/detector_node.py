@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from backend.services.node_nuxt_module import full_build_script, is_turbo_dev_of
 from backend.services.node_tool_missing import missing_script_tool
 from backend.services.stack_info import (  # noqa: F401
     PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, read_text_any,
@@ -534,18 +535,28 @@ def _with_workspace_builds(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> O
 
     visit(target)
     cmds: list[str] = []
+    rebuilt = False
     for name, dep in order:
         need = _ws_needs_build(dep, src_conds)
         if need is None or (need and not _WS_PKG_NAME.match(name)):
             return run_cmd
         if need:
-            cmds.append(_ws_build_cmd(pm, name, _ws_stub_script(dep) or "build"))
+            stub = _ws_stub_script(dep)
+            cmds.append(_ws_build_cmd(pm, name, stub or "build"))
+            full = full_build_script(dep.parent) if stub else None
+            if full:  # Fix #401: exports derlenmis dist/runtime/*.js istiyor, stub yalniz .ts baglar
+                cmds.append(f"({_ws_build_cmd(pm, name, full)} || echo WARNING: {full} failed for {name})")
+                rebuilt = True
     if target != pkg_path:  # Fix #217: kok betigin yonlendirdigi hedef paket kendi derlenmemis giris dosyasini calistiriyor
         own_build = _redirect_target_build(ws_root, pm, scripts, m.group(1), target)
         if own_build:
             cmds.append(own_build)
     if not cmds:
         return run_cmd
+    t_name = _pkg_name(target)
+    if rebuilt and pm == "pnpm" and _WS_PKG_NAME.match(t_name) and is_turbo_dev_of(scripts.get(m.group(1)), t_name) \
+            and isinstance(_run_scripts(target)[0].get("dev"), str):
+        rest = f"pnpm --filter {t_name} run dev"  # Fix #401: turbo `dev:prepare`yi yeniden calistirip stub'a donerdi
     return f"{env.group(0) if env else ''}{' && '.join(cmds)} && {own}{rest}"
 
 

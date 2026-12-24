@@ -18,6 +18,8 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from backend.services.node_nuxt_module import full_build_script
+
 PREPARE_SCRIPTS = ("dev:prepare", "prepack", "build")   # oncelik sirasi
 _EXAMPLE_DIRS = ("playground", "example", "demo")
 _EXAMPLE_PARENTS = ("examples",)
@@ -151,6 +153,9 @@ def with_self_import_prepare(pkg_path: Path, pm: str, run_cmd: Optional[str]) ->
         if isinstance(body, str) and own.search(body):
             return run_cmd
     prep = f"({pm} run {script} || echo WARNING: {script} failed)"
+    full = full_build_script(pkg_dir) if script == "dev:prepare" else None
+    if full:  # Fix #401: exports derlenmis dist/runtime/*.js istiyor, stub yalniz .ts baglar
+        prep += f" && ({pm} run {full} || echo WARNING: {full} failed)"
     return f"{prep} && {env.group(0) if env else ''}{rest}"
 
 
