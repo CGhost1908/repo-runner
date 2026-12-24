@@ -28,10 +28,12 @@ _FAILED = tuple(re.compile(p, re.M) for p in (
     rf"No matching distribution found for {_PKG}",
     rf"Failed to (?:download and )?build `{_PKG}(?:==[^`]*| @ [^`]*)?`",  # uv
     rf"Wheels are required for `{_PKG}`",
-    rf"\b{_PKG}(?:\[[^\]]*\])?(?:[=<>~!]=?[^\s,]*)? ha(?:s|ve) no (?:usable )?wheels",
+    # Fix #657: `ad>=2.18.4,<=2.34.1 has no usable wheels` araligin ucunu ad saniyordu; kosul butun okunur, satir kirilabilir
+    rf"(?<![\w.,<>=~!-]){_PKG}(?:\[[^\]]*\])?(?:[=<>~!]=?[^\s,]+(?:,\s*[=<>~!]=?[^\s,]+)*)?\s+ha(?:s|ve)\s+no\s+(?:usable\s+)?wheels",
     rf"there (?:is|are) no versions? of {_PKG}",
     rf"Because {_PKG} was not found in the package registry",
 ))
+_NOT_A_NAME = re.compile(r"v?\d+(?:[.-]\d+)*(?:[.-]?(?:a|b|rc|post|dev)\d*)*", re.I)  # Fix #657: surum numarasi
 _LINE = re.compile(rf"^{_PKG}\s*(\[[^\]]*\])?\s*([^;#]*)")
 _VERSION = re.compile(r"(?:==|~=|>=)\s*(\d[\w.]*?)(?:\.\*)?(?:\+[\w.]+)?\s*(?:,|$)")
 
@@ -41,8 +43,9 @@ def norm(name: str) -> str:
 
 
 def failed_packages(output: str) -> list[str]:
-    """pip/uv ciktisinda kurulamadigi adiyla yazan paketler (normallesmis); yerel yol ya da URL sayilmaz."""
-    return list(dict.fromkeys(norm(n.rstrip(".")) for rx in _FAILED for n in rx.findall(output)))
+    """pip/uv ciktisinda kurulamadigi adiyla yazan paketler (normallesmis); yerel yol, URL ya da surum sayilmaz."""
+    names = (n.rstrip(".") for rx in _FAILED for n in rx.findall(output))
+    return list(dict.fromkeys(norm(n) for n in names if not _NOT_A_NAME.fullmatch(n)))
 
 
 def requirements(req_file: Path, repo_dir: Path, depth: int = 0) -> dict[str, tuple[str, str]]:
