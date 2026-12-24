@@ -1237,8 +1237,11 @@ class EnvManager:
             "fitz": ["PyMuPDF"],
             "pydantic_settings": ["pydantic-settings"]
         }
+        from backend.services import ui_framework_deps
+        ui_packages = ui_framework_deps.required_packages(repo_dir)  # Fix #470
+        COMMON_IMPORT_TO_PIP = {**COMMON_IMPORT_TO_PIP, **ui_packages}
 
-        detected_roots: set[str] = set()
+        detected_roots: set[str] = set(ui_packages)
         import ast
 
         try:
