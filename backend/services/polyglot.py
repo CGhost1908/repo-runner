@@ -2514,6 +2514,9 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         return dict(health_port=hp, health_note=note) if hp else {}
 
     if has("Cargo.toml"):
+        from backend.services import dioxus_web
+        if shutil.which("docker") and (dioxus := dioxus_web.plan(repo_dir, port)):  # Fix #528
+            return dict(framework="rust", tool="cargo", image="rust:1", **dioxus)
         from backend.services.readme_args import readme_cli_plan, binary_names
         cargo_cmd = _cargo_run(repo_dir)
         # Fix #70: birden cok [[bin]] varsa yalniz secilen binary'nin README argumani alinir (orn. clippy-driver -> cargo-clippy degil)
