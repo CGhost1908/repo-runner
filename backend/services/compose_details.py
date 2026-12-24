@@ -1,11 +1,20 @@
 """Compose servis ayrintilari: yan servis ve kapsayicidaki uygulama compose'un verdigi ortami birebir gorsun.
 
+Fix #481: uygulama servisinin baglanti ayari herhangi bir adla verilebilir (hhandhuan/ku-bbs: KUBBS_MYSQL_DSN; OpenReservation:
+`Reservation_ConnectionStrings__Reservation`; rafaelfgx/Architecture: `ConnectionStrings__Context`). Yalniz DB_*/REDIS_* adlari
+tasindigi icin uygulama kendi ayar dosyasindaki adrese/parolaya dusuyordu. Ad yerine DEGERE bakilir: sunucusu bir yan servis
+(ya da onun container_name/hostname/ag takma adi) olan deger ve ayni servisin veritabani/onbellek adli kardesleri tasinir.
 Fix #483: `command`/`entrypoint` icinde `$$` -> `$` ve `${VAR}` cozulur (ku-bbs redis: `--requirepass "$$REDIS_PASSWORD"` kabukta
 surec numarasina donusuyordu); `entrypoint:` artik yok sayilmaz (safe-client-gateway: sertifikayi entrypoint kopyalar).
 """
 import re
 import shlex
+from typing import Iterable, Optional
+
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
 _REF = re.compile(r"\$\$|\$\{([A-Za-z_]\w*)(?:(:?)-([^}$]*)|:?\?[^}]*)?\}|\$([A-Za-z_]\w*)")
+_STORE_TOKENS = frozenset({"db", "database", "mysql", "mariadb", "postgres", "postgresql", "pg", "redis", "mongo", "mongodb",
+                           "mssql", "amqp", "rabbitmq", "dbtype"})
 
 
 def interpolate(text: str, variables: dict[str, str]) -> str:
@@ -34,3 +43,36 @@ def words(value, variables: dict[str, str]) -> list[str]:
     if isinstance(value, str):
         value = split_command(value)
     return [interpolate(w, variables) for w in value] if isinstance(value, list) else []
+
+
+def aliases(name: str, svc: dict) -> list[str]:
+    """Servisin adi disinda ayni ag icinde cozulen adlari (container_name, hostname, ag takma adlari)."""
+    found = [svc.get("container_name"), svc.get("hostname")]
+    networks = svc.get("networks")
+    for net in networks.values() if isinstance(networks, dict) else []:
+        extra = net.get("aliases") if isinstance(net, dict) else None
+        found += extra if isinstance(extra, list) else []
+    return [a for a in dict.fromkeys(f for f in found if isinstance(f, str)) if a != name and _NAME.fullmatch(a)]
+
+
+def points_at(value: str, names: Iterable[str]) -> bool:
+    """Deger bu adlardan birini SUNUCU konumunda mi veriyor (`x`, `x:6379`, `//u:p@x/db`, `tcp(x:3306)`, `Server=x;`)."""
+    return any(re.search(rf"(?:^|//|[@(=,;\s]){re.escape(n)}(?=$|[:;/,)?\s])", str(value)) for n in names)
+
+
+def carries_login(value: str) -> bool:
+    return re.search(r"[^/@\s]@|(?:password|pwd)\s*=", str(value), re.I) is not None
+
+
+def _tokens(key: str) -> set[str]:
+    return {t.lower() for t in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", key)}
+
+
+def linked_env(env: dict[str, str], names: Iterable[str]) -> dict[str, str]:
+    """Fix #481: `env` icinden yan servise baglanan girdiler + (en az biri varsa) veritabani/onbellek adli kardesleri."""
+    names = list(names)
+    direct = {k for k, v in env.items() if v and points_at(v, names)}
+    if not direct:
+        return {}
+    return {k: v for k, v in env.items()
+            if v and (k in direct or (_tokens(k) & _STORE_TOKENS and not v.startswith("/")))}

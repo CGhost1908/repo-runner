@@ -350,8 +350,12 @@ def infra_services(repo_dir: Path) -> list[dict]:
         entrypoint = compose_details.words(svc.get("entrypoint"), variables)  # Fix #483
         env = [r.replace("$$", "$") for e in env if (r := resolve_vars(str(e), variables)) is not None]  # Fix #235; unresolved ${VAR} dropped
         app_env = compose_app_env(repo_dir)
-        env_272 = _follow_config_root_password(repo_dir, image_base, env, app_env)  # Fix #272
-        if env_272 == env:  # Fix #333: only when #272 found no config-file root login
+        names = [name, *compose_details.aliases(name, svc)]
+        # Fix #481: the app container is given a full login for THIS service, so its own config file does not decide it
+        declared = any(compose_details.points_at(v, names) and compose_details.carries_login(v)
+                       for k, v in app_env.items() if not _CONN_KEY.search(k))
+        env_272 = env if declared else _follow_config_root_password(repo_dir, image_base, env, app_env)  # Fix #272
+        if env_272 == env and not declared:  # Fix #333: only when #272 found no config-file root login
             env = _follow_repo_dev_login(repo_dir, image_base, name, env, app_env)
         else:
             env = env_272
@@ -367,6 +371,8 @@ def infra_services(repo_dir: Path) -> list[dict]:
         }
         if entrypoint:
             entry["entrypoint"] = entrypoint[0]
+        if len(names) > 1:
+            entry["aliases"] = names[1:]
         if dev_compose(repo_dir) and (url := _dev_database_url(repo_dir, image_base, env, port_pairs)):  # Fix #282
             entry["app_env"] = {"DATABASE_URL": url}
         out.append(entry)
@@ -951,7 +957,8 @@ def start_pod(
     if log and services and not host_access:
         log("[SIDECAR] uygulama pod ağından erişiyor; yan servis portları ana makineye yayımlanmıyor")
     assigned: dict[int, int] = {}            # wanted host port -> host port used
-    hosts = [a for s in services for a in ("--add-host", f"{s['name']}:127.0.0.1")]
+    host_names = dict.fromkeys(n for s in services for n in (s["name"], *s.get("aliases", [])))
+    hosts = [a for n in host_names for a in ("--add-host", f"{n}:127.0.0.1")]
     # Members of a container network share the pod's /etc/hosts: docker rejects --add-host on them
     res = None
     for attempt in range(POD_START_ATTEMPTS):
@@ -1030,6 +1037,9 @@ def compose_app_env(repo_dir: Path) -> dict[str, str]:
     if not isinstance(services, dict):
         return {}
     variables = compose_variables(repo_dir)
+    infra_names = [n for name, svc in services.items()  # Fix #481
+                   if isinstance(svc, dict) and isinstance(svc.get("image"), str) and _is_infra_image(_image_base(svc["image"]))
+                   for n in (str(name), *compose_details.aliases(str(name), svc))]
     out: dict[str, str] = {}
     for svc in services.values():
         if not isinstance(svc, dict) or is_test_only_profile(svc):  # Fix #271
@@ -1044,12 +1054,10 @@ def compose_app_env(repo_dir: Path) -> dict[str, str]:
             env = dict(str(e).split("=", 1) if "=" in str(e) else (str(e), None) for e in env)
         if not isinstance(env, dict):
             continue
-        for key, val in env.items():
-            key = str(key)
-            if key in out or val is None or not _CONN_KEY.search(key):
-                continue
-            resolved = resolve_vars(str(val), variables)
-            if resolved:
+        values = {str(k): r for k, v in env.items() if v is not None and (r := resolve_vars(str(v), variables))}
+        linked = compose_details.linked_env(values, infra_names)
+        for key, resolved in values.items():
+            if key not in out and (_CONN_KEY.search(key) or key in linked):
                 out[key] = resolved
     return out
 
