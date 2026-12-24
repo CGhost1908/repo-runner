@@ -17,6 +17,7 @@ from backend.models import (
 )
 from backend.services import command_risk, path_guard, recipes
 from backend.services.config_templates import provision_config_templates
+from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
 from backend.services import late_health
@@ -183,7 +184,7 @@ def _sync_env_vars_to_files(dirs: list[Path], user_env: dict[str, str], log_cb=N
         if _outside(env_path):
             continue
         if not env_path.exists():
-            for tpl_name in (".env.example", ".env.sample", ".env.template"):
+            for tpl_name in ENV_TEMPLATE_FILES:
                 tpl_path = d / tpl_name
                 if tpl_path.exists() and not _outside(tpl_path):
                     try:

@@ -3,6 +3,8 @@ import re
 from pathlib import Path
 from typing import List
 
+from backend.services.env_template_names import ENV_TEMPLATE_FILES
+
 from backend.services.stack_info import (  # noqa: F401
     PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements,
     iter_repo_files, read_text_any,
@@ -97,7 +99,7 @@ class EnvScanMixin:
         # 2. Scan .env.example / .env.sample / .env.template / .env
         for sub in [".", "backend", "frontend", "client", "server", "api"]:
             base = repo_dir / sub if sub != "." else repo_dir
-            for fname in [".env.example", ".env.sample", ".env.template", ".env"]:
+            for fname in [*ENV_TEMPLATE_FILES, ".env"]:
                 fpath = base / fname
                 if fpath.exists() and fpath.is_file():
                     rel_label = f"{sub}/{fname}" if sub != "." else fname

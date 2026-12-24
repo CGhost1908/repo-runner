@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services import path_guard
+from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.node_pm import resolve_node_cmd
 from backend.services.process_runner import UnsafeShimArgsError, _shim_char_label, unsafe_shim_args
 from backend.services.stack_info import REPO_SKIP_DIRS, iter_repo_files
@@ -319,7 +320,7 @@ def _pipfile_dependencies(repo_dir: Path) -> tuple[Optional[list[str]], str, str
 
 _ENV_ENTRY_SCRIPTS = ("dev", "start", "serve", "preview", "start:dev", "start:prod", "prestart", "predev", "build")
 _ENV_FILE_SAFE = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_./-]*$")
-_ENV_TEMPLATES = (".env.example", ".env.sample", ".env.template")
+_ENV_TEMPLATES = ENV_TEMPLATE_FILES  # Fix #361: + template.env / example.env / sample.env / env.*
 _PM_SCRIPT_REF = re.compile(r"(?<![\w@/-])(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?([\w:.-]+)")
 
 
