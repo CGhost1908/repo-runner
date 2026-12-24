@@ -29,8 +29,9 @@ def _plain(tmp_path, **over):
 def test_signal_prepends_js_build_and_node(tmp_path):
     plan = _plain(tmp_path)
     assert plan["framework"] == "ruby_rails"
-    assert plan["run"].startswith("(npm install && npm run build || echo WARNING: JS build failed) && bundle exec rails server")
-    assert "nodejs" in plan["docker_pre"] and "npm" in plan["docker_pre"]
+    # Fix #444: Node, apt yerine istenen ana surumde `n` ile kurulur
+    assert "npm install && npm run build || echo WARNING: JS build failed) && bundle exec rails server" in plan["run"]
+    assert "n 24" in plan["run"] and "nodejs" not in plan["docker_pre"]
 
 
 def test_package_lock_uses_npm_ci(tmp_path):
@@ -45,8 +46,6 @@ def test_unaffected_projects_are_identical_to_baseline(tmp_path):
         "no_build_script": {"package.json": json.dumps({"scripts": {"test": "jest"}})},
         "not_ignored": {".gitignore": "log\n"},
         "output_present": {"app/assets/builds/app.js": "x"},
-        "yarn": {"yarn.lock": ""},
-        "pnpm": {"pnpm-lock.yaml": ""},
         "no_package_json": {"package.json": None},
     }.items():
         p = _plain(tmp_path / name, **over)

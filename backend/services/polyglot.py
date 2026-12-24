@@ -2173,29 +2173,9 @@ def _ruby_apt_packages(repo_dir: Path, gemfile: str) -> list:
 
 
 def _rails_js_build_cmd(repo_dir: Path, gemfile: str) -> Optional[str]:
-    """Fix #219: jsbundling-rails + package.json 'build' betigi + .gitignore'daki bos `app/assets/builds` -> sunucudan once
-    JS paketleri kurulur ve derlenir (sh1nj1/collavre: Propshaft::MissingAssetError 'collavre_history.js').
-
-    Yalniz kesin sinyalde: Gemfile'da `jsbundling-rails` bildirilmis, kok package.json'da bos olmayan `build` betigi var,
-    `app/assets/builds` .gitignore ile dislaniyor ve diskte dosya icermiyor (.keep haric). Aksi halde None (komut ayni).
-    Cikti: konteyner icinde calisan, hatada uyari yazip devam eden kabuk parcasi (Node `_ruby_apt_packages` disinda
-    `RAILS_JS_APT` ile kurulur)."""
-    from backend.services.node_codegen import _dir_has_files, _gitignored, _read, _scripts
-    if not _gem_declared(repo_dir, gemfile, "jsbundling-rails") or not (repo_dir / "package.json").is_file():
-        return None
-    build = _scripts(repo_dir).get("build")
-    if not isinstance(build, str) or not build.strip():
-        return None
-    rel = "app/assets/builds"
-    if not _gitignored(rel, _read(repo_dir / ".gitignore")) or _dir_has_files(repo_dir / rel):
-        return None
-    install = "npm ci" if (repo_dir / "package-lock.json").is_file() else "npm install"
-    if (repo_dir / "yarn.lock").is_file() or (repo_dir / "pnpm-lock.yaml").is_file():
-        return None  # npm disi yonetici: belirsiz, komut ayni kalir
-    return f"({install} && npm run build || echo WARNING: JS build failed)"
-
-
-RAILS_JS_APT = ["nodejs", "npm"]
+    """Fix #219, Fix #444: JS/CSS kurulum ve derlemesi (rails_js); Node'u kendisi kurar, apt paketi gerekmez."""
+    from backend.services import rails_js
+    return rails_js.js_build_command(repo_dir, lambda *names: _gem_declared(repo_dir, gemfile, *names))
 
 
 def _jekyll_needs_webrick(repo_dir: Path, gemfile: str, image: str) -> bool:
@@ -2595,7 +2575,6 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         js_build = _rails_js_build_cmd(repo_dir, gemfile) if rails else None
         if js_build:  # Fix #219
             run = f"{js_build} && {run}"
-            apt = sorted(set(apt) | set(RAILS_JS_APT))
         image = _ruby_image(repo_dir)
         return dict(framework="ruby_rails" if rails else "ruby_rack", tool="bundle", image=image,
                     install=_bundle_install(repo_dir, image), run=run,
