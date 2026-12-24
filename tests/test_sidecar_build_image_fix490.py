@@ -30,6 +30,7 @@ def _start(monkeypatch, repo, build_rc):
         return SimpleNamespace(returncode=build_rc if args[0] == "build" else 0, stdout="", stderr="")
 
     monkeypatch.setattr(sidecars, "_docker", fake)
+    monkeypatch.setattr(sidecars, "_RESERVED_HOST_PORTS", set())
     monkeypatch.setattr(sidecars, "_wait_in_pod", lambda *a: True)
     logs = []
     sidecars.start_pod(repo, sidecars.infra_services(repo), [(8080, 8080)], logs.append)

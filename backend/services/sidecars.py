@@ -763,22 +763,28 @@ def _pairs(svc: dict) -> list[tuple[int, int]]:
 
 def _docker(args: list[str], timeout: float = DOCKER_SHORT_S) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(["docker", *args], capture_output=True, text=True, check=False, timeout=timeout)
+        return subprocess.run(["docker", *args], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", check=False, timeout=timeout)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(["docker", *args], 124, "", f"timed out after {timeout:.0f}s")
     except OSError as exc:  # Fix #63: docker CLI yok (FileNotFoundError) -> çökmeden başarısız sonuç
         return subprocess.CompletedProcess(["docker", *args], 127, "", f"Docker bulunamadı (docker komutu PATH'te yok): {exc}")
 
 
-def _built_image(name: str, build: dict, log: Optional[Callable[[str], None]]) -> str:
+def _built_image(name: str, build: dict, log: Optional[Callable[[str], None]]) -> Optional[str]:
     """Fix #490: the locally built database image (gratis-gis: postgis + pg_partman) as compose builds it; on failure its base."""
     tag = f"{name}:local"
-    res = _docker(["build", "-t", tag, "-f", build["dockerfile"], build["context"]], timeout=DOCKER_BUILD_S)
+    stage = ["--target", build["target"]] if build.get("target") else []
+    if log:
+        log(f"[SIDECAR] {name}: imaj depodaki Dockerfile'dan derleniyor")
+    res = _docker(["build", "-t", tag, *stage, "-f", build["dockerfile"], build["context"]], timeout=DOCKER_BUILD_S)
     if res.returncode == 0:
         return tag
+    base = build.get("base")
     if log:
-        log(f"[SIDECAR] {name}: imaj derlenemedi, taban imajı {build['base']} kullanılıyor: {(res.stderr or '').strip()[-200:]}")
-    return build["base"]
+        log(f"[SIDECAR] {name}: imaj derlenemedi, " + (f"taban imajı {base} kullanılıyor" if base else "servis atlandı")
+            + f": {(res.stderr or '').strip()[-200:]}")
+    return base
 
 
 def _run_with_files(name: str, spec: list[str], files: list, log: Optional[Callable[[str], None]]) -> subprocess.CompletedProcess:
@@ -1060,7 +1066,10 @@ def start_pod(
         log("[SIDECAR] uygulama pod ağından erişiyor; yan servis portları ana makineye yayımlanmıyor")
     assigned: dict[int, int] = {}            # wanted host port -> host port used
     host_names = dict.fromkeys(n for s in services for n in (s["name"], *s.get("aliases", [])))
-    hosts = [a for n in host_names for a in ("--add-host", f"{n}:127.0.0.1")]
+    # Fix #496: a companion backend may LISTEN on its own service name (HOSTNAME=backend); 0.0.0.0 keeps it reachable through the
+    # published port (loopback only on the host) and still connects to the pod itself
+    companions = {s["name"] for s in services if s.get("companion")}
+    hosts = [a for n in host_names for a in ("--add-host", f"{n}:{'0.0.0.0' if n in companions else LOOPBACK}")]
     # Members of a container network share the pod's /etc/hosts: docker rejects --add-host on them
     res = None
     for attempt in range(POD_START_ATTEMPTS):
@@ -1095,17 +1104,29 @@ def start_pod(
     else:
         _POD_PORT_MAPS.pop(pod, None)
 
-    for svc, name in zip(services, names):
+    pairs = list(zip(services, names))
+    _start_services(pod, [p for p in pairs if not p[0].get("companion")], log)
+    _start_services(pod, [p for p in pairs if p[0].get("companion")], log)  # Fix #496: only once its database accepts connections
+    return names + [pod]
+
+
+def _start_services(pod: str, started: list[tuple[dict, str]], log: Optional[Callable[[str], None]]) -> None:
+    """Start the given (service, container name) pairs inside the pod and wait until their ports answer."""
+    running = []
+    for svc, name in started:
         env_args = [a for e in svc["env"] for a in ("-e", e)]
         entry = ["--entrypoint", svc["entrypoint"]] if svc.get("entrypoint") else []
         image = _built_image(name, svc["build"], log) if svc.get("build") else svc["image"]
+        if image is None:  # Fix #496: a companion has no base image to fall back to
+            continue
+        running.append((svc, name))
         spec = ["--name", name, "--network", f"container:{pod}", *env_args, *entry, image, *svc["command"]]
         res = _run_with_files(name, spec, svc["files"], log) if svc.get("files") else _docker(["run", "-d", *spec], timeout=DOCKER_RUN_S)
         if log:
             log(f"[SIDECAR] {svc['name']} ({svc['image']}) " + ("started" if res.returncode == 0 else f"FAILED: {res.stderr.strip()[:200]}"))
 
     deadline = time.time() + READY_TIMEOUT_S
-    for svc, name in zip(services, names):
+    for svc, name in running:
         for _host, cont in _pairs(svc):
             ok = _wait_in_pod(pod, cont, deadline)
             if log:
@@ -1115,7 +1136,6 @@ def start_pod(
                 log(f"[SIDECAR] {svc['name']} last log: {(tail.stdout + tail.stderr).strip()[-400:]}")
         if _image_base(svc["image"]) in ("mssql", "azure-sql-edge"):  # Fix #482: the port opens before logins are accepted
             _wait_log(name, "Recovery is complete", deadline)
-    return names + [pod]
 
 
 # Fix #237: the compose file names the connection settings its own app service uses (pagecord: DATABASE_USERNAME=postgres,

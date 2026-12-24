@@ -516,10 +516,13 @@ async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, targ
 
 
 async def _start_sidecars_if_needed(
-    cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None]
+    cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None], companions: bool = True
 ) -> list[str]:
     """Bring up compose-declared databases/caches before the app; containerized apps join their network."""
+    from backend.services import companion_sidecar
     infra = sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir)
+    if companions:  # Fix #496: the frontend's own backend; a multi-service run already starts it itself
+        infra = infra + companion_sidecar.services(svc_dir, target_dir)
     if not infra or not await asyncio.to_thread(env_manager.ensure_docker_daemon, log):
         return cmd
     is_docker_app = bool(cmd) and cmd[0] == "docker"
@@ -1433,7 +1436,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     await asyncio.to_thread(env_manager.ensure_docker_daemon, log)
                 if idx == 0:
                     pre_sidecar_cmd = cmd
-                    cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log)
+                    cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False)
                     await _django_makemigrations_step(svc.run_command, pre_sidecar_cmd, cmd, svc_dir, target_dir,
                                                       stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
                     await _schema_step(proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
