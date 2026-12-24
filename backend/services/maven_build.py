@@ -15,6 +15,9 @@ WRAPPER_PROPERTIES = ".mvn/wrapper/maven-wrapper.properties"
 _ZIP_URL = re.compile(r"^\s*distributionUrl\s*=\s*\S+\.zip\s*$", re.M)
 _SHA256 = re.compile(r"^\s*distributionSha256Sum\s*=\s*[0-9a-fA-F]{64}\s*$", re.M)
 _TAR_FALLBACK = re.compile(r"command -v unzip.*?\.tar\.gz", re.S)
+# Fix #422: `-q` derlemeyi tamamen sessiz yapiyordu, saglik beklemesi ilerlemeyi goremeyip kesiyordu. Hedef satirlari
+# yazilir, dosya basina indirme satirlari susturulur (`-ntp` yerine ozellik: eski mvnw surumleri de tanir).
+BUILD_FLAGS = "-B -DskipTests -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=warn"
 UNZIP_PRELUDE = ("(apt-get update && apt-get install -y --no-install-recommends unzip"
                  " || echo 'UYARI: unzip kurulamadi, derlemeye devam ediliyor')")
 UNZIP_NOTE = "Fix #420: maven-wrapper özeti zip dosyasına ait; mvnw zip'i indirsin diye konteynere unzip kurulur"

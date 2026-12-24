@@ -135,3 +135,10 @@ def test_path_pattern_string_is_not_a_comment(tmp_path):
     _w(tmp_path, "pom.xml", _pom())
     _w(tmp_path, "src/main/java/a/B.java", 'class B { String p = "/**";\n public static void main(String[] a) {}\n /** son */ }')
     assert mm.library_reason(tmp_path) is None
+
+
+def test_install_step_prints_progress_without_download_noise(tmp_path):
+    # Fix #422: `mvn -q` derlerken hicbir sey yazmiyor, bekleme suresi uzayamiyordu (citrus, terrakube ~720 sn'de kesildi)
+    _w(tmp_path, "pom.xml", _pom(plugins=BOOT))
+    install = polyglot._plan(tmp_path, 8301)["install"]
+    assert install.startswith("mvn -B ") and " -q" not in install and "TransferListener=warn" in install

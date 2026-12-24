@@ -2557,7 +2557,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             note = maven_modules.module_note(module, profile)
             # `install` yalniz konteynerin gecici ~/.m2'sine yazsin: Docker varken yerel mvn kullanilmaz
             return dict(framework="java_maven", tool="mvn", image=_java_image(repo_dir, "maven"),
-                        install=f"{mvn} -q -DskipTests -pl {module} -am install",
+                        install=f"{mvn} {maven_build.BUILD_FLAGS} -pl {module} -am install",
                         run=f"{mvn} -q -pl {module} {maven_modules.run_goal(repo_dir)} -Dspring-boot.run.arguments=--server.port={port}"
                             + (f" -Dspring-boot.run.profiles={profile}" if profile else ""),
                         docker_only=bool(shutil.which("docker")), **_spring_headless_extras(repo_dir / module),
@@ -2566,7 +2566,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         run = f"{mvn} -q spring-boot:run -Dspring-boot.run.arguments=--server.port={port}" if spring \
             else f"{mvn} -q exec:java"
         return dict(framework="java_maven", tool="mvn", image=_java_image(repo_dir, "maven"),
-                    install=f"{mvn} -q -DskipTests package", run=run, **(_spring_headless_extras(repo_dir) if spring else {}),
+                    install=f"{mvn} {maven_build.BUILD_FLAGS} package", run=run, **(_spring_headless_extras(repo_dir) if spring else {}),
                     **maven_build.with_unzip(repo_dir, _java_node_extras(repo_dir)))
     if has("build.gradle") or has("build.gradle.kts"):
         if "com.android" in read("build.gradle") + read("build.gradle.kts") or has("app/src/main/AndroidManifest.xml"):
