@@ -47,6 +47,7 @@ _PORT_LOCK = threading.Lock()
 _RESERVED_HOST_PORTS: set[int] = set()   # ports handed out to pods of this process that may not listen yet
 _POD_PORT_MAPS: dict[str, dict[int, int]] = {}   # pod name -> {wanted host port: host port actually used}
 _ENV_LOOPBACK_PODS: set[str] = set()             # Fix #363: pods that carry a `.env`-declared loopback Postgres/Redis sidecar
+_POD_NATIVE_MONGO_ENV: dict[str, dict[str, str]] = {}  # Fix #367: pod name -> {MONGO*_URL key: pod-side URI} for a natively-run app
 _PORT_CONFLICT_MARKERS = ("already allocated", "ports are not available", "address already in use")
 POD_START_ATTEMPTS = 3
 
@@ -810,8 +811,21 @@ def _free_host_port(exclude: set[int]) -> int:
     raise RuntimeError("no free loopback port")
 
 
-def has_env_loopback_pod(containers: list[str]) -> bool:
-    return any(c in _ENV_LOOPBACK_PODS for c in containers)
+def empty_mongo_url_env(declared: dict[str, str], containers: list[str]) -> dict[str, str]:
+    """Fix #367: a natively-run Node app whose `.env` leaves `MONGO*_URL=` EMPTY falls back to an in-memory mongod (it
+    downloads a binary and never opens its port in time) while the pod's mongo sidecar sits unused: `app_env` only reaches
+    containerized apps (`join_pod`). Returns the sidecar URI for exactly those empty keys; no pod / no empty key -> {}."""
+    out: dict[str, str] = {}
+    for c in containers:
+        out.update({k: v for k, v in _POD_NATIVE_MONGO_ENV.get(c, {}).items() if declared.get(k) == ""})
+    return {**out, **remap_env(out, port_overrides(containers))} if out else {}
+
+
+def has_native_mongo_pod(containers: list[str]) -> bool:
+    return any(c in _POD_NATIVE_MONGO_ENV for c in containers)
+
+
+def has_env_loopback_pod(containers: list[str]) -> bool:    return any(c in _ENV_LOOPBACK_PODS for c in containers)
 
 
 _PORTLESS = {"postgres": 5432, "postgresql": 5432, "redis": 6379}
@@ -831,6 +845,7 @@ def implicit_port_env(env: dict[str, str], moved: dict[int, int]) -> dict[str, s
 def forget_pod(container: str) -> None:
     """Release the host ports of a pod once it is removed (called when its containers are removed)."""
     _ENV_LOOPBACK_PODS.discard(container)
+    _POD_NATIVE_MONGO_ENV.pop(container, None)
     with _PORT_LOCK:
         for port in _POD_PORT_MAPS.pop(container, {}).values():
             _RESERVED_HOST_PORTS.discard(port)
@@ -1032,6 +1047,11 @@ def start_pod(
         if not any(m in err.lower() for m in _PORT_CONFLICT_MARKERS):
             break  # not a port clash: another port would not help
     moved = {w: u for w, u in assigned.items() if w != u}
+    native_mongo = {k: v for s in services if s.get("name") == "mongo" for k, v in (s.get("app_env") or {}).items()} if host_access else {}
+    if native_mongo:  # Fix #367
+        _POD_NATIVE_MONGO_ENV[pod] = native_mongo
+    else:
+        _POD_NATIVE_MONGO_ENV.pop(pod, None)
     if any(s.get("env_loopback") for s in services):
         _ENV_LOOPBACK_PODS.add(pod)
     else:
