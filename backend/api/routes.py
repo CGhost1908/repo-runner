@@ -1155,7 +1155,7 @@ async def _try_docker_pull_retry(run_id: str, request: RunRequest, target_dir: P
     from backend.services import docker_pull_retry
     return await _rerun_same_command(
         run_id, request, target_dir, svc_work_dir, stack_info, log, docker_pull_retry,
-        "[RETRY] Docker imajı indirilirken ağ bağlantısı kesildi (Fix #409, tek seferlik): aynı komut yeniden deneniyor; "
+        "[RETRY] Docker imajı indirilirken ya da kapsayıcı beklenirken bağlantı kesildi (Fix #409, #643, tek seferlik): aynı komut yeniden deneniyor; "
         "inen katmanlar korunur.")
 
 
