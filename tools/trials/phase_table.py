@@ -309,11 +309,17 @@ RULES: list[tuple[str, str, list[str]]] = [
     # #352 (Madde 10as): compose `env_file` (repo ici, parolasiz) degisken kaynagi ve yerel uygulamanin baglanti ortami olur (activist: `.env.dev` DATABASE_USER bos kaliyordu)
     ("#352", "e31a3a5", ["activist-org/activist"]),
     # #353 (Madde 10as): Rust kapsayicisinda ayri `cargo build &&` kalkar, yalniz `cargo run -p X --bin X` kosar (fluidbox: Finished 6m59s sonra 246 crate yeniden, 973 sn cap)
-    ("#353", "d90aca7", ["hrishikeshdkakkad/fluidbox"]),
+    ("#353", "d90aca7", ["hrishikeshdkakkad/fluidbox", "xichan96/dinotty"]),
     # #354 (Madde 10at): komut onundeki KEY=VALUE atamalari da tasinan yan servis portunu alir (activist: PostgreSQL :5432 -> :61478, Django DATABASE_PORT=5432 ile Connection refused; 964dff1)
     ("#354", "964dff1", ["activist-org/activist"]),
     # #355 (Madde 10at): compose `${VAR:?msg}` cozulur ve compose uygulama servisinin yan servis ana makineli baglanti ortami (DATABASE_URL) yerel uygulamaya verilir (healthysync: `DATABASE_URL is required`, d90aca7.log)
     ("#355", "e6e34ee", ["megabyte0x/healthysync"]),
+    # #356 (Madde 10au): `cannot call wasm-bindgen imported functions on non-wasm targets` paniginde #342 kapsayici denemesi atlanir (rust-ui/ui: Dioxus web paketi, ayni panik kapsayicida da, ~9 dk bosa; e6e34ee.log:457-466)
+    ("#356", "d28eeff", ["rust-ui/ui"]),
+    # #357 (Madde 10au): repo compose/README `manage.py makemigrations` calistiriyor, goc dosyalari gitignore'da -> runserver oncesi makemigrations+migrate yan servis veritabaninda (activist: `Dependency on app with no migrations: authentication`)
+    ("#357", "a59bbc1", ["activist-org/activist"]),
+    # #358 (Madde 10au): kok compose yok, deploy/ altindaki *dev* dosyasi yalniz ust uste binen derleme dosyasi -> deploy/ temel compose.yml'deki PostgreSQL yan servisi ve uygulama DATABASE_URL'i (rim-server: `missing configuration field "database_url"`)
+    ("#358", "196e13f", ["rim-platform/rim-server"]),
 ]
 
 
