@@ -290,6 +290,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#342", "97924d1", ["DanielSarmiento04/kairos-rs"]),
     # #343 (Madde 10an): dongu tavani kurulum ilerlerken 1800 sn, uygulamaya baslatma satirindan itibaren en az 600 sn (urunde kurulum siniri yok; uzun kurulum uygulamanin acilma suresini yiyordu; kuroshiro: pnpm kurulumu 9 dk 9 sn, 987 sn cap). Commit mesaji yeniden yazilmadi
     ("#343", "c54fdc0", ["usetrmnl/kuroshiro"]),
+    # #344 (Madde 10ap): `exports` hedefleri kaynak olmayan ve diskte olmayan dosyalarsa `module: src/...` kardes workspace paketinin derleme ihtiyacini gizlemez (Hikarinagi/web: packages/shared dist yok, apm-node TS2307)
+    ("#344", "74d686f", ["Hikarinagi/web"]),
 ]
 
 
