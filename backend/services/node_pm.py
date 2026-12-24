@@ -424,6 +424,27 @@ def _pnpm_prep(major: int) -> str:
     return prep
 
 
+_PNPM_ENGINE = re.compile(r"^\s*[\^~=v]*\s*(\d+\.\d+\.\d+)\s*$")
+
+
+def pnpm_engine_pin(pkg_dir: Path) -> str:
+    """Fix #331: engines.pnpm sade bir ^/~/tam surum ve `packageManager` yoksa o surumun alt siniri; aksi halde ''.
+
+    corepack `packageManager` olmadan en yeni pnpm'i indirir; engines.pnpm ana surumu eskiyse pnpm kurulumu
+    "Unsupported engine" ile durur (iloveitaly/python-starter-template: ^11.29.0 isteniyor, corepack 12.30.1 verdi).
+    """
+    try:
+        data = json.loads((pkg_dir / "package.json").read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(data, dict) or data.get("packageManager"):
+        return ""
+    engines = data.get("engines")
+    spec = engines.get("pnpm") if isinstance(engines, dict) else None
+    m = _PNPM_ENGINE.match(spec) if isinstance(spec, str) else None
+    return m.group(1) if m else ""
+
+
 def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = "") -> dict:
     """Run install + dev server inside node:<major>; node_modules is rebuilt once for Linux (marker file).
 
@@ -447,6 +468,8 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
         # dev servers bind localhost by default: unreachable through the container port mapping
         run += " -H 0.0.0.0" if svc.get("framework") == "nextjs" else " --host 0.0.0.0"
     prep = _pnpm_prep(major) if install.startswith("pnpm") or run.startswith("pnpm") else ""
+    if prep.startswith(("corepack enable", "npm i -g corepack")) and (pin := pnpm_engine_pin(repo_dir / wd)):
+        prep += f"corepack prepare pnpm@{pin} --activate && "  # Fix #331
     # Fix #259: @nuxt/content v3 + better-sqlite3 yok -> kurulumdan once eklenir (konteyner yolu; yerel yol routes'ta)
     sql = nuxt_content_sqlite_plan(repo_dir / wd, install.split()[0])
     if install.startswith("pnpm "):
