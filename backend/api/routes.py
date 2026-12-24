@@ -988,12 +988,42 @@ async def _django_migrate_in_place(run_id: str, request: RunRequest, target_dir:
     return True
 
 
+async def _try_django_container_migrate(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                        stack_info, log) -> bool:
+    """Fix #609: kapsayicidaki Django semasiz (HTTP 500): ayni komut, sunucudan once `migrate --noinput` ile bir kez."""
+    from backend.services import django_migrate_retry
+    try:
+        wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
+    except ValueError:
+        return False
+    run = active_runs[run_id]
+    cmd = await asyncio.to_thread(django_migrate_retry.container_plan, run, run.get("logs", []), stack_info.run_command)
+    if cmd is None:
+        return False
+    if command_risk.gate([cmd], request.approved_risky):
+        run.pop(django_migrate_retry.RETRY_KEY, None)
+        return False
+    run.pop("app_error", None)  # Fix #480
+    log("[RETRY] Kapsayıcıdaki Django'nun veritabanı şeması yok (Fix #609): aynı komut, önce `migrate --noinput` ile bir kez yeniden deneniyor.")
+    await asyncio.to_thread(process_runner.stop, run_id)
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    framework = _running_framework(request, stack_info)
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({framework})", framework=framework,
+                                        working_dir=wd, install_command=None, run_command=cmd, port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 async def _try_django_migrate_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                     stack_info, log) -> bool:
     """Fix #290: Django `runserver` ayakta, gunlukte `unapplied migration(s)` + `sqlite3.OperationalError: no such table`
     (HTTP 500) imzasi varsa surec durdurulur, `<manage.py> migrate --noinput` bir kez calisir ve ayni komut yeniden
     denenir. migrate basarisizsa yeniden baslatilmaz (False: kosu eskisi gibi biter)."""
     from backend.services import django_migrate_retry
+    if str(stack_info.run_command or "").startswith("docker run "):
+        return await _try_django_container_migrate(run_id, request, target_dir, svc_work_dir, stack_info, log)
     try:
         wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
     except ValueError:
@@ -1988,16 +2018,22 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     moved = await _service_container_retry(run_id, request, target_dir, svc, own, log)
                     if moved is None and not h:  # Fix #600
                         server_error = getattr(process_runner, "server_error", None)
-                        if proc.poll() is None and server_error and server_error(proc_key):
+                        failing = proc.poll() is None and server_error and server_error(proc_key)
+                        if failing and str(svc.run_command or "").startswith("docker run "):  # Fix #609
+                            moved = await _service_rule_retry(_try_django_container_migrate, run_id, request, target_dir,
+                                                              svc_dir, svc, state, own, stack_info, log)
+                            if moved is None:
+                                break
+                        elif failing:
                             if not await _service_migrate(run_id, proc_key, request, target_dir, svc_dir, svc, state, own,
                                                           stack_info.entrypoint, log):
                                 break
                             h, live_port = await _health_with_port_discovery(
                                 svc.port, proc_key, _health_timeout(svc.framework), log)
                             continue
-                        if proc.poll() == 0 and not late_health.ended_with_exception(own):  # Fix #592
+                        if moved is None and proc.poll() == 0 and not late_health.ended_with_exception(own):  # Fix #592
                             break
-                        moved = await _service_rule_retry(
+                        moved = moved or await _service_rule_retry(
                             _retry_while_alive if proc.poll() is None else _retry_after_exit,
                             run_id, request, target_dir, svc_dir, svc, state, own, stack_info, log)
                     if moved is None:
@@ -2013,8 +2049,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                             continue  # gec dusus de ayni kural zincirinden gecer
                         break
                     # Fix #461: yalniz bu servisin sureci durur, otekiler calisir
+                    active_runs[run_id].pop("app_error", None)  # durdurmadan once: izleyen taraf isareti gorunce kosuyu bitirir (#480)
                     await asyncio.to_thread(process_runner.stop, proc_key, False)
-                    active_runs[run_id].pop("app_error", None)
                     svc = enabled_services[idx] = moved
                     partners = set(pod.partners) if pod.owner == proc_key else set()
                     _, proc, proc_key = await _launch_service(idx, svc)

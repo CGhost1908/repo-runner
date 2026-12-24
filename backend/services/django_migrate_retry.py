@@ -29,13 +29,29 @@ def migrate_command(run_command: Optional[str]) -> Optional[str]:
     return f"python {m.group(1)} migrate --noinput" if m else None
 
 
-def signature(lines) -> bool:
+def signature(lines, need_unapplied: bool = True) -> bool:
     text = [str(l) for l in lines]
-    if not any(_UNAPPLIED.search(t) for t in text):
+    if need_unapplied and not any(_UNAPPLIED.search(t) for t in text):
         return False
     if any(_NO_TABLE.search(t) for t in text):
         return True
     return any(_PG_SIDECAR.search(t) for t in text) and any(_PG_NO_TABLE.search(t) for t in text)
+
+
+# Fix #609 (pretalx/pretalx): Windows'ta kurulamayan Django kapsayicida calisiyor; komut `docker run ... sh -c "... python
+# src/manage.py runserver ..."` oldugu icin #290 uymuyordu. Kapsayicida stdout tamponlu: `unapplied` satiri gunluge dusmeyebilir.
+_BOXED_RUNSERVER = re.compile(r"(?<![^\s\"'(;&])((?:\w+=[^\s\"']+\s+)*python3?\s+[^\s\"';&]*manage\.py)\s+runserver\b")
+
+
+def container_plan(run: dict, lines, run_command: Optional[str]) -> Optional[str]:
+    """Ayni `docker run` komutu, sunucudan once `migrate --noinput` ile (ve `run[RETRY_KEY]` isaretlenir) ya da None."""
+    cmd = run_command or ""
+    if run.get(RETRY_KEY) or not cmd.startswith("docker run ") or " sh -c " not in cmd or re.search(r"manage\.py\s+migrate\b", cmd):
+        return None
+    if len(_BOXED_RUNSERVER.findall(cmd)) != 1 or not signature(lines, need_unapplied=False):
+        return None
+    run[RETRY_KEY] = "container"
+    return _BOXED_RUNSERVER.sub(lambda m: f"{m.group(1)} migrate --noinput && {m.group(0)}", cmd)
 
 
 def plan(run: dict, lines, run_command: Optional[str]) -> Optional[str]:
