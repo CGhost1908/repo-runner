@@ -433,6 +433,9 @@ def _prepare_python_cmd_and_env(
             cmd = [py_exec, "-m", head] + cmd[1:]
         elif head in ("python", "python3", "py"):
             cmd[0] = py_exec
+        elif py_bin.exists():
+            from backend.services.console_server import venv_script
+            cmd[0] = venv_script(py_bin, cmd[0]) or cmd[0]  # Fix #540: paketin konsol betigi PATH'te degil
         cmd = env_prefix + cmd
 
     py_paths = [str(target_dir.resolve()), str(svc_dir.resolve())]

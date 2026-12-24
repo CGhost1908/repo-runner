@@ -1,0 +1,64 @@
+"""Fix #540 ve sonrasi: algilama komutsuz bittiginde sirayla denenen, kaniti depodan alinan kurallar.
+
+Yalniz calistirma komutu OLMAYAN ve kapsam disi sayilmamis sonuca uygulanir; komutu olan reponun plani degismez.
+Her kural `(repo_dir, port, info) -> StackInfo | None` bicimindedir; ilk sonuc kazanir.
+"""
+from dataclasses import replace
+from pathlib import Path
+from typing import Optional
+
+from backend.services.scope import OUT_OF_SCOPE_REASONS
+from backend.services.stack_info import StackInfo
+
+_PYTHON_FRAMEWORKS = {"generic_python", "fastapi", "flask", "django", "streamlit", "gradio", "pywebview"}
+
+
+def has_command(info: StackInfo) -> bool:
+    return bool(info.run_command) or any(s.get("run_command") for s in info.services or [])
+
+
+def with_python_command(info: StackInfo, port: int, run: str, install: Optional[str], note: str,
+                        framework: Optional[str] = None, entrypoint: Optional[str] = None,
+                        working_dir: Optional[str] = None) -> StackInfo:
+    """Ayni yigin, bulunan komutla: arka uc servisi de ayni komutu tasir, oteki servisler degismez."""
+    framework = framework or info.framework
+    install = install or info.install_command
+    backend = {"id": "backend", "role": "backend", "name": f"Backend Service ({framework.upper()})",
+               "framework": framework, "working_dir": working_dir or ".", "install_command": install,
+               "run_command": run, "port": port, "enabled": True}
+    others = [s for s in info.services or [] if s.get("role") != "backend"]
+    return replace(info, framework=framework, is_standard=True, install_command=install, run_command=run,
+                   entrypoint=entrypoint or info.entrypoint, services=[backend, *others],
+                   detected_files=[*(info.detected_files or []), note])
+
+
+def _console_server(repo_dir: Path, port: int, info: StackInfo) -> Optional[StackInfo]:
+    from backend.services.console_server import console_server
+    if info.framework not in _PYTHON_FRAMEWORKS:
+        return None
+    found = console_server(repo_dir, port)
+    if not found:
+        return None
+    note = f"Fix #540: web sunucusunu paketin konsol betiği açıyor ({found.module}): {found.script}"
+    return with_python_command(info, port, found.command, found.install, note, entrypoint=found.script)
+
+
+def web_ui_script(repo_dir: Path, port: int, info: StackInfo) -> Optional[StackInfo]:
+    """Kutuphane/CLI karari oncesi: betigin acikca WEB ARAYUZU alt komutu varsa (`erasedub webui`) depo uygulamadir.
+
+    Genel `serve` sayilmaz: girdi dosyasi isteyen gelistirici araclarinda da vardir (mkdocs benzeri)."""
+    from backend.services.console_server import UI_COMMANDS
+    if has_command(info):
+        return None
+    found = _console_server(repo_dir, port, info)
+    words = (found.run_command or "").split() if found else []
+    return found if len(words) > 1 and words[1] in UI_COMMANDS else None
+
+
+RULES = (_console_server,)
+
+
+def apply(repo_dir: Path, port: int, info: StackInfo) -> StackInfo:
+    if has_command(info) or info.framework in OUT_OF_SCOPE_REASONS:
+        return info
+    return next((found for rule in RULES if (found := rule(repo_dir, port, info))), info)
