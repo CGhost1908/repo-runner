@@ -109,6 +109,8 @@ START_PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORE
     ("cli_not_server", r"^Usage: \S+ \[flags\]"),
     # Fix #321: Rust/Go istemcisi docker.sock bulamayinca (fluidbox-server: "Socket not found: /var/run/docker.sock")
     ("needs_docker_socket", r"Socket not found: /var/run/docker\.sock"),
+    # Fix #323: cok servisli kosuda arka uc cikti/dinlemedi, yalniz on yuz yanit verdi (urunun kendi satiri)
+    ("backend_exited", r"Backend service exited or never listened"),
 ]]
 START_SUBCLASSES = frozenset(c for c, _ in START_PATTERNS) | {"start_unknown"}
 

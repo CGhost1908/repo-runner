@@ -827,6 +827,14 @@ async def _health_with_port_discovery(
     return False, port
 
 
+def _backend_down_behind_frontend(outcomes: list[tuple[str, bool]]) -> bool:
+    """Fix #323: (rol, saglikli) listesi. On yuz + arka uc koşusunda hicbir arka uc servisi yanit vermediyse True.
+    Yalniz on yuzlu ya da arka ucu saglikli (en az biri) kosularda False; basari olcutu yalniz sikilasir."""
+    backends = [ok for role, ok in outcomes if role == "backend"]
+    has_frontend = any(role == "frontend" for role, _ in outcomes)
+    return has_frontend and bool(backends) and not any(backends)
+
+
 def _extra_ports(services) -> list[int]:
     return [p for s in services for p in (getattr(s, "extra_ports", None) or {}).values()]
 
@@ -1214,9 +1222,11 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             log("--> Performing multi-service port health checks...")
             any_healthy = False
             all_healthy = True
+            svc_health: list[tuple] = []
             for svc, proc, proc_key in spawned_procs:
                 hc_timeout = max(_health_timeout(svc.framework), _health_timeout(stack_info.framework))
                 h, live_port = await _health_with_port_discovery(svc.port, proc_key, hc_timeout, log)
+                svc_health.append((svc, h))
                 if h:
                     svc.port = live_port
                     any_healthy = True
@@ -1225,6 +1235,11 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     all_healthy = False
                     log(f"[ERROR] {svc.name} ({svc.role.upper()}) failed to respond on port :{svc.port}.")
 
+            if _backend_down_behind_frontend([(s.role, h) for s, h in svc_health]):
+                # Fix #323: arka uc cikti ya da hic dinlemedi; yalniz on yuz dev sunucusunun (ya da HMR portunun) yaniti basari degil
+                any_healthy = False
+                log("[ERROR] Backend service exited or never listened; a frontend dev server answering alone is not "
+                    "a success. / Arka uç çıktı ya da hiç dinlemedi; yalnız ön yüzün yanıtı başarı sayılmaz.")
             active_runs[run_id]["is_healthy"] = any_healthy
             if all_healthy:
                 primary_port = enabled_services[0].port
