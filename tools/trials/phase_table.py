@@ -298,6 +298,12 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#346", "c6fcbf4", ["RetroAchievements/RAWeb"]),
     # #347 (Madde 10aq): `npm warn ERESOLVE overriding peer dependency` uyari satirlari npm_peer_conflict sayilmaz (Cerea: kurulum bitti, gercek sinif port_never_opened)
     ("#347", "d1c3966", ["paoloviviani/Cerea"]),
+    # #348 (Madde 10ar): Go CLI kapsama analizi tek buyuk (>300 KB) kaynak dosyada iptal olmaz; #319 etkin olur (apispec: cmd/apispec closure'unda 335 KB dosya, cmd/apidiag secili kaldi)
+    ("#348", "8d31115", ["ehabterra/apispec"]),
+    # #349 (Madde 10ar): compose `command:` dizgesi kabuk kurallariyla bolunur, tirnaklar kalkar (RAWeb minio: `--console-address ":8900"` -> `Unable to split host port`)
+    ("#349", "f39ef71", ["RetroAchievements/RAWeb"]),
+    # #350 (Madde 10ar): her yan servis portu paylasilan hazir olma suresi bitmis olsa da en az bir kez yoklanir (RAWeb redis: minio sureyi tuketti, redis yoklanmadan "ulasilamaz" yazildi)
+    ("#350", "47a9ef5", ["RetroAchievements/RAWeb"]),
 ]
 
 
