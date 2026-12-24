@@ -5,7 +5,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from tools.trials.loop import failed_services, root_statuses
+from tools.trials import loop
+from tools.trials.loop import failed_services, late_frontend_ports, root_statuses
 
 
 @pytest.fixture
@@ -76,3 +77,23 @@ def test_failed_services_lists_services_that_never_answered():
             "[ERROR] Backend Service (DJANGO) (BACKEND) failed to respond on port :8308."]
     assert failed_services(logs) == ["Backend Service (DJANGO) (BACKEND):8308"]
     assert failed_services(logs[:1]) == []
+
+def test_documented_page_is_measured_too(server):
+    """therealpan/scout: kok 404, arayuz /scout yolunda (Fix #558)."""
+    port = server(200)
+    assert root_statuses({"port": port, "open_path": "/scout"}, 1) == {str(port): 200, f"{port}/scout": 200}
+
+
+def test_late_frontend_port_is_leased(tmp_path):
+    """CaviraOSS/PageLM: arayuz arka uctan sonra acilir (Fix #555); iki deneme ayni 5173'u kullanmamali."""
+    ui = tmp_path / "frontend"
+    ui.mkdir()
+    (ui / "package.json").write_text('{"scripts": {"dev": "vite"}, "devDependencies": {"vite": "7.0.0"}}', encoding="utf-8")
+    assert late_frontend_ports({"path": str(tmp_path), "services": []}, 8301) == {5173}
+    assert late_frontend_ports({"path": str(tmp_path), "services": [{}, {}]}, 8301) == set()
+
+
+def test_no_late_frontend_means_no_lease(tmp_path, monkeypatch):
+    assert late_frontend_ports({"path": str(tmp_path)}, 8301) == set()
+    monkeypatch.setattr(loop.companion_frontend, "plan", lambda *a: (_ for _ in ()).throw(OSError("x")))
+    assert late_frontend_ports({"path": str(tmp_path)}, 8301) == {5173}

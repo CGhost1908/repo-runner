@@ -14,6 +14,7 @@ Kullanim: uv run python -m tools.trials.loop [--workers 2]
 import argparse
 import ctypes
 import json
+import logging
 import os
 import re
 import shutil
@@ -35,7 +36,10 @@ if str(ROOT) not in sys.path:
 
 from backend.api.routes import CONTAINER_HEALTH_TIMEOUT_S  # noqa: E402
 from backend.services.build_progress import EXTEND_MARKER, STEP_S as EXTEND_STEP_S  # noqa: E402
+from backend.services import companion_frontend  # noqa: E402
+from backend.services.detector import StackDetector  # noqa: E402
 from backend.services.scope import OUT_OF_SCOPE_REASONS  # noqa: E402
+from backend.services.subdir_apps import FRONTEND_PORT  # noqa: E402
 from tools.trials.classify import classify_log  # noqa: E402
 
 DATA = ROOT / "docs" / "trial-runs"
@@ -149,15 +153,18 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
 def root_statuses(st: dict, fallback_port: int) -> dict[str, Optional[int]]:
     """Calisan uygulamanin kok adresinin HTTP kodu (port -> kod; yanit yoksa None). Urun 2xx-4xx'i ayakta sayar;
     kok 404 donen "basari" (or. giris dosyasi olmayan kutuphanede `php -S`) olcumde ayirt edilebilsin diye kaydedilir."""
-    ports = list(dict.fromkeys([st.get("port") or fallback_port, *(st.get("ports") or [])]))
+    ports = [str(p) for p in dict.fromkeys([st.get("port") or fallback_port, *(st.get("ports") or [])])]
+    if page := st.get("open_path"):  # Fix #558: arayuz kokte degil, belgede yazan yolda ("8301/scout")
+        ports.append(f"{st.get('port') or fallback_port}{page}")
     out: dict[str, Optional[int]] = {}
     for port in ports:
-        out[str(port)] = None
+        address = port if "/" in port else f"{port}/"
+        out[port] = None
         # Node gelistirme sunuculari yalniz ::1 dinleyebilir; urunun saglik denetimi de localhost'u dener
         for base in ("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost"):
             try:
                 # Yalniz yerel adres: kendinden imzali sertifika dogrulanmaz
-                out[str(port)] = httpx.get(f"{base}:{port}/", timeout=10, verify=False).status_code
+                out[port] = httpx.get(f"{base}:{address}", timeout=10, verify=False).status_code
                 break
             except httpx.HTTPError:
                 continue
@@ -513,6 +520,19 @@ def extra_service_ports(det: dict, own_port: int) -> set[int]:
             if isinstance(s, dict) and s.get("port") and s.get("enabled", True)} - {own_port}
 
 
+def late_frontend_ports(det: dict, own_port: int) -> set[int]:
+    """Fix #555 eki: tek servisli arka ucun arayuzu sonradan acilabilir; `det` onu bilmez, portu yine de ayrilir."""
+    path = det.get("path")
+    if not path or len(det.get("services") or []) > 1:
+        return set()
+    try:
+        ui = companion_frontend.plan(Path(path), Path(path), own_port, StackDetector().analyze)
+    except (OSError, ValueError) as exc:
+        logging.getLogger(__name__).warning("arayuz portu okunamadi: %s", exc)
+        return {FRONTEND_PORT}
+    return {ui.port} - {own_port} if ui else set()
+
+
 class PortLeases:
     """Ayni sabit portu isteyen iki deneme ayni anda kosmaz: biri otekinin on yuzunu kapatiyor ya da saglik
     kontrolune otekinin sayfasi yanit veriyordu. Portlar topluca alinir, bu yuzden kilitlenme olmaz."""
@@ -571,7 +591,7 @@ class Trial:
         verdict, _ = scope_verdict(det)
         if verdict != "in_scope":
             return {**rec, "verdict": verdict}
-        with PORT_LEASES.hold(extra_service_ports(det, self.port)):
+        with PORT_LEASES.hold(extra_service_ports(det, self.port) | late_frontend_ports(det, self.port)):
             return self._run(rec, url, det)
 
     def _run(self, rec: dict, url: str, det: dict) -> dict[str, Any]:
