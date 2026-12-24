@@ -798,6 +798,7 @@ async def _try_rust_build_retry(run_id: str, request: RunRequest, target_dir: Pa
     if command_risk.gate([out["run_command"]], request.approved_risky):
         return False
     log(f"[RETRY] Rust derlemesi: {note}; yeniden deneniyor.")
+    await asyncio.to_thread(process_runner.stop, run_id)  # Fix #578: surec hala derliyor olabilir
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
@@ -2022,10 +2023,13 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     and await _try_container_web_port_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
                 return  # Fix #308: log'daki http(s) dinleme portuna cevrilip tek yeniden deneme sonucu o cagrida yazildi
             if len(enabled_services) <= 1 and proc.poll() is None:
-                from backend.services import log_dir_retry, windows_container
+                from backend.services import log_dir_retry, rust_build_retry, windows_container
                 if (windows_container.retryable_while_alive(active_runs[run_id], active_runs[run_id].get("logs", []))
                         and await _try_container_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
                     return  # Fix #462: acilis istisnasi sureci oldurmedi (Django yeniden yukleyicisi)
+                if (await asyncio.to_thread(rust_build_retry.doomed, active_runs[run_id], active_runs[run_id].get("logs", []))
+                        and await _try_rust_build_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
+                    return  # Fix #578: bagimlilik derlenemedi, cargo oteki isleri bitiriyor
                 if await _try_missing_env_retry(run_id, request, target_dir, svc_work_dir, stack_info, log):
                     return  # Fix #466: yeniden yukleyici sureci yasatiyor (Django runserver, uvicorn --reload)
                 if await asyncio.to_thread(log_dir_retry.retryable_while_alive, active_runs[run_id],

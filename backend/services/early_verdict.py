@@ -9,7 +9,7 @@ import re
 import time
 from typing import Callable
 
-from backend.services import container_web_port_retry
+from backend.services import container_web_port_retry, rust_build_retry
 
 OTHER_PORT_GRACE_S = 45.0  # baska portu bildiren uygulama istenen portu da bu surede acmadiysa acmayacak
 DEAD_WORKERS = 10
@@ -41,7 +41,7 @@ def watcher(run: dict, clock: Callable[[], float] = time.monotonic) -> Callable[
 
     def settled() -> bool:
         lines = list(run.get("logs") or [])
-        if workers_keep_dying(lines):
+        if workers_keep_dying(lines) or rust_build_retry.doomed(run, lines):  # ikincisi Fix #578
             return True
         if not listens_on_other_port(run, lines):
             since.clear()

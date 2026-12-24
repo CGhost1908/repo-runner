@@ -9,6 +9,10 @@ Kusur kayit defterindeki crate'te oldugundan yalniz O crate `cargo update -p ad@
 Fix #572 (duyet/glossary-rs 4c206d0): `actix-server` guncellendi ama kilitteki tokio 1.51'in altinda kaldigi icin yalniz 2.8.0'a
 cikti; `net` ozelligini isteyen ilk surum 2.10.0, o da tokio ^1.51 istiyor. `--recursive` crate'in kendi bagimliliklarinin
 kilidini de acar. Kilit dosyasi calisma klasorunde kaldigindan ikinci kosuda `ad@eskisurum` eslesmez: bu, derlemeyi durdurmaz.
+Fix #578 (rust-ui/ui 4c206d0): `failed to build archive ...: Cannot allocate memory (os error 12)`. Derlenen paketler calisma
+klasorundeki target'ta kaldigindan ayni komut bir kez CARGO_BUILD_JOBS=1 ile kaldigi yerden surer.
+Fix #578 (mCaptcha c73f255): #525'in imzasi yazildigi halde cargo oteki isleri bitirirken saglik suresi doldu, surec olmedigi icin
+yeniden deneme hic calismadi. `doomed`: bagimlilik artik derlenemez, surecin cikmasi beklenmez.
 Depo kodundaki hata bu kurallara girmez. Yerel (Windows) derleme de resmi Linux imajinda yeniden denenir.
 """
 import re
@@ -27,6 +31,8 @@ _UNRESOLVED = re.compile(r"^error\[E043[23]\]: ")
 _REGISTRY_SRC = re.compile(r"-->\s.*[\\/]registry[\\/]src[\\/][^\\/]+[\\/]([A-Za-z0-9_-]+?)-(\d+\.\d+\.\d+[\w.+-]*)[\\/]")
 _FAILED = re.compile(r"^error: could not compile `([\w-]+)` \(lib\)")
 _IMAGE = re.compile(r"(?<![\w./-])rust:1(?=\s)")
+_NO_MEMORY = re.compile(r"\berror: .*(?:Cannot allocate memory \(os error 12\)|\(signal: 9, SIGKILL)")
+_JOBS = re.compile(r"(?<!\S)-e CARGO_BUILD_JOBS=\d+(?=\s)")
 _CARGO = re.compile(r"\bcargo (?:build|run)\b")
 
 
@@ -53,6 +59,27 @@ def gated_crate(lines) -> Optional[str]:
             if m and m.group(1) in failed:
                 return f"{m.group(1)}@{m.group(2)}"
     return None
+
+
+def doomed(run: dict, lines) -> bool:
+    """Fix #578: surec yasasa da derleme basarisiz ve bu modulun denenmemis bir caresi var."""
+    items = _last_attempt(lines)
+    if not any(x.startswith("error: could not compile ") for x in items):
+        return False
+    key = PREVIOUS_RUST if never_type_signature(items) else gated_crate(items)
+    return key is not None and key not in (run.get(RETRY_KEY) or [])
+
+
+def _single_job(tried: list, lines, svc: dict) -> Optional[dict]:
+    cmd = str(svc.get("run_command") or "")
+    if "memory" in tried or not cmd.startswith("docker run ") or "CARGO_BUILD_JOBS=1 " in cmd:
+        return None
+    if not any(_NO_MEMORY.search(x) for x in _last_attempt(lines)):
+        return None
+    new = _JOBS.sub("-e CARGO_BUILD_JOBS=1", cmd, count=1)
+    if new == cmd:
+        new = cmd.replace("docker run ", "docker run -e CARGO_BUILD_JOBS=1 ", 1)
+    return {**svc, "install_command": None, "run_command": new}
 
 
 def _in_container(svc: dict, repo_dir: Path) -> Optional[dict]:
@@ -88,6 +115,9 @@ def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> Optional[tuple[di
         run[RETRY_KEY] = [*tried, "npm"]
         return site, ("Rust kaynağı depoda olmayan üretilmiş dosyayı istiyor; deponun talimatındaki uygulama aracın npm'de "
                       "yayımlanan hazır sürümüyle çalıştırılıyor (Fix #529)")
+    if calm := _single_job(tried, lines, svc):  # Fix #578
+        run[RETRY_KEY] = [*tried, "memory"]
+        return calm, "derlerken bellek yetmedi; derlenenler korunarak tek işle sürdürülüyor (Fix #578)"
     crate = None if never_type_signature(lines) else gated_crate(lines)
     key = crate or (PREVIOUS_RUST if never_type_signature(lines) else None)
     if key is None or key in tried:

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api import routes
-from backend.models import RunRequest, StatusEnum
-from backend.services import polyglot
+from backend.models import RunRequest, ServiceConfig, StatusEnum
+from backend.services import early_verdict, polyglot
 from backend.services import rust_build_retry as rb
 
 GLOSSARY = r'''$ cargo build
@@ -116,6 +116,9 @@ def test_failed_local_install_continues_in_the_container(tmp_path, monkeypatch):
         def free_port(self, *a):
             return []
 
+        def stop(self, *a):
+            return False
+
         def discover_listening_ports(self, key):
             return []
 
@@ -139,4 +142,68 @@ def test_failed_local_install_continues_in_the_container(tmp_path, monkeypatch):
     monkeypatch.setattr(routes, "broadcast_log", lambda rid, m: runs[rid]["logs"].append(m))
     asyncio.run(routes._execute_pipeline("g", RunRequest(port=8301)))
     assert len(started) == 1 and "(cargo update -p actix-server@2.7.0 --recursive || true) && cargo run" in started[0], runs["g"]["logs"]
+    assert runs["g"]["is_healthy"] is True
+
+
+DOOMED = ["--> Step 4: Launching application (Port: 8301)...", *MCAPTCHA, "warning: build failed, waiting for other jobs to finish..."]
+# rust-ui/ui 4c206d0, satir 1596-1597
+NO_MEMORY = ["$ docker run --rm rust:1", "693.51s  INFO  error: failed to build archive at `/app/target/x86_64-unknown-linux-gnu/server-dev/"
+             "build/reqwest/b41330ffe4ac418d/out/libreqwest-b41330ffe4ac418d.rlib`: Cannot allocate memory (os error 12)",
+             "693.69s  WARN error: could not compile `reqwest` (lib) due to 1 previous error"]
+
+
+def test_out_of_memory_continues_with_one_job_once(tmp_path):
+    """Fix #578"""
+    run, cmd = {}, RUN.replace("--rm ", "--rm -e CARGO_BUILD_JOBS=2 ")
+    out, _ = rb.plan_retry(run, NO_MEMORY, _svc(cmd), tmp_path)
+    assert out["run_command"] == cmd.replace("JOBS=2", "JOBS=1")
+    assert rb.plan_retry(run, NO_MEMORY, _svc(cmd), tmp_path) is None
+    assert "docker run -e CARGO_BUILD_JOBS=1 --rm" in rb.plan_retry({}, NO_MEMORY, _svc(), tmp_path)[0]["run_command"]
+
+
+def test_a_build_that_cannot_succeed_is_not_waited_for():
+    """Fix #578: imza yazildi ama cargo cikmadi; bekleme kesilir, ayni care ikinci kez aranmaz."""
+    assert early_verdict.watcher({"logs": DOOMED})() is True
+    assert early_verdict.watcher({"logs": DOOMED, rb.RETRY_KEY: [rb.PREVIOUS_RUST]})() is False
+    assert early_verdict.watcher({"logs": DOOMED[:-3]})() is False
+
+
+def test_the_unfinished_build_is_stopped_and_retried(tmp_path, monkeypatch):
+    started, stopped = [], []
+
+    class Runner:
+        def start(self, key, cmd, cwd, log_cb=None, extra_env=None):
+            started.append(" ".join(cmd))
+            if len(started) == 1:
+                for ln in DOOMED[2:]:
+                    log_cb(ln)
+            return SimpleNamespace(poll=lambda: None, returncode=None)
+
+        def free_port(self, *a):
+            return []
+
+        def stop(self, *a):
+            stopped.append(len(started))
+
+        def discover_listening_ports(self, key):
+            return []
+
+        async def check_health(self, port, timeout_seconds=5.0, run_id=None):
+            if len(started) == 1:
+                await asyncio.sleep(timeout_seconds)  # port hic acilmaz; bekleme kesilmezse test zaman asimina ugrar
+            return len(started) == 2
+
+    monkeypatch.setattr(routes, "process_runner", Runner())
+    monkeypatch.setattr(routes.repo_manager, "prepare_repo", lambda req, rid: tmp_path)
+    monkeypatch.setattr(routes.env_manager, "ensure_docker_daemon", lambda *a: True)
+    monkeypatch.setattr(routes.sidecars, "infra_services", lambda d: [])
+    monkeypatch.setattr(routes.ProjectMetaManager, "record_run_result", lambda **k: None)
+    runs = {"g": {"status": StatusEnum.CLONING, "logs": []}}
+    monkeypatch.setattr(routes, "active_runs", runs)
+    monkeypatch.setattr(routes, "broadcast_log", lambda rid, m: runs[rid]["logs"].append(m))
+    req = RunRequest(port=8308, services=[ServiceConfig(id="backend", role="backend", name="s", framework="rust_docker",
+                                                        working_dir=".", run_command=RUN, port=8308)])
+    _cargo_repo(tmp_path, "")
+    asyncio.run(asyncio.wait_for(routes._execute_pipeline("g", req), 40))
+    assert len(started) == 2 and "rust:1.99" in started[1] and stopped == [1], runs["g"]["logs"]
     assert runs["g"]["is_healthy"] is True
