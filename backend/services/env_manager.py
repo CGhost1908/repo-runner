@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services import path_guard
+from backend.services import native_tools
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.node_pm import resolve_node_cmd
 from backend.services.process_runner import UnsafeShimArgsError, _shim_char_label, unsafe_shim_args
@@ -729,6 +730,7 @@ class EnvManager:
         from backend.services.node_pm import with_corepack_shims
         env = with_corepack_shims(env)  # Fix #123: postinstall icindeki ic pnpm/yarn cagrilari
         env["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1"
+        env = native_tools.build_env(env)  # Fix #468: kaynaktan derlenen Rust tekerlekleri
         # Fix #57: kurulum yolu da .cmd shim'ine gider (npm.cmd install ...); Fix #46 filtresi burada da gecerli.
         bad = unsafe_shim_args(venv_cmd)
         if bad:
