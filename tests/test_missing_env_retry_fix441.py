@@ -138,3 +138,8 @@ def test_real_pipeline_reaches_a_running_app(tmp_path):
     finally:
         routes.process_runner.stop(rid)
         routes.active_runs.pop(rid, None)
+
+
+def test_django_environ_message_names_the_variable():  # Fix #604: exa-studio/ApiVault 47a9ef5
+    line = "django.core.exceptions.ImproperlyConfigured: Set the DB_ENGINE environment variable"
+    assert me.missing_name(["Traceback (most recent call last):", line]) == "DB_ENGINE"
