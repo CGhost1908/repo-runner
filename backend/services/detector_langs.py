@@ -543,11 +543,17 @@ class LanguageAnalyzeMixin:
         pyproject_data = _parse_pyproject_toml(repo_dir)
         if pyproject_data and _has_pyproject_django(pyproject_data):
             script_names = _pyproject_console_scripts(pyproject_data)
+            readme_args, readme_note = None, None
             if script_names:
+                from backend.services.console_script_start import has_start_command
                 from backend.services.readme_args import readme_cli_plan
 
-                script = script_names[0]
                 readme_args, readme_note = readme_cli_plan(repo_dir, script_names, port=port)
+                if not readme_args and not has_start_command(repo_dir, script_names[0]):
+                    found_markers.append(f"Fix #469: {script_names[0]} betiğinin kaynağında `start` komutu yok; uydurulmadı")
+                    script_names = []
+            if script_names:
+                script = script_names[0]
                 run_cmd = f"{script} {readme_args}" if readme_args else f"{script} start"
                 django_install = install_cmd if req_content else "pip install ."
                 fix76_note = (
