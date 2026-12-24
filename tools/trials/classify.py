@@ -127,13 +127,19 @@ GENERIC_BY_STAGE = {
 }
 
 
+NPM_WARN_LINE = re.compile(r"\s*npm warn\b", re.IGNORECASE)
+
+
 def classify_log(lines: list[str], stage: Optional[str]) -> str:
     """Gunluk satirlarindan sinif. Son satirlar once taranir: en son hata kok nedene en yakindir."""
     text = "\n".join(lines[-250:])
+    # Fix #347: `npm warn ERESOLVE overriding peer dependency` (+ its `Conflicting peer dependency` detail lines) is a
+    # non-fatal warning; the install went on ("added 1020 packages", Cerea 97924d1.log:11-28). Only error lines count.
+    fatal_text = "\n".join(ln for ln in lines[-250:] if not NPM_WARN_LINE.match(ln))
     for name, pattern in PATTERNS:
         if name in INSTALL_ONLY and stage is not None and stage != "install":
             continue
-        if pattern.search(text):
+        if pattern.search(fatal_text if name == "npm_peer_conflict" else text):
             return name
     if stage == "start":
         for name, pattern in START_PATTERNS:
