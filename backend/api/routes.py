@@ -548,6 +548,12 @@ async def _start_sidecars_if_needed(
               **sidecars.compose_app_host_env(target_dir, infra, own_envs), **native}  # Fix #355 (compose environment wins over env_file)
     native = {**{k: v for s in infra if s.get("native_env") for k, v in s["app_env"].items()}, **native}  # Fix #492
     native = {**declared, **native}  # Fix #368: lowest priority, every rule above keeps its value
+    if native:  # Fix #538: the sibling X_PORT of every X_HOST turned into 127.0.0.1 (repo-stated container port only)
+        from backend.services import native_sibling_port
+        own_env = next((e for d in (svc_dir, target_dir) for n in (".env", ".env.example", ".env.sample", ".env.template")
+                        if (e := sidecars.read_dotenv(d / n))), {})
+        native.update(native_sibling_port.sibling_port_env(
+            native, {**own_env, **sidecars.compose_app_env(target_dir)}, infra, [*lead, *(explicit_env or {}), *os.environ]))
     if native:
         log("[SIDECAR] yerel uygulama: yan servis adı 127.0.0.1'e çevrildi: " + ", ".join(native))
     return [f"{k}={v}" for k, v in native.items()] + cmd
