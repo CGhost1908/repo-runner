@@ -49,12 +49,14 @@ async def watch(
     window_s: float = CHECK_WINDOW_S,
     clock: Callable[[], float] = None,
     discover: Optional[Callable[[], Awaitable[list]]] = None,
+    on_port: Optional[Callable[[int], None]] = None,
 ) -> str:
     """Sonuc: 'healthy' | 'crashed' | 'exited' | 'exited0' | 'timeout' | 'stopped'.
 
     `discover` (istege bagli): surec agacinin dinledigi portlari doner. Verilirse istenen port yanit vermedikce
     DISCOVER_EVERY_S araliginda cagrilir; baska bir port saglikli yanit verirse benimsenir (uygulama istenen portu
-    yok sayip kendi varsayilanini acti, ama gec: ilk arama o anda portu goremedi). Verilmezse davranis ayni."""
+    yok sayip kendi varsayilanini acti, ama gec: ilk arama o anda portu goremedi). Verilmezse davranis ayni.
+    `on_port` (Fix #556): benimsenen port cagirana bildirilir; yoksa kosu eski portla kaydedilir (qwen-tts-webui: 7860)."""
     clock = clock or asyncio.get_running_loop().time
     deadline = clock() + budget_s
     next_discover = clock() + DISCOVER_EVERY_S
@@ -87,6 +89,8 @@ async def watch(
             for alt in (p for p in await discover() if p != port):
                 if await check_health(alt, timeout_seconds=4.0, run_id=run_id):
                     log(f"[PORT] App ignored requested port :{port} and is listening on :{alt}; using it.")
+                    if on_port is not None:
+                        on_port(alt)
                     on_healthy()
                     return "healthy"
         await asyncio.sleep(POLL_S)

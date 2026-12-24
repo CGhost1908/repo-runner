@@ -7,6 +7,7 @@ import {
   getRunnerStatusBadgeMeta,
   getRunnerStepNumber,
   normalizeRunStatusState,
+  nextActivePort,
   normalizeWsLogEvent,
   selectPreviewPort,
   selectPreviewUrl
@@ -136,6 +137,15 @@ test("normalizeRunStatusState normalizes healthy web and desktop run metadata", 
   assert.equal(desktopState.activePort, null);
   assert.equal(desktopState.runMeta.is_desktop, true);
   assert.equal(desktopState.runMeta.window_title, "My App");
+});
+
+test("backend's open port and path win once, then the user's choice is kept", () => {
+  const state = normalizeRunStatusState({ is_healthy: true, status: "running", port: 8301, open_port: 5173, open_path: "/scout" });
+  assert.equal(state.activePort, 5173);
+  assert.equal(state.runMeta.open_path, "/scout");
+  assert.equal(nextActivePort(8301, state, null), 5173);
+  assert.equal(nextActivePort(8301, state, 5173), 8301);
+  assert.equal(normalizeRunStatusState({ is_healthy: true, open_path: "//evil\"x" }).runMeta.open_path, "");
 });
 
 test("normalizeRunStatusState maps failed, stopped, processing, and malformed payloads safely", () => {

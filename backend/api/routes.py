@@ -1105,6 +1105,42 @@ def _single_service_health_timeout(base: float, svc_framework: str) -> float:
     return base
 
 
+async def _attach_frontend(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path, log) -> bool:
+    """Fix #555: arka uc saglikli, kok 404 -> ayri klasordeki web arayuzu `<kosu>:frontend` anahtariyla eklenir."""
+    from backend.services import companion_frontend, documented_entry
+    key = f"{run_id}:frontend"
+    launched: list[int] = []
+
+    async def install(ui_dir: Path, command: str) -> bool:
+        log(f"[FRONTEND] $ {command}")
+        return await asyncio.to_thread(env_manager.install_dependencies, ui_dir, command, log, run_id)
+
+    async def launch(ui, extra_env: dict[str, str]) -> None:
+        await asyncio.to_thread(process_runner.free_port, ui.port, log)
+        cmd, env = _prepare_python_cmd_and_env(ui.run, ui.path, target_dir, None, extra_env)
+        log(f"[FRONTEND] $ {' '.join(cmd)}")
+        launched.append(ui.port)
+        process_runner.start(key, cmd, ui.path, log_cb=lambda line: log(f"[FRONTEND :{ui.port}] {line}"), extra_env=env)
+
+    async def wait(ui) -> tuple[bool, int]:
+        return await _health_with_port_discovery(ui.port, key, companion_frontend.UI_HEALTH_S, log)
+
+    def stopped() -> bool:
+        return active_runs.get(run_id, {}).get("status") in (None, StatusEnum.STOPPED, StatusEnum.FAILED)
+
+    opened = await companion_frontend.attach(
+        active_runs[run_id], target_dir, svc_work_dir, request.port, request.approved_risky,
+        companion_frontend.Tools(detector.analyze, install, launch, wait, stopped, log))
+    if not opened and (page := await documented_entry.open_path(target_dir, request.port)):  # Fix #558
+        active_runs[run_id]["open_path"] = page
+        log(f"[UI] Kök adres 404; README'deki arayüz adresi: http://localhost:{request.port}{page}")
+    if launched:
+        active_runs[run_id].pop("app_error", None)  # arayuzun hatasi arka ucun kaydina yazilmaz
+        if not opened:
+            await asyncio.to_thread(process_runner.stop, key)
+    return opened
+
+
 def _build_only_services(request: RunRequest, stack_info) -> list[ServiceConfig]:
     """Fix #339: role="build" servisleri (calistirilmaz, yalniz kurulum + derleme). Istekteki liste varsa o, yoksa algilayici."""
     src = request.services or [ServiceConfig(**s) for s in (getattr(stack_info, "services", None) or [])]
@@ -1806,10 +1842,12 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         hc_timeout = _health_timeout(stack_info.framework)
         hc_timeout = _single_service_health_timeout(hc_timeout, single_svc_fw)
         healthy, live_port = await _health_with_port_discovery(request.port, run_id, hc_timeout, log)
+        def _adopt_port(port: int) -> None:
+            request.port = port
+            active_runs[run_id]["port"] = active_runs[run_id]["open_port"] = port
+
         if healthy and live_port != request.port:
-            request.port = live_port
-            active_runs[run_id]["port"] = live_port
-        active_runs[run_id]["is_healthy"] = healthy
+            _adopt_port(live_port)
 
         def _record_success() -> None:
             active_runs[run_id]["is_healthy"] = True
@@ -1833,6 +1871,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 log("[INFO] Execution instructions automatically saved to 'My Repos' profile.")
 
         if healthy:
+            await _attach_frontend(run_id, request, target_dir, svc_work_dir, log)  # Fix #555
             _record_success()
         elif proc.poll() is not None and proc.returncode != 0:
             log(f"[ERROR] Application process exited unexpectedly (Exit code: {proc.returncode}).")
@@ -1877,8 +1916,11 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 # Fix #138: port acilinca basari, surec olunce/izleyici cokunce basarisizlik arka planda kaydedilir
                 outcome = await late_health.watch(
                     active_runs[run_id], run_id, proc, request.port, process_runner.check_health, log,
-                    on_healthy=_record_success, on_failed=log,
+                    on_healthy=lambda: None, on_failed=log, on_port=_adopt_port,
                     discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, run_id))
+                if outcome == "healthy":
+                    await _attach_frontend(run_id, request, target_dir, svc_work_dir, log)  # Fix #555
+                    _record_success()
                 if outcome not in ("exited", "exited0", "crashed"):
                     return
                 # Fix #408: uzun derleme zinciri ilk beklemeden sonra da dusebilir; yeniden denemeler burada da gecerli

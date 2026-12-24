@@ -13,7 +13,8 @@ import {
   getRunnerStepNumber,
   normalizeRunStatusState,
   normalizeWsLogEvent,
-  selectPreviewPort
+  selectPreviewPort,
+  nextActivePort
 } from "./runner/runnerHelpers.js";
 import { RunnerStepperBar } from "./runner/RunnerStepperBar.jsx";
 import { RunnerBlueprintStep } from "./runner/RunnerBlueprintStep.jsx";
@@ -77,6 +78,7 @@ export function Runner({ setIsLive }) {
 
   const activeWsRef = useRef(null);
   const pollerRef = useRef(null);
+  const adoptedPortRef = useRef(null);
 
   // Load recent repos for quick selection in Step 1
   useEffect(() => {
@@ -532,7 +534,14 @@ export function Runner({ setIsLive }) {
     }
   };
 
+  const showRunPort = (pollState) => {
+    const adopted = adoptedPortRef.current;
+    adoptedPortRef.current = pollState.runMeta.open_port || adopted;
+    if (pollState.activePort) setActivePort((prev) => nextActivePort(prev, pollState, adopted));
+  };
+
   const connectWs = (runId, port) => {
+    adoptedPortRef.current = null;
     if (activeWsRef.current) {
       try { activeWsRef.current.close(); } catch (_) {}
     }
@@ -584,9 +593,7 @@ export function Runner({ setIsLive }) {
           if (pollState.uiStatus === "running") {
             setStatus("running");
             setIsHealthy(true);
-            if (pollState.activePort) {
-              setActivePort((prev) => prev || pollState.activePort);
-            }
+            showRunPort(pollState);
             if (setIsLive) setIsLive(true);
           } else if (pollState.uiStatus === "error") {
             setStatus("error");
@@ -639,9 +646,7 @@ export function Runner({ setIsLive }) {
         if (pollState.uiStatus === "running") {
           setIsHealthy(true);
           setStatus("running");
-          if (pollState.activePort) {
-            setActivePort((prev) => prev || pollState.activePort);
-          }
+          showRunPort(pollState);
           if (setIsLive) setIsLive(true);
         } else if (pollState.uiStatus === "error") {
           setStatus("error");

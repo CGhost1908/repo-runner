@@ -114,7 +114,9 @@ export function normalizeRunStatusState(data, fallbackPort = null) {
     status: typeof safe.status === "string" && safe.status.trim() ? safe.status.trim() : null,
     pid: safe.pid || null,
     window_title: typeof safe.window_title === "string" && safe.window_title.trim() ? safe.window_title.trim() : null,
-    executable: typeof safe.executable === "string" && safe.executable.trim() ? safe.executable.trim() : null
+    executable: typeof safe.executable === "string" && safe.executable.trim() ? safe.executable.trim() : null,
+    open_port: parsePositivePort(safe.open_port) || null,
+    open_path: typeof safe.open_path === "string" && /^\/[\w\-./]*$/.test(safe.open_path) ? safe.open_path : ""
   };
 
   const normalizedStatus = runMeta.status ? runMeta.status.toLowerCase() : "";
@@ -127,7 +129,7 @@ export function normalizeRunStatusState(data, fallbackPort = null) {
       uiStatus: "running",
       isHealthy: true,
       isLive: true,
-      activePort: resolvedPort
+      activePort: isDesktop ? null : runMeta.open_port || resolvedPort
     };
   }
 
@@ -246,6 +248,16 @@ export function selectPreviewPort(services, { targetPort = null, isDesktop = fal
   if (primaryPort) return primaryPort;
 
   return safeTarget || safeFallback;
+}
+
+/**
+ * Gösterilecek portu seçer. Backend açılacak adresi sonradan bildirirse (ayrı arayüz ya da uygulamanın kendi portu)
+ * bir kez ona geçilir; sonrasında kullanıcının seçtiği port korunur.
+ */
+export function nextActivePort(prev, pollState, adoptedPort = null) {
+  const openPort = pollState?.runMeta?.open_port || null;
+  if (openPort && openPort !== adoptedPort) return openPort;
+  return prev || pollState?.activePort || null;
 }
 
 /**
