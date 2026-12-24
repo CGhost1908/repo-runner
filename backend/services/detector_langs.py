@@ -533,9 +533,13 @@ class LanguageAnalyzeMixin:
         # Detect Django
         django_entry = self._find_entrypoint(repo_dir, ["manage.py"])
         if django_entry:
-            run_cmd = f"python {django_entry} runserver 0.0.0.0:{port}"
+            from backend.services import flask_manage
+            serve_cmd = flask_manage.serve_command(repo_dir, django_entry, port)
+            if serve_cmd:
+                found_markers.append(flask_manage.NOTE)
+            run_cmd = serve_cmd or f"python {django_entry} runserver 0.0.0.0:{port}"
             return StackInfo(
-                framework="django",
+                framework="flask" if serve_cmd else "django",
                 is_standard=True,
                 install_command=install_cmd,
                 run_command=run_cmd,
