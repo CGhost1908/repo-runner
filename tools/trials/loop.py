@@ -52,6 +52,11 @@ RUN_HARD_CAP_S = max(float(RUN_TIMEOUT_S), CONTAINER_HEALTH_TIMEOUT_S)
 # Fix #280: urun, yerel denemeden sonra (ya da dogrudan) konteyner baslatinca saglik beklemesini KENDI suresiyle
 # (CONTAINER_HEALTH_TIMEOUT_S) bastan sayar; dongu siniri bu andan itibaren ayni urun suresinden turetilir.
 CONTAINER_START_MARKER = "$ docker run"
+# Urunun kurulum icin sure siniri yoktur; dongu siniri da ilerleyen bir kurulumu kesmemeli ve uzun kurulum uygulamanin
+# acilma suresinden yememeli (2026-12-24: torch'un acilmasi 676-764 sn surdu, uygulamaya 100 sn kaldi).
+LAUNCH_MARKER = "--> Step 4: Launching"
+INSTALL_HARD_CAP_S = 1800.0  # yalniz durum "installing" iken ve gunluk ilerlerken
+LAUNCH_BUDGET_S = 600.0  # baslatma satirindan itibaren uygulamaya en az bu kadar sure
 POLL_S = 3
 MIN_FREE_RAM_GB = 1.0
 MIN_FREE_DISK_GB = 8
@@ -85,7 +90,8 @@ def timeout_step(elapsed: float, deadline: float, last_progress: float, extended
 
 
 def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: float = RUN_TIMEOUT_S,
-                 poll: float = POLL_S, window: float = PROGRESS_WINDOW_S, cap: float = RUN_HARD_CAP_S
+                 poll: float = POLL_S, window: float = PROGRESS_WINDOW_S, cap: float = RUN_HARD_CAP_S,
+                 install_cap: float = INSTALL_HARD_CAP_S, launch_budget: float = LAUNCH_BUDGET_S
                  ) -> tuple[dict, list[str], bool, Optional[str]]:
     """Calisan uygulamanin durumunu bekler. get_status() -> dict (httpx hatasinda None). Doner:
     (son durum, durum listesi, timed_out, timeout_reason)."""
@@ -98,7 +104,8 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
     last_progress = 0.0
     while True:
         elapsed = clock() - t0
-        action, deadline2, reason = timeout_step(elapsed, deadline, last_progress, extended, window=window, cap=cap)
+        cap_now = max(cap, install_cap) if statuses and statuses[-1] == "installing" else cap
+        action, deadline2, reason = timeout_step(elapsed, deadline, last_progress, extended, window=window, cap=cap_now)
         if action == "extend":
             deadline, extended = deadline2, True
             continue
@@ -116,6 +123,11 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
         n = len(logs)
         if n > last_len:
             now = clock() - t0
+            if any(isinstance(x, str) and x.lstrip().startswith(LAUNCH_MARKER) for x in logs[last_len:]):
+                launch_cap = now + launch_budget
+                if launch_cap > deadline:
+                    deadline, extended = launch_cap, True
+                cap = max(cap, launch_cap)
             if any(isinstance(x, str) and x.lstrip().startswith(CONTAINER_START_MARKER) for x in logs[last_len:]):
                 # Konteyner (ilk ya da yeniden deneme) basladi: urunun saglik bekleme butcesi simdi basliyor (Fix #280).
                 container_cap = now + CONTAINER_HEALTH_TIMEOUT_S + window
