@@ -379,4 +379,4 @@ def test_madde_10bc_every_rule_commit_is_an_ancestor_of_head():
 def test_madde_10bc_new_rules_map_to_their_repos():
     rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
     assert rules["#536"] == ("b9d5266", ["davefx/clipboardwire"])
-    assert rules["#537"] == ("132ac7d", ["blaizio/blaizio"])
+    assert "#537" not in rules  # geri alindi: blaizio denetimi bilincli aciyor (NuGetAudit=true)
