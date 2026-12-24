@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Iterable, Optional
 
-from backend.services import compose_full_env, sidecars
+from backend.services import compose_full_env, local_secret, sidecars
 
 _THIRD_PARTY = re.compile(r"API_?KEY|CLIENT_?SECRET|ACCESS_?KEY|PRIVATE_?KEY|AWS_|STRIPE|OPENAI|ANTHROPIC", re.I)
 _URL_HOST = re.compile(r"([A-Za-z][\w+.-]*://(?:[^@/]*@)?)([^:/?#@]+)(.*)")
@@ -26,10 +26,21 @@ def _to_loopback(value: str, names: set[str]) -> str:
     return f"{m.group(1)}{sidecars.LOOPBACK}{m.group(3)}" if m and m.group(2) in names else value
 
 
+def compose_path(repo_dir: Path) -> Optional[Path]:
+    return next((repo_dir / f for f in sidecars.COMPOSE_FILES if (repo_dir / f).exists()), None) or sidecars.dev_compose(repo_dir)
+
+
+def _command_secrets(svc: dict) -> dict[str, str]:
+    """Fix #602: ortami alinan servis, bir anahtari `environment`da degil baslatma komutunda uretiyor olabilir; ortam onsuz
+    eksiktir (TruePPM/trueppm: `TRUEPPM_REQUIRE_JWT_SIGNING_KEY=1 but JWT_SIGNING_KEY is unset`)."""
+    parts = [svc.get("entrypoint"), svc.get("command")]
+    return local_secret.from_shell("\n".join(" ".join(map(str, p)) if isinstance(p, list) else str(p) for p in parts if p))
+
+
 def app_environment(repo_dir: Path, services: list[dict], own_envs: Iterable[Path],
                     explicit: Optional[Iterable[str]] = None) -> dict[str, str]:
     """{ANAHTAR: deger}: derlenen compose servislerinin `environment` anahtarlari (ilk tanim kazanir), cozulebilenler."""
-    path = next((repo_dir / f for f in sidecars.COMPOSE_FILES if (repo_dir / f).exists()), None) or sidecars.dev_compose(repo_dir)
+    path = compose_path(repo_dir)
     if path is None:
         return {}
     taken = set(explicit or ())
@@ -47,4 +58,7 @@ def app_environment(repo_dir: Path, services: list[dict], own_envs: Iterable[Pat
             resolved = sidecars.resolve_vars(raw, variables)
             if resolved:  # bos / cozulemeyen deger verilmez
                 out[key] = _to_loopback(resolved, names)
+        for key, value in _command_secrets(svc).items():  # Fix #602
+            if key not in taken:
+                out.setdefault(key, value)
     return out
