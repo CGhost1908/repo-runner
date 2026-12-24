@@ -31,7 +31,25 @@ def detect_package_manager(pkg_dir: Path) -> str:
             return "bun"
         if (d / "package-lock.json").exists():
             return "npm"
-    return "npm"
+    return _distant_workspace_pm(pkg_dir) or "npm"
+
+
+def _distant_workspace_pm(pkg_dir: Path) -> str:
+    """Fix #407: iki ustten uzaktaki workspace kokunun yoneticisi (Crossmint: `apps/payments/nextjs`, kok 3 ustte).
+
+    npm sanilinca on derleme `npm run build -w <uye>` olur ve pnpm workspace'inde uyeyi bulamaz. Arama repo kokunde
+    (`.git`) biter; kok bulunamazsa ya da ara klasor workspace degilse ''.
+    """
+    chain = list(pkg_dir.parents)[:6]
+    root_at = next((i for i, d in enumerate(chain) if (d / ".git").exists()), None)
+    if root_at is None or (pkg_dir / ".git").exists():
+        return ""
+    for d in chain[2:root_at + 1]:
+        if (d / "pnpm-workspace.yaml").is_file():
+            return "pnpm"
+        if _read_pkg_json(d / "package.json").get("workspaces"):
+            return detect_package_manager(d)
+    return ""
 
 
 def adapt_commands(info: dict, pm: str) -> dict:
