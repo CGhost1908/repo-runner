@@ -424,6 +424,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#534", "6fad486", ["All-Rated-Extreme-Demon-List/aredl-backend-v2"]),  # compose'un degersiz biraktigi adlar compose gibi verilir
     # Madde 10bc: leftovers yeniden acma (105 kumesi)
     ("#536", "b9d5266", ["davefx/clipboardwire"]),  # #536: GTK -sys crate'i (gdk-sys) icin konteynerde libgtk-3-dev; 551180a.log:557-597
+    # Madde 10bd: #537 geri alindi; #538/#539 yeni, #540-#569 baska dalin
+    ("#538", "1ce4f89", ["code4romania/redirectioneaza"]),  # X_HOST yan servise cevrilince kardes X_PORT (DATABASE_PORT 5432) verilir; d8c67a7.log:948
+    ("#539", "4c206d0", ["ElixirTeSS/TeSS"]),  # git sembolik baglari Windows'ta duz dosya: konteynerde klonlanir; 132ac7d.log:3462
 ]
 
 

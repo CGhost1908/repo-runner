@@ -380,3 +380,10 @@ def test_madde_10bc_new_rules_map_to_their_repos():
     rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
     assert rules["#536"] == ("b9d5266", ["davefx/clipboardwire"])
     assert "#537" not in rules  # geri alindi: blaizio denetimi bilincli aciyor (NuGetAudit=true)
+
+
+def test_madde_10bd_rules_map_to_their_repos():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#538"] == ("1ce4f89", ["code4romania/redirectioneaza"])
+    assert rules["#539"] == ("4c206d0", ["ElixirTeSS/TeSS"])
+    assert "#537" not in rules
