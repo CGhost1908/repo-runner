@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from backend.services import maven_build, maven_modules
+from backend.services import gradle_library, maven_build, maven_modules
 from backend.services.detector import StackInfo
 from backend.services.stack_info import REPO_SKIP_DIRS, dockerfile_serves, iter_repo_files, read_text_any
 
@@ -3098,7 +3098,7 @@ def _gradle_library_reason(repo_dir: Path) -> Optional[str]:
             continue
         try:
             if _GRADLE_SERVES_RE.search(read_text_any(f)[:200_000]):
-                return None
+                return gradle_library.test_projects_only_reason(repo_dir)  # Fix #423
         except OSError:
             return None
     return ("library: Gradle'da application/war/Spring Boot/Quarkus/Micronaut/Ktor eklentisi yok (kök ve alt projeler); "
