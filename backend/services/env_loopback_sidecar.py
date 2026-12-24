@@ -45,7 +45,15 @@ def env_values(repo_dir: Path) -> dict[str, str]:
 
 def has_compose(repo_dir: Path) -> bool:
     from backend.services import sidecars
-    return any((repo_dir / f).exists() for f in sidecars.COMPOSE_FILES) or sidecars.dev_compose(repo_dir) is not None
+    if any((repo_dir / f).exists() for f in sidecars.COMPOSE_FILES) or sidecars.dev_compose(repo_dir) is not None:
+        return True
+    # Belirsiz (birden cok aday) ya da veritabani tanimlamayan compose dosyasi da "compose var" sayilir: o repolar eskisi gibi kalir
+    for d in ("", *sidecars.DEV_COMPOSE_DIRS):
+        folder = repo_dir / d if d else repo_dir
+        if folder.is_dir() and any(f.is_file() and f.suffix.lower() in (".yml", ".yaml")
+                                   and ("compose" in f.name.lower() or "dev" in f.name.lower()) for f in folder.iterdir()):
+            return True
+    return False
 
 
 def _pg(env: dict[str, str]) -> Optional[dict]:

@@ -102,3 +102,10 @@ def test_password_not_logged(tmp_path, monkeypatch):
     assert sidecars.has_env_loopback_pod([sidecars.pod_name(tmp_path)])
     sidecars.forget_pod(sidecars.pod_name(tmp_path))
     assert not sidecars.has_env_loopback_pod([sidecars.pod_name(tmp_path)])
+
+
+def test_ambiguous_nested_compose_files_still_count_as_compose(tmp_path):
+    _repo(tmp_path, NERIMITY)
+    (tmp_path / "deploy").mkdir()
+    (tmp_path / "deploy" / "compose.dev.yml").write_text("services:\n  web:\n    image: nginx\n", encoding="utf-8")
+    assert el.services(tmp_path, []) == []
