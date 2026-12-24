@@ -457,13 +457,71 @@ class EnvManager:
                 if m and int(m.group(1)) >= 8:
                     return f"3.{m.group(1)}"
         date = self.repo_commit_date(repo_dir)
-        if not date:
-            return None
-        year = int(date[:4])
-        # Newest CPython that had broad wheel coverage in that year
-        return {2019: "3.8", 2020: "3.8", 2021: "3.9", 2022: "3.10", 2023: "3.11", 2024: "3.12", 2025: "3.13"}.get(
-            year, "3.8" if year < 2019 else None
-        )
+        era: Optional[str] = None
+        if date:
+            year = int(date[:4])
+            # Newest CPython that had broad wheel coverage in that year
+            era = {2019: "3.8", 2020: "3.8", 2021: "3.9", 2022: "3.10", 2023: "3.11", 2024: "3.12", 2025: "3.13"}.get(
+                year, "3.8" if year < 2019 else None
+            )
+        # Fix #337: the era pick (or, when there is none, the running interpreter) can fall outside the
+        # project's declared range (e.g. 3.14 vs "<3.14"); then take the newest stable release that fits.
+        spec = self.declared_python_range(repo_dir)
+        if spec:
+            current = era or f"{sys.version_info[0]}.{sys.version_info[1]}"
+            if not self.python_in_range(current, spec):
+                for minor in range(13, 7, -1):
+                    if self.python_in_range(f"3.{minor}", spec):
+                        return f"3.{minor}"
+        return era
+
+    @staticmethod
+    def declared_python_range(repo_dir: Path) -> list[tuple[str, tuple[int, int]]]:
+        """Version bounds from [project].requires-python or [tool.poetry.dependencies].python as (op, (3, minor))."""
+        try:
+            data = tomllib.loads((repo_dir / "pyproject.toml").read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, ValueError):
+            return []
+        raw = (data.get("project") or {}).get("requires-python")
+        if not isinstance(raw, str):
+            raw = ((data.get("tool") or {}).get("poetry") or {}).get("dependencies", {}).get("python")
+        if not isinstance(raw, str):
+            return []
+        bounds: list[tuple[str, tuple[int, int]]] = []
+        for part in raw.split(","):
+            m = re.fullmatch(r"\s*(>=|<=|==|~=|\^|~|>|<)?\s*v?3(?:\.(\d+|\*))?(?:\.(\d+|\*))?\s*", part)
+            if not m:
+                continue
+            op, minor = m.group(1) or "==", m.group(2)
+            if minor is None or minor == "*":
+                continue
+            lo = (3, int(minor))
+            if op in ("^", "~=", "~") or (op == "==" and m.group(3) == "*"):
+                bounds += [(">=", lo), ("<", (3, lo[1] + 1) if op != "^" else (4, 0))]
+                if op == "~=" and m.group(3) is None:
+                    bounds[-1] = ("<", (4, 0))
+            else:
+                bounds.append((op, lo))
+        return bounds
+
+    @staticmethod
+    def python_in_range(version: str, bounds: list[tuple[str, tuple[int, int]]]) -> bool:
+        m = re.fullmatch(r"(\d+)\.(\d+)", version)
+        if not m:
+            return True
+        v = (int(m.group(1)), int(m.group(2)))
+        for op, lim in bounds:
+            if op == ">=" and v < lim:
+                return False
+            if op == ">" and v <= lim:
+                return False
+            if op == "<" and v >= lim:
+                return False
+            if op == "<=" and v > lim:
+                return False
+            if op == "==" and v != lim:
+                return False
+        return True
 
     @staticmethod
     def has_unpinned_requirements(req_file: Path) -> bool:
