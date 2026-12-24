@@ -333,7 +333,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     # #364 (Madde 10ay, d64b8fa): kapsayicida derleme suruyorsa saglik beklemesi 900 sn sonrasi 60 sn dilimlerle en cok 2700 sn uzar (build_progress.py); 850 sn ustu basarilar butce degisikligi olarak ayri gosterilir (referee_hub 924,7 sn)
     ("#364", "d64b8fa", ["iqasport/referee_hub", "qarax/qarax", "intelligentwolf/WolfStack", "baotoq/micro-commerce"]),
     # #365 (Madde 10ay, 3db36cf): cargo/gradle son satiri `Compiling x v..` / `> Task :..` ise sessiz adim derleme sayilir; #364 qarax ve WolfStack'te 960. sn'de birakmisti (son derleme izi 300 sn'den eski)
-    ("#365", "3db36cf", ["qarax/qarax", "intelligentwolf/WolfStack"]),
+    ("#365", "3db36cf", ["qarax/qarax", "intelligentwolf/WolfStack", "hononeko/miru"]),
     # #366 (Madde 10ay, b111f25): Java/Go/Rust kapsayici apt satirina curl + ca-certificates; `n 24` curl/wget olmadan Node indiremiyordu (stapi: "curl or wget command required", apt Node 22.22.1 EBADENGINE)
     ("#366", "b111f25", ["cezarykluczynski/stapi"]),
     # #367 (Madde 10ay, 0648cfb + b830e67 koruma): yerel Node uygulamasinda bos `MONGO*_URL=` pod'daki mongo yan servisine baglanir; yoksa uygulama bellek ici mongod'a dusuyordu (Cerea: database.ts:161)
