@@ -67,7 +67,8 @@ def pin(repo_dir: Path, svc_dir: Path, values: dict[str, str], moved: dict[int, 
             m = _LINE.match(ln)
             key = m.group(1) if m else ""
             if key and wanted.get(key) != own.get(key):
-                out += [MARK + ln, f"{key}={wanted[key]}"]
+                already = bool(out) and out[-1].startswith(MARK)  # Fix #607: baska servis icin yazilmis; asil satir korunur
+                out += [f"{key}={wanted[key]}"] if already else [MARK + ln, f"{key}={wanted[key]}"]
                 changed.append(key)
             else:
                 out.append(ln)

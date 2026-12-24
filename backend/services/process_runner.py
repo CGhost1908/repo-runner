@@ -100,6 +100,7 @@ class ProcessRunner:
         self._processes: dict[str, subprocess.Popen] = {}
         self._pid_details_cache: dict[int, dict] = {}
         self._containers: dict[str, list[str]] = {}  # run key -> docker containers to remove on stop
+        self._pod_owner: dict[str, str] = {}  # Fix #607: ortak servisin anahtari -> pod'u izleyen servisin anahtari
         self._envs: dict[str, dict[str, str]] = {}  # Fix #359: run key -> surecin son ortami (yerinde migrate icin)
         self._streamlit_keys: set[str] = set()  # Fix #467: betigi ayrica dogrulanacak kosular
         self._https_ports: dict[str, set[int]] = {}  # Fix #172: run key -> uygulamanin log'da bildirdigi yerel https portlari
@@ -145,6 +146,10 @@ class ProcessRunner:
     def track_containers(self, run_id: str, names: list[str]) -> None:
         self._containers.setdefault(run_id, [])
         self._containers[run_id] = [n for n in self._containers[run_id] if n not in names] + list(names)
+
+    def share_pod(self, run_id: str, owner: str) -> None:
+        """Fix #607: `run_id` servisi `owner`in pod'unu kullanir (tasinan portlar); kapsayicilar yine `owner` ile durur."""
+        self._pod_owner[run_id] = owner
 
     def release_previous(self, run_id: str) -> bool:
         """Fix #304: stop a still-registered previous attempt of this exact run key (its process and tracked containers).
@@ -426,11 +431,12 @@ class ProcessRunner:
             env.update(extra_env)
         # Fix #212: yan servis portu baska bir pod yuzunden degistiyse, yerel uygulamanin env'i yeni porta baglanir
         # (extra_env ve cwd/.env icinde eski porta isaret eden girdiler; surec env'i .env dosyasindan once okunur).
-        moved = sidecars.port_overrides(self._containers.get(run_id, []))
+        pod = self._containers.get(self._pod_owner.get(run_id, run_id), [])  # Fix #607: ortak pod
+        moved = sidecars.port_overrides(pod)
         if moved:
             declared = {**sidecars.read_dotenv(Path(cwd) / ".env"), **(extra_env or {})}
             env.update(sidecars.remap_env(declared, moved))
-            if sidecars.has_env_loopback_pod(self._containers.get(run_id, [])):  # Fix #363: portsuz postgresql://localhost, redis://localhost
+            if sidecars.has_env_loopback_pod(pod):  # Fix #363: portsuz postgresql://localhost, redis://localhost
                 env.update({k: v for k, v in sidecars.implicit_port_env(declared, moved).items() if k not in env or env[k] == declared.get(k)})
             # Fix #345: ayar dosyasi portu `os.getenv("X", "5432")` gibi ESKI port varsayilaniyla okuyorsa (env/.env'de
             # bildirilmemisse) o degisken yeni porta baglanir.
@@ -439,8 +445,8 @@ class ProcessRunner:
                 env.update(sidecars.dotnet_connection_env(Path(cwd), moved))
 
         # Fix #367: bos `MONGO*_URL=` + pod'daki mongo yan servisi -> yerel uygulama bellek ici mongod'a dusmesin
-        if sidecars.has_native_mongo_pod(self._containers.get(run_id, [])):
-            pod_env = sidecars.empty_mongo_url_env({**sidecars.read_dotenv(Path(cwd) / ".env"), **(extra_env or {})}, self._containers.get(run_id, []))
+        if sidecars.has_native_mongo_pod(pod):
+            pod_env = sidecars.empty_mongo_url_env({**sidecars.read_dotenv(Path(cwd) / ".env"), **(extra_env or {})}, pod)
             env.update({k: v for k, v in pod_env.items() if not env.get(k)})
 
         # Strip leading KEY=VALUE env assignments (e.g. PORT=3000 npm start)
@@ -574,6 +580,7 @@ class ProcessRunner:
             for container in self._containers.pop(key, []):
                 self._remove_container(container)
         for key in keys_to_stop:
+            self._pod_owner.pop(key, None)
             started = self._started.pop(key, None)
             # Temizlik butun repo klasorune bakar: ayni kosunun calisan baska servisi varsa onu da kapatirdi (ip-radar)
             base = key.split(":", 1)[0]
@@ -587,7 +594,7 @@ class ProcessRunner:
 
     def has_sidecar(self, run_id: str) -> bool:
         """Fix #359: bu kosu anahtari icin Runner'in kurdugu (izlenen) yan servis kapsayicisi var mi."""
-        return bool(self._containers.get(run_id))
+        return bool(self._containers.get(self._pod_owner.get(run_id, run_id)))
 
     def process_env(self, run_id: str) -> Optional[dict[str, str]]:
         """Fix #359: kayitli surecin baslatildigi son ortamin kopyasi (yan servis portu/adi eslenmis); yoksa None."""

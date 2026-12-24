@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, early_verdict, env_placeholders, late_health, named_env_retry, service_links, service_retry
+from backend.services import build_progress, documented_config, early_verdict, env_placeholders, late_health, named_env_retry, service_links, service_retry, shared_pod
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -523,12 +523,19 @@ async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, targ
 async def _start_sidecars_if_needed(
     cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None], companions: bool = True,
     explicit_env: Optional[dict] = None, retry_run: Optional[dict] = None,
+    pod: Optional[shared_pod.SharedPod] = None, others: Optional[list] = None,
 ) -> list[str]:
-    """Bring up compose-declared databases/caches before the app; containerized apps join their network."""
-    from backend.services import ci_services_sidecar, companion_sidecar, compose_native_env, dotenv_override, symlink_clone
+    """Bring up compose-declared databases/caches before the app; containerized apps join their network.
+
+    `pod`/`others` (Fix #607): the run's shared pod and its other services that may need it."""
+    from backend.services import ci_services_sidecar, companion_sidecar, dotenv_override, symlink_clone
+    if pod is not None and pod.names:
+        return await _use_shared_pod(cmd, run_key, svc_dir, target_dir, log, explicit_env, pod)
     await asyncio.to_thread(dotenv_override.restore, target_dir, svc_dir)  # Fix #601
     cmd = symlink_clone.rewrite(cmd, target_dir)  # Fix #539: git baglari Windows'ta duz dosya; sinyal yoksa cmd ayni
-    infra = sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir)
+    others = others or []
+    infra = pod.plan(target_dir, svc_dir, others) if pod is not None else (
+        sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir))
     if companions:  # Fix #496: the frontend's own backend; a multi-service run already starts it itself
         infra = infra + companion_sidecar.services(svc_dir, target_dir)
     # Fix #624; cok servisli kosuda (Fix #600) deneme kaydi servise aittir
@@ -538,12 +545,46 @@ async def _start_sidecars_if_needed(
         return cmd
     is_docker_app = bool(cmd) and cmd[0] == "docker"
     app_ports = sidecars.published_ports(cmd) if is_docker_app else []
+    access = {}
+    if pod is not None:  # Fix #607
+        pod.infra = infra
+        joined = pod.joinable(app_ports, others)
+        for host, _ in joined:
+            await asyncio.to_thread(process_runner.free_port, host, log)
+        app_ports = app_ports + joined
+        if app_ports and (not is_docker_app or any(not o.in_docker for o in others)):
+            access = {"host_access": True}
+        infra = shared_pod.visible_to(infra, svc_dir)
     # Fix #304: a retry reuses the run key; clean the previous attempt BEFORE the pod exists, not inside process_runner.start()
     await asyncio.to_thread(process_runner.release_previous, run_key)
-    names = await asyncio.to_thread(sidecars.start_pod, target_dir, infra, app_ports, log)
+    names = await asyncio.to_thread(sidecars.start_pod, target_dir, infra, app_ports, log, **access)
+    if pod is not None:
+        pod.started(run_key, names, app_ports)
     process_runner.track_containers(run_key, names)
     if is_docker_app:
         return sidecars.join_pod(cmd, target_dir, infra)
+    return await _with_native_sidecar_env(cmd, svc_dir, target_dir, log, explicit_env, infra, names)
+
+
+async def _use_shared_pod(cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None],
+                          explicit_env: Optional[dict], pod: shared_pod.SharedPod) -> list[str]:
+    """Fix #607: pod baska servis icin kuruldu; bu servise yalniz adresleri verilir."""
+    infra = shared_pod.visible_to(pod.infra, svc_dir)
+    if cmd and cmd[0] == "docker":
+        if not pod.can_join(sidecars.published_ports(cmd)):
+            log("[SIDECAR] bu servis kapsayıcıda çalışıyor ve portu pod'da yayımlı değil; yan servislere bağlanamaz (Fix #607)")
+            return cmd
+        pod.join(run_key)
+        return sidecars.join_pod(cmd, target_dir, infra)
+    pod.join(run_key)
+    process_runner.share_pod(run_key, pod.owner)
+    return await _with_native_sidecar_env(cmd, svc_dir, target_dir, log, explicit_env, infra, pod.names)
+
+
+async def _with_native_sidecar_env(cmd: list[str], svc_dir: Path, target_dir: Path, log: Callable[[str], None],
+                                   explicit_env: Optional[dict], infra: list[dict], names: list[str]) -> list[str]:
+    """Yerel (kapsayicisiz) uygulamanin komutuna yan servis baglanti degerlerini `KEY=deger` onekleri olarak ekler."""
+    from backend.services import compose_native_env, dotenv_override
     native = sidecars.native_host_env(svc_dir, infra) or sidecars.native_host_env(target_dir, infra)  # Fix #292
     own_envs = [d / n for d in (svc_dir, target_dir) for n in (".env", ".env.example", ".env.sample", ".env.template")]
     lead = [a.split("=", 1)[0] for a in cmd[:next((i for i, a in enumerate(cmd) if "=" not in a or a.startswith("-")), len(cmd))]]
@@ -1804,6 +1845,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             retry_state: dict[str, dict] = {}  # Fix #600: servis kimligi -> kurallarin deneme kaydi ve buldugu ortam
             wanted_ports = {s.id: s.port for s in enabled_services}  # `svc.port` acilan gercek porta guncellenir
             launched_at: dict[str, int] = {}  # servisin son baslatmasinin gunlukteki yeri
+            pod = shared_pod.SharedPod()  # Fix #607
             launched_time: dict[str, float] = {}  # Fix #606: gec izlemenin ust siniri son baslatmadan sayilir
 
             for idx, svc in enumerate(enabled_services):
@@ -1857,14 +1899,19 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             active_runs[run_id]["status"] = StatusEnum.RUNNING
             spawned_procs = []
 
+            def _proc_key(idx: int, svc: ServiceConfig) -> str:
+                return run_id if idx == 0 else f"{run_id}:{svc.id}"
+
             async def _launch_service(idx: int, svc: ServiceConfig) -> tuple:
                 svc_dir = recipes.safe_service_dir(target_dir, svc.working_dir) or target_dir
                 if not svc_dir.exists():
                     svc_dir = target_dir
 
-                await asyncio.to_thread(process_runner.free_port, svc.port, log)
-
-                proc_key = run_id if idx == 0 else f"{run_id}:{svc.id}"
+                proc_key = _proc_key(idx, svc)
+                if pod.owner == proc_key:
+                    pod.reset()  # pod sahibiyle birlikte durdu; yeniden kurulacak
+                if svc.port not in pod.app_hosts:  # Fix #607: portu bizim pod'umuz yayimliyorsa bosaltmak pod'u kaldirirdi
+                    await asyncio.to_thread(process_runner.free_port, svc.port, log)
                 prefix = f"[{svc.role.upper()} :{svc.port}] "
                 cmd, svc_extra_env = _prepare_python_cmd_and_env(
                     svc.run_command, svc_dir, target_dir, stack_info.entrypoint, injected_env
@@ -1883,13 +1930,17 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                         log(f"[UI] Arayüze arka uç adresi verildi (Fix #603, :{backend.port}): {', '.join(links)}")
                 if cmd and cmd[0] == "docker":
                     await asyncio.to_thread(env_manager.ensure_docker_daemon, log)
-                if idx == 0:
+                if idx == 0 or svc.role != "frontend":
                     pre_sidecar_cmd = cmd
+                    others = [shared_pod.member(_proc_key(i, s), recipes.safe_service_dir(target_dir, s.working_dir) or target_dir,
+                                                s.run_command)
+                              for i, s in enumerate(enabled_services) if i != idx and s.role != "frontend"]
                     cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False,
-                                                          explicit_env=svc_extra_env, retry_run=retry_state.get(svc.id, {}))
+                                                          explicit_env=svc_extra_env, retry_run=retry_state.get(svc.id, {}),
+                                                          pod=pod, others=others)
                     await _django_makemigrations_step(svc.run_command, pre_sidecar_cmd, cmd, svc_dir, target_dir,
                                                       stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
-                    await _schema_step(proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
+                    await _schema_step(pod.owner or proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
                                        request.approved_risky, log)
 
                 launched_time[svc.id] = time.monotonic()
@@ -1919,7 +1970,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     svc_dir = recipes.safe_service_dir(target_dir, svc.working_dir) or target_dir
                     state = retry_state.setdefault(svc.id, {})
                     own = service_retry.own_lines(active_runs[run_id]["logs"][launched_at[svc.id]:],
-                                                  f"[{svc.role.upper()} :{svc.port}] ", with_sidecars=idx == 0)
+                                                  f"[{svc.role.upper()} :{svc.port}] ", with_sidecars=idx == 0 or proc_key == pod.owner)
                     moved = await _service_container_retry(run_id, request, target_dir, svc, own, log)
                     if moved is None and not h:  # Fix #600
                         server_error = getattr(process_runner, "server_error", None)
@@ -1951,7 +2002,13 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     await asyncio.to_thread(process_runner.stop, proc_key, False)
                     active_runs[run_id].pop("app_error", None)
                     svc = enabled_services[idx] = moved
+                    partners = set(pod.partners) if pod.owner == proc_key else set()
                     _, proc, proc_key = await _launch_service(idx, svc)
+                    for later in range(idx + 1, len(spawned_procs)):  # Fix #607: pod yenilendi, ortaklar yeni adresle baslar
+                        if spawned_procs[later][2] in partners:
+                            log(f"[SIDECAR] {enabled_services[later].name}: yan servisler yenilendiği için yeniden başlatılıyor (Fix #607)")
+                            await asyncio.to_thread(process_runner.stop, spawned_procs[later][2], False)
+                            spawned_procs[later] = await _launch_service(later, enabled_services[later])
                     h, live_port = await _health_with_port_discovery(
                         svc.port, proc_key, _health_timeout(svc.framework), log)
                 svc_health.append((svc, h))
