@@ -20,7 +20,7 @@ from backend.services.config_templates import provision_config_templates
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, late_health
+from backend.services import build_progress, documented_config, late_health
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -180,6 +180,7 @@ def _sync_env_vars_to_files(dirs: list[Path], user_env: dict[str, str], log_cb=N
         if not d or not d.exists() or _outside(d):
             continue
         provision_config_templates(d, log_cb)  # Fix #129: configs/*.yaml.sample -> configs/*.yaml
+        documented_config.provision(d, log_cb)  # Fix #472: belgede tam ornegi verilen yapilandirma dosyasi
         env_path = d / ".env"
         if _outside(env_path):
             continue
