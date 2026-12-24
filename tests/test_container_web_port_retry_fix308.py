@@ -50,3 +50,13 @@ def test_publish_pairs_and_https_host_mapping():
     assert loopback_forward.publish_pairs(cmd) == [(8308, 443)]
     assert loopback_forward.publish_pairs(["cargo", "run"]) == []
     assert loopback_forward.loopback_publish(cmd)[4] == "127.0.0.1:8308:443"  # host side stays loopback-only (#233)
+
+
+def test_fiber_startup_box_names_the_real_port():
+    """Fix #610: kutu shunwatai/fiber-rest-boilerplate feffd61.log'dan; MQEnergy/go-skeleton ayni cerceve, port 9527."""
+    box = [" │                   Fiber v2.52.5                   │", " │               http://127.0.0.1:7000               │",
+           " │       (bound on host 0.0.0.0 and port 7000)       │"]
+    out = plan_retry({}, box, {"run_command": CMD})
+    assert out and out[1] == 7000 and "-p 8308:7000 " in out[0]["run_command"]
+    assert plan_retry({}, [box[2].replace("0.0.0.0", "127.0.0.1")], {"run_command": CMD}) is None
+    assert plan_retry({}, box, {"run_command": CMD.replace(":80 ", ":7000 ").replace("PORT=80", "PORT=7000")}) is None

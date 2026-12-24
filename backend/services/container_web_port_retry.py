@@ -22,6 +22,9 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 # Fix #532: vite `Network: https://172.17.0.3:5173/` satirini yalniz tum arayuzleri dinlerken yazar (0.0.0.0 ile ayni anlam).
 _WEB_ADDR = re.compile(r"(?:(?<=Network: )|(?=\S+//(?:0\.0\.0\.0|\[::\])))(https?)://(?:\d{1,3}(?:\.\d{1,3}){3}|\[::\]):(\d{2,5})\b",
                        re.IGNORECASE)
+# Fix #610 (MQEnergy/go-skeleton: port `--port` bayragindan, varsayilan 9527): Go Fiber acilis kutusu adresi 127.0.0.1 yazar,
+# gercek bagi alt satirda bildirir: `(bound on host 0.0.0.0 and port 7000)`.
+_FIBER_BOUND = re.compile(r"\(bound on host (?:0\.0\.0\.0|\[?::\]?) and port (\d{2,5})\)")
 _PUBLISH = re.compile(r"(?<!\S)-p\s+(\d{2,5}):(\d{2,5})(?=\s|$)")
 _PORT_ENV = re.compile(r"(?<!\S)-e\s+PORT=(\d{2,5})(?=\s|$)")
 
@@ -34,6 +37,8 @@ def web_ports_from_log(lines) -> dict[int, str]:
             port = int(m.group(2))
             if 1 <= port <= 65535:
                 out[port] = "https" if out.get(port) == "https" or m.group(1).lower() == "https" else "http"
+        if (m := _FIBER_BOUND.search(str(line))) and 1 <= int(m.group(1)) <= 65535:
+            out.setdefault(int(m.group(1)), "http")
     return out
 
 
