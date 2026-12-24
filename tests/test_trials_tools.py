@@ -246,7 +246,7 @@ def test_prune_caches_skips_package_manager_stores_while_busy(monkeypatch):
     monkeypatch.setattr(loop.shutil, "which", lambda name: name)
     monkeypatch.setattr(loop, "run_tree_timeout", lambda cmd, timeout, **kw: ran.append(cmd[:2]) or 0)
     loop.prune_caches(busy=True)
-    assert all(c[0] in loop.SAFE_WHILE_BUSY for c in ran) and len(ran) == 2
+    assert all(c[0] in loop.SAFE_WHILE_BUSY for c in ran) and len(ran) == 1
     ran.clear()
     loop.prune_caches(busy=False)
     assert len(ran) == len(loop.CACHE_PRUNE_CMDS)

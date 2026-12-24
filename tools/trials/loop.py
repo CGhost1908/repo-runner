@@ -383,13 +383,13 @@ CACHE_PRUNE_EVERY_S = 1200
 CACHE_PRUNE_CMDS = (
     ["npm", "cache", "clean", "--force"],
     ["dotnet", "nuget", "locals", "all", "--clear"],
-    [sys.executable, "-m", "pip", "cache", "purge"],
 )
-SAFE_WHILE_BUSY = ("dotnet", sys.executable)
+SAFE_WHILE_BUSY = ("dotnet",)
 # 'pnpm store prune' 10 GB'lik depoda iki kez 300 sn'yi asti ve kilit birakti; yalniz guncel katmani (v11) gorur,
 # v3/v10 katmanlari hic budanmaz. Bunun yerine bostayken onbellek klasorleri silinir (indirmeyle yeniden olusur).
 CACHE_DIRS = tuple(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / d
-                   for d in ("pnpm/store", "Yarn/Cache")) + ((CACHE_ROOT,) if TRIAL_ROOT != HOME else ())
+                   # pip: uv ortaminda pip modulu yok, `pip cache purge` hic calismiyordu (2026-12-25: 6,3 GB birikti)
+                   for d in ("pnpm/store", "pnpm-cache", "pip/cache", "Yarn/Cache")) + ((CACHE_ROOT,) if TRIAL_ROOT != HOME else ())
 PRUNE_TIMEOUT_S = 300
 
 
@@ -771,6 +771,9 @@ class Loop:
         return True
 
     def run_forever(self) -> None:
+        if free_disk_gb() < ROOMY_DISK_GB:  # hic deneme kosmuyor: paket depolari guvenle silinebilir
+            prune_caches()
+            self._may_prune()
         self.backend.start()
         client = httpx.Client(base_url=f"http://127.0.0.1:{API_PORT}/api")
         pool = ThreadPoolExecutor(max_workers=self.workers)

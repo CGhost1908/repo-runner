@@ -37,3 +37,19 @@ def test_docker_down_is_harmless(monkeypatch):
 
     monkeypatch.setattr(loop.subprocess, "run", run)
     loop.release_docker_space("agentum")
+
+
+def test_download_caches_are_cleared_only_when_idle(monkeypatch, tmp_path):
+    folders = [tmp_path / "pip", tmp_path / "pnpm-cache"]
+    monkeypatch.setattr(loop, "CACHE_DIRS", tuple(folders))
+    monkeypatch.setattr(loop, "CACHE_PRUNE_CMDS", ())
+    for busy in (True, False):
+        for folder in folders:
+            folder.mkdir(exist_ok=True)
+        loop.prune_caches(busy=busy)
+        assert [f.exists() for f in folders] == [busy, busy]
+
+
+def test_pip_and_pnpm_metadata_are_in_the_list():
+    names = {"/".join(d.parts[-2:]) for d in loop.CACHE_DIRS}
+    assert {"pip/cache", "Local/pnpm-cache", "pnpm/store"} <= names
