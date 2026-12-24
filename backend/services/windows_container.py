@@ -16,7 +16,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from backend.services import case_safe_container, distro_requirements, wasm_pack_step
+from backend.services import case_safe_container, distro_requirements, node_engine_range, wasm_pack_step
 
 RETRY_KEY = "container_retry"
 TAIL_LINES = 150
@@ -217,11 +217,13 @@ def _apt_prefix(tool: str, extra: tuple = ()) -> str:
             f"echo 'UYARI: apt ile arac kurulamadi, devam ediliyor'); ")
 
 
-def _node_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
+def _node_container(svc: dict, repo_dir: Path, sig: Signature, lines=()) -> dict | None:
     from backend.services import node_pm
     wd = node_pm._container_workdir(svc.get("working_dir"))
     pkg_dir = (repo_dir / wd).resolve() if wd else repo_dir.resolve()
-    major = node_pm.declared_node_major(pkg_dir) or node_pm.native_node_major()
+    major = node_pm.declared_node_major(pkg_dir)
+    if major is None and (native := node_pm.native_node_major()) is not None:
+        major = node_engine_range.container_major(lines, pkg_dir, native)  # Fix #662
     if major is None or not node_pm.docker_node_tag_exists(node_pm.node_image_tag(pkg_dir, major)):
         return None
     pm = _first(svc.get("install_command")) if _first(svc.get("install_command")) in _PM else _first(svc.get("run_command"))
@@ -273,7 +275,7 @@ def _python_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
     return {**svc, "framework": f"{svc.get('framework', 'python')}_docker", "install_command": None, "run_command": cmd}
 
 
-def container_service(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
+def container_service(svc: dict, repo_dir: Path, sig: Signature, lines=()) -> dict | None:
     """Ayni kurulum/calistirma komutunun resmi Linux imajinda kosan hali; uygulanamazsa None."""
     if not svc.get("run_command") or str(svc.get("framework", "")).endswith("_docker"):
         return None
@@ -282,7 +284,7 @@ def container_service(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
     if sig.family in ("python_build_tool", "system_header", *LINUX_PYTHON_FAMILIES):
         return _python_container(svc, repo_dir, sig) if _is_python_service(svc) else None
     if _is_node_service(svc):
-        return _node_container(svc, repo_dir, sig)
+        return _node_container(svc, repo_dir, sig, lines)
     return None
 
 
@@ -296,7 +298,7 @@ def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> tuple[dict, Signa
         sig = Signature("case_collision", "#530")
     if sig is None:
         return None
-    out = container_service(svc, repo_dir, sig)
+    out = container_service(svc, repo_dir, sig, run.get("logs") or lines)
     if out is None:
         return None
     run[RETRY_KEY] = sig.family
@@ -319,7 +321,7 @@ def plan_service_retry(run: dict, lines, svc: dict, repo_dir: Path) -> tuple[dic
     done = run.get(SERVICE_RETRY_KEY, {})
     if svc["id"] in done:
         return None
-    plan = plan_retry({}, lines, svc, repo_dir)
+    plan = plan_retry({"logs": run.get("logs")}, lines, svc, repo_dir)  # Fix #662: kurulum satirlari servis oneki tasimaz
     if plan is not None:
         run[SERVICE_RETRY_KEY] = {**done, svc["id"]: plan[1].family}
     return plan

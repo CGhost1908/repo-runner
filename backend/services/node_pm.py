@@ -537,6 +537,8 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
                    f"(grep -q ERR_PNPM_IGNORED_BUILDS {log} && echo WARN pnpm derleme betiklerini engelledi: {flag} ile "
                    f"bir kez yeniden deneniyor && {install} {flag})"
                    f"{container_retry(install, log, repo_dir / wd, repo_dir)})")  # Fix #658
+    from backend.services import node_engine_range
+    install = node_engine_range.container_install(install, repo_dir / wd)  # Fix #662
     if sql:
         install = f"({sql['command']} || {sql['fallback']}) && {install}"
     script = (f"{pre}{prep}[ -f node_modules/.rr_linux ] || (rm -rf node_modules && {install} && touch node_modules/.rr_linux)"
