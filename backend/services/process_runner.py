@@ -436,7 +436,7 @@ class ProcessRunner:
         while actual_cmd and "=" in actual_cmd[0] and not actual_cmd[0].startswith("-"):
             k, v = actual_cmd.pop(0).split("=", 1)
             if k.isidentifier():
-                env[k] = v
+                env[k] = sidecars.remap_env({k: v}, moved).get(k, v)  # onek, yukaridaki port duzeltmesini ezmesin
             else:
                 actual_cmd.insert(0, f"{k}={v}")
                 break
