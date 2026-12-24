@@ -209,6 +209,49 @@ def plan_go_runtime_retry(run: dict, lines, svc: dict, repo_dir: Path, manifest_
     return {**svc, "install_command": svc.get("install_command"), "run_command": _GO_DEFAULT_IMAGE.sub(image, cmd, count=1)}, image
 
 
+# Fix #342: a LOCAL (Windows) cargo app compiled and started but exited non-zero before opening any port. Many Rust apps
+# assume Linux paths/signals at runtime (kairos-rs: `Config path './config.json' is outside working directory` after a
+# \\?\ canonicalize). The run is retried ONCE in the official rust image, same plan (analyze_polyglot force_container).
+# Missing config/credential/database/port-in-use signatures are excluded: they fail the same way in a container.
+RUST_LOCAL_EXIT_RETRY_KEY = "rust_local_exit_retry"
+_CARGO_RAN = re.compile(r"^\s*Running `")
+_CARGO_EXIT = re.compile(r"process didn't exit successfully")
+_RUST_EXIT_NEEDS_INPUT = re.compile(
+    r"not found|no such file|does not exist|connection refused|database|api[_ -]?key|token|secret|password|"
+    r"credential|environment variable|missing|access denied|permission denied|address already in use|"
+    r"os error 98|os error 10048|could not compile|usage:", re.IGNORECASE)
+
+
+def _on_windows() -> bool:
+    return os.name == "nt"
+
+
+def rust_local_exit_signature(lines) -> bool:
+    """True when the log shows `Running `...`` then a non-zero exit, and nothing after the run line names missing input."""
+    items = [str(x) for x in (lines or ())]
+    idx = max((i for i, x in enumerate(items) if _CARGO_RAN.search(x)), default=-1)
+    if idx < 0:
+        return False
+    tail = items[idx + 1:]
+    return any(_CARGO_EXIT.search(x) for x in tail) and not any(
+        _RUST_EXIT_NEEDS_INPUT.search(x) for x in tail if not _CARGO_EXIT.search(x) and "[ERROR]" not in x)
+
+
+def plan_rust_local_exit_retry(run: dict, lines, svc: dict, repo_dir: Path) -> Optional[dict]:
+    """Fix #342: ONE retry of a local cargo run (root working dir, Windows, Docker present) in the rust container.
+
+    Returns the new service and sets `run[RUST_LOCAL_EXIT_RETRY_KEY]`; otherwise None and nothing changes."""
+    if (run.get(RUST_LOCAL_EXIT_RETRY_KEY) or not _on_windows() or not shutil.which("docker")
+            or svc.get("framework") != "rust" or svc.get("working_dir") not in (".", "", None)
+            or not rust_local_exit_signature(lines)):
+        return None
+    info = analyze_polyglot(repo_dir, int(svc.get("port") or 0), [], [], force_container=True)
+    if info is None or not info.services or not str(info.framework).endswith("_docker") or not info.run_command:
+        return None
+    run[RUST_LOCAL_EXIT_RETRY_KEY] = info.framework
+    return {**svc, **info.services[0], "working_dir": "."}
+
+
 # Fix #287: the app reads config from <config dir>/<APP_ENV>/ and died with "config file not found" because the env
 # name was never set; the repo ships exactly one local/dev env directory -> ONE retry with that APP_ENV.
 GO_APP_ENV_RETRY_KEY = "go_app_env_retry"
@@ -3030,7 +3073,9 @@ def _php_library_reason(repo_dir: Path) -> Optional[str]:
     return "library: Composer paketi (composer.json'da type yok, artisan/public/index.php/index.php giriş noktası yok) — Fix #257"
 
 
-def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: list) -> Optional[StackInfo]:
+def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: list,
+                     force_container: bool = False) -> Optional[StackInfo]:
+    """`force_container` (Fix #342): skip the local-toolchain branch; same plan, official Linux image."""
     plan = _plan(repo_dir, port)
     has_dockerfile = (repo_dir / "Dockerfile").exists()
     prebuilt = has_dockerfile and dockerfile_needs_prebuilt(repo_dir)
@@ -3069,7 +3114,8 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
             )
 
     # Fix #151: docker_only plan (--themesDir /tmp/themes + sembolik bag yalniz konteynerde var) yerel hugo'ya verilmez
-    if (plan and not plan.get("docker_only") and shutil.which(plan["tool"]) and not _needs_linux(repo_dir, plan)
+    if (plan and not force_container and not plan.get("docker_only") and shutil.which(plan["tool"])
+            and not _needs_linux(repo_dir, plan)
             # Fix #167: kurulu hugo bildirilen surumu karsilamiyorsa (ve docker varsa) konteyner yolu
             and not (plan["tool"] == "hugo" and shutil.which("docker") and _hugo_local_mismatch(repo_dir))):
         framework, install = plan["framework"], plan["install"]

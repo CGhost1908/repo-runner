@@ -601,6 +601,37 @@ async def _try_go_app_env_retry(run_id: str, request: RunRequest, target_dir: Pa
     return True
 
 
+async def _try_rust_local_exit_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                     stack_info, log) -> bool:
+    """Fix #342: yerelde derlenip baslayan ama port acmadan sifirdan farkli kodla biten cargo uygulamasi, ayni plan
+    resmi rust imajinda bir kez denenir (polyglot.plan_rust_local_exit_retry). Yoksa False: kosu eskisi gibi biter."""
+    if stack_info.framework != "rust":
+        return False
+    from backend.services import polyglot
+    try:
+        wd = svc_work_dir.resolve().relative_to(target_dir.resolve()).as_posix()
+    except ValueError:
+        return False
+    svc = {"framework": stack_info.framework, "install_command": stack_info.install_command,
+           "run_command": stack_info.run_command, "port": request.port, "working_dir": wd}
+    run = active_runs[run_id]
+    out = await asyncio.to_thread(polyglot.plan_rust_local_exit_retry, run, run.get("logs", []), svc, target_dir)
+    if out is None:
+        return False
+    if command_risk.gate([out["run_command"]], request.approved_risky):
+        run.pop(polyglot.RUST_LOCAL_EXIT_RETRY_KEY, None)
+        return False
+    log("[RETRY] Yerel Rust uygulaması derlendi ama port açmadan çıktı; aynı plan resmi rust imajında bir kez yeniden deneniyor (Fix #342).")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
+                                        framework=out["framework"], working_dir=".", install_command=out.get("install_command"),
+                                        run_command=out["run_command"], port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 async def _try_container_web_port_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                         stack_info, log) -> bool:
     """Fix #308: konteynerdeki uygulama gunlukte kesin bir `http(s)://0.0.0.0:P` dinleme adresi bildiriyor ve P yayimlanan
@@ -1476,6 +1507,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             if len(enabled_services) <= 1 and await _try_go_app_env_retry(
                     run_id, request, target_dir, svc_work_dir, stack_info, log):
                 return  # Fix #287: config/<local|dev> ortam dizini APP_ENV ile tek yeniden deneme
+            if len(enabled_services) <= 1 and await _try_rust_local_exit_retry(
+                    run_id, request, target_dir, svc_work_dir, stack_info, log):
+                return  # Fix #342: yerel cargo uygulamasi port acmadan cikti, rust imajinda tek yeniden deneme
             if len(enabled_services) <= 1 and await _try_log_dir_retry(
                     run_id, request, target_dir, svc_work_dir, stack_info, log):
                 return  # Fix #254: log dizini olusturulup tek yeniden deneme sonucu o cagrida yazildi
