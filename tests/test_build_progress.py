@@ -43,7 +43,17 @@ async def test_silent_dotnet_build_then_startup():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("last_line", ["   Compiling secrecy v0.10.3", "> Task :miru-persistence:build"])
+async def test_long_silence_inside_one_compile_step_is_still_building(last_line):
+    # qarax, WolfStack: cargo son buyuk paketi derlerken 5 dakikadan uzun susar; `Finished` gelmedi
+    w = World([(500, last_line)], healthy_at=2000)
+    assert await w.wait()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("events", [
+    [(10, "   Compiling a v1"), (20, "    Finished `dev` profile in 9m"), (21, "     Running `target/debug/a`")],
+    [(10, "> Task :app:classes"), (20, "> Task :app:bootRun")],  # gradle uygulamayi baslatti
     [(10, "Compiling a v1"), (200, "Server failed to bind")],       # derleme coktan bitti
     [(t, "retrying database connection") for t in range(0, 3000, 5)],  # gevezelik ilerleme degildir
     [(t, "[WAIT] Downloading / installing packages...") for t in range(0, 3000, 5)],  # kendi satirimiz

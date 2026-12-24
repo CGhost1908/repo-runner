@@ -19,7 +19,8 @@ _PREFIX = re.compile(r"^\s*\[[A-Z_]+ :(\d+)\]\s*")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _OWN_LINE = re.compile(r"^(?:\[[A-Z]+\]|-->|\$ )")  # Repo Runner'in kendi satirlari ilerleme sayilmaz
 # Uzun sure cikti vermeden calisan adimlar: son satir buysa derleme hala suruyor demektir
-_SILENT_BUILD = re.compile(r"^(?:Building\.\.\.|Building wheels? for .*|Preparing metadata .*|Determining projects to restore\.\.\.)\s*$")
+# (cargo buyuk bir paketi ya da baglamayi dakikalarca sessiz surdurur; bitince `Finished` yazar)
+_SILENT_BUILD = re.compile(r"^\s*(?:Compiling \S+ v.*|> Task :(?!\S*(?:bootRun|:run)\b)\S+.*|Building\.\.\.|Building wheels? for .*|Preparing metadata .*|Determining projects to restore\.\.\.)\s*$")
 _BUILD_LINE = re.compile(
     r"^\s*(?:Compiling |Downloading |Downloaded |Checking |Fresh |Building |Installing |Collecting |Restored |Unpacking |"
     r"Setting up |Get:\d+ |> Task :|\[\d+/\d+\]|\[INFO\] (?:Building|Compiling|Downloading|---)|go: downloading |"
