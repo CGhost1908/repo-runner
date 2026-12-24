@@ -19,6 +19,8 @@ SOURCE = "/rr-src"
 
 
 def _git_files(repo_dir: Path, *args: str) -> list[str]:
+    if not (repo_dir / ".git").exists():
+        return []
     try:
         out = subprocess.run(["git", "-C", str(repo_dir), "ls-files", "-z", *args], capture_output=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
