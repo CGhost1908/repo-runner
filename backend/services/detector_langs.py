@@ -508,6 +508,11 @@ class LanguageAnalyzeMixin:
                     flask_entry = existing_flask_target(repo_dir)
                     if flask_entry:
                         found_markers.append(_FLASK_NOTE)
+                if flask_entry is None:  # Fix #473
+                    from backend.services.polyglot import dockerfile_stack
+                    docker_info = dockerfile_stack(repo_dir, port, found_markers)
+                    if docker_info:
+                        return docker_info
                 flask_entry = flask_entry or "app.py"
                 run_cmd = f"flask --app {flask_entry} run --host=0.0.0.0 --port={port}"
                 script_cmd = _flask_script_launch(repo_dir, flask_entry, port)

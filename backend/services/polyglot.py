@@ -2739,6 +2739,23 @@ def _dockerfile_cmds(repo_dir: Path, port: int) -> tuple:
             f"docker run --rm --name {tag}_{port} -p {port}:{app_port} -e PORT={app_port} {tag}")
 
 
+def dockerfile_stack(repo_dir: Path, port: int, markers: list) -> Optional[StackInfo]:
+    """Fix #473: yerel giris dosyasi bulunamayan uygulama icin deponun kendi Dockerfile'i.
+
+    ChurtLabs/FlintTrade: Flask bagimliligi var, `Flask(__name__)` ya da argumansiz fabrika tek degil; hayalet
+    `flask --app app.py` -> `Could not import 'app'`. Kokteki Dockerfile ise uygulamayi kendi betigiyle baslatiyor.
+    Yalniz Dockerfile sunucu sinyali tasiyorsa ve Docker varsa; aksi halde None (eski davranis)."""
+    if not dockerfile_serves(repo_dir) or not shutil.which("docker"):
+        return None
+    install, run = _dockerfile_cmds(repo_dir, port)
+    service = {"id": "backend", "role": "backend", "name": "Service (dockerfile)", "framework": "dockerfile",
+               "working_dir": ".", "install_command": install, "run_command": run, "port": port, "enabled": True}
+    return StackInfo(
+        framework="dockerfile", is_standard=True, install_command=install, run_command=run, has_dockerfile=True,
+        detected_files=[*markers, "Fix #473: diskte Flask giriş dosyası yok; hayalet app.py yerine depodaki Dockerfile kullanıldı"],
+        services=[service])
+
+
 UNIX_ONLY_CRATES = ("jemalloc-sys", "tikv-jemalloc-sys", "jemallocator", "nix ", "libsystemd", "rocksdb")
 # Fix #175: yerel Windows derlemesinde sistem araci (NASM / Perl modulleri) isteyen kaynaktan derleyen crate'ler.
 # aredl-backend-v2: aws-lc-sys "NASM command not found"; mCaptcha: openssl-src (vendored) `perl Configure` basarisiz.
