@@ -168,16 +168,17 @@ async def _close_when_stopped(server: asyncio.AbstractServer, stopped: Callable[
     server.close()
 
 
-async def _bridge(ui: Frontend, port: int, tools: Tools) -> None:
+async def bridge(expected: Optional[int], port: int, stopped: Callable[[], bool], log: Callable[[str], None]) -> None:
+    """Arayuzun aradigi `expected` portunu kosu bitene kadar arka ucun gercek portuna iletir."""
     from backend.services import late_health
-    if ui.backend_port is None or ui.backend_port == port:
+    if expected is None or expected == port:
         return
-    server = await forward(ui.backend_port, port)
+    server = await forward(expected, port)
     if server is None:
-        tools.log(f"[UYARI] Arayüz arka ucu :{ui.backend_port} portunda arıyor ama o port dolu; istekleri başarısız olabilir.")
+        log(f"[UYARI] Arayüz arka ucu :{expected} portunda arıyor ama o port dolu; istekleri başarısız olabilir.")
         return
-    late_health.start(_close_when_stopped(server, tools.stopped))
-    tools.log(f"[UI] Arayüz arka ucu :{ui.backend_port} portunda arıyor; 127.0.0.1:{ui.backend_port} -> :{port} iletiliyor.")
+    late_health.start(_close_when_stopped(server, stopped))
+    log(f"[UI] Arayüz arka ucu :{expected} portunda arıyor; 127.0.0.1:{expected} -> :{port} iletiliyor.")
 
 
 async def attach(run: dict, repo_dir: Path, backend_dir: Path, port: int, approved: Optional[str], tools: Tools) -> bool:
@@ -206,7 +207,7 @@ async def _open(run: dict, ui: Frontend, port: int, tools: Tools) -> bool:
         return False
     if tools.stopped():
         return False
-    await _bridge(ui, port, tools)
+    await bridge(ui.backend_port, port, tools.stopped, tools.log)
     # ASP.NET + SPA sablonlarinin vekil ayari hedefi bu degiskenden okur (emonney/QuickApp proxy.conf.js)
     await tools.launch(ui, {"ASPNETCORE_URLS": f"http://127.0.0.1:{port}"})
     healthy, live_port = await tools.wait(ui)

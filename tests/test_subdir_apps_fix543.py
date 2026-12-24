@@ -60,3 +60,13 @@ def test_two_backends_are_ambiguous(tmp_path):
     info = _repo(tmp_path, {f"{d}/{f}": t for d in ("user-api", "order-api")
                             for f, t in (("main.py", FASTAPI), ("requirements.txt", "fastapi\n"))})
     assert info.run_command is None
+
+
+def test_port_given_on_the_command_line_wins_over_the_default_in_code(tmp_path):  # Fix #605: yfge/ai-video-studio
+    manage = ('import click, uvicorn\n@click.group()\ndef manage(): pass\n@manage.command()\n@click.option("--host")\n'
+              '@click.option("--port", default=8000)\ndef run(host, port): uvicorn.run("app:app", port=port)\n'
+              '@manage.command()\ndef dev(): uvicorn.run("app:app", port=8000)\n')
+    info = _repo(tmp_path, {"x-backend/manage.py": manage, "x-backend/requirements.txt": "click\nuvicorn\n",
+                            "x-frontend/package.json": VITE})
+    assert info.run_command.endswith("--port 8301")
+    assert _summary(info) == [("backend", "x-backend", 8301), ("frontend", "x-frontend", 5173)]

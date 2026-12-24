@@ -113,6 +113,27 @@ def _document(name: str, text: str) -> Optional[Callable[[], str]]:
     return None
 
 
+def from_shell(command: str) -> dict[str, str]:
+    """Fix #602: kabuk komutunun rastgele uretip `export` ettigi yerel anahtarlar -> {ad: yeni rastgele deger}.
+
+    TruePPM/trueppm compose `api` komutu: `K=$$(python -c '... secrets.token_urlsafe(48)') && export JWT_SIGNING_KEY="$$K"`."""
+    makers: dict[str, Callable[[], str]] = {}
+    out: dict[str, str] = {}
+    for part in re.split(r"&&|\n", command.replace("$$", "$").replace('\\"', '"')):
+        m = re.search(r"(?:^|[;\"'\s])(export\s+)?([A-Za-z_]\w*)=(\S.*)", part.strip(), re.S)
+        if not m:
+            continue
+        exported, name, value = m.groups()
+        source = re.fullmatch(r"[\"']?\$\{?([A-Za-z_]\w*)\}?[\"']?", value.strip())
+        make = makers.get(source.group(1)) if source else _generator(value) if "$(" in value else None
+        if make is None:
+            continue
+        makers[name] = make
+        if exported and _LOCAL_NAME.search(name) and not _EXTERNAL_NAME.search(name):
+            out[name] = make()
+    return out
+
+
 def generate(names, repo_dir: Path, env_files) -> tuple[dict[str, str], str]:
     """({ad: rastgele deger}, talimatin bulundugu dosya); hicbir ad icin acik talimat yoksa ({}, '')."""
     docs = [(f, _env_sample) for f in env_files] + [(repo_dir / d, _document) for d in _DOCS if (repo_dir / d).is_file()]

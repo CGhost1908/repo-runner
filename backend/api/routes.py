@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, early_verdict, env_placeholders, late_health
+from backend.services import build_progress, documented_config, early_verdict, env_placeholders, late_health, named_env_retry, service_links, service_retry
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -522,17 +522,20 @@ async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, targ
 
 async def _start_sidecars_if_needed(
     cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None], companions: bool = True,
-    explicit_env: Optional[dict] = None,
+    explicit_env: Optional[dict] = None, retry_run: Optional[dict] = None,
 ) -> list[str]:
     """Bring up compose-declared databases/caches before the app; containerized apps join their network."""
     from backend.services import (ci_services_sidecar, companion_sidecar, compose_native_env,
-                                  compose_published_app, symlink_clone)
+                                  compose_published_app, dotenv_override, symlink_clone)
+    await asyncio.to_thread(dotenv_override.restore, target_dir, svc_dir)  # Fix #601
     cmd = symlink_clone.rewrite(cmd, target_dir)  # Fix #539: git baglari Windows'ta duz dosya; sinyal yoksa cmd ayni
     infra = sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir)
     if companions:  # Fix #496: the frontend's own backend; a multi-service run already starts it itself
         infra = infra + companion_sidecar.services(svc_dir, target_dir)
     infra = infra + compose_published_app.companions(cmd, target_dir, infra)  # Fix #651
-    infra = infra + ci_services_sidecar.for_run(active_runs.get(run_key.split(":", 1)[0]), target_dir, infra)  # Fix #624
+    # Fix #624; cok servisli kosuda (Fix #600) deneme kaydi servise aittir
+    recorded = retry_run if retry_run is not None else active_runs.get(run_key.split(":", 1)[0])
+    infra = infra + ci_services_sidecar.for_run(recorded, target_dir, infra)
     if not infra or not await asyncio.to_thread(env_manager.ensure_docker_daemon, log):
         return cmd
     is_docker_app = bool(cmd) and cmd[0] == "docker"
@@ -560,6 +563,9 @@ async def _start_sidecars_if_needed(
             native, {**own_env, **sidecars.compose_app_env(target_dir)}, infra, [*lead, *(explicit_env or {}), *os.environ]))
     if native:
         log("[SIDECAR] yerel uygulama: yan servis adı 127.0.0.1'e çevrildi: " + ", ".join(native))
+    given = {**native, **{k: str(v) for k, v in (explicit_env or {}).items() if k in native}}
+    if pinned := await asyncio.to_thread(dotenv_override.pin, target_dir, svc_dir, given, sidecars.port_overrides(names)):
+        log(f"[SIDECAR] uygulama .env dosyasını süreç ortamının üstüne yazıyor (Fix #601): {', '.join(pinned)} .env içinde güncellendi")
     return [f"{k}={v}" for k, v in native.items()] + cmd
 
 
@@ -890,6 +896,22 @@ async def _live_sidecar_env(run_id: str) -> Optional[dict[str, str]]:
     return await asyncio.to_thread(process_runner.process_env, run_id)
 
 
+async def _run_migrate(cmd: list[str], cwd: Path, env: dict[str, str], log) -> bool:
+    """`migrate --noinput` bir kez; son satirlari gunluge yazilir. Basarisizsa False."""
+    try:
+        done = await asyncio.to_thread(
+            subprocess.run, cmd, cwd=str(cwd), env={**os.environ, **env}, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"[WARNING] migrate çalıştırılamadı: {exc}")
+        return False
+    for line in ((done.stdout or "") + (done.stderr or "")).splitlines()[-15:]:
+        log(f"[migrate] {line}")
+    if done.returncode != 0:
+        log(f"[WARNING] migrate başarısız (çıkış {done.returncode}); yeniden denenmiyor.")
+    return done.returncode == 0
+
+
 async def _django_migrate_in_place(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                    stack_info, log, cmd: list[str], env: dict[str, str]) -> bool:
     """Fix #359: yan servis (PostgreSQL) VARKEN `migrate --noinput` sunucunun kendi ortamiyla (tasinan port/ad dahil)
@@ -906,17 +928,7 @@ async def _django_migrate_in_place(run_id: str, request: RunRequest, target_dir:
         run["status"] = StatusEnum.RUNNING
         return False
 
-    try:
-        done = await asyncio.to_thread(
-            subprocess.run, cmd, cwd=str(svc_work_dir), env={**os.environ, **env}, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
-    except (OSError, subprocess.SubprocessError) as exc:
-        log(f"[WARNING] migrate çalıştırılamadı: {exc}")
-        return _give_up()
-    for line in ((done.stdout or "") + (done.stderr or "")).splitlines()[-15:]:
-        log(f"[migrate] {line}")
-    if done.returncode != 0:
-        log(f"[WARNING] migrate başarısız (çıkış {done.returncode}); yeniden denenmiyor.")
+    if not await _run_migrate(cmd, svc_work_dir, env, log):
         return _give_up()
     run["status"] = StatusEnum.RUNNING
     healthy, live_port = await _health_with_port_discovery(
@@ -968,17 +980,7 @@ async def _try_django_migrate_retry(run_id: str, request: RunRequest, target_dir
         run["status"] = StatusEnum.FAILED  # sunucu durduruldu; "running" gorunmesin
         return False
 
-    try:
-        done = await asyncio.to_thread(
-            subprocess.run, cmd, cwd=str(svc_work_dir), env={**os.environ, **extra_env}, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
-    except (OSError, subprocess.SubprocessError) as exc:
-        log(f"[WARNING] migrate çalıştırılamadı: {exc}")
-        return _migrate_failed()
-    for line in ((done.stdout or "") + (done.stderr or "")).splitlines()[-15:]:
-        log(f"[migrate] {line}")
-    if done.returncode != 0:
-        log(f"[WARNING] migrate başarısız (çıkış {done.returncode}); yeniden denenmiyor.")
+    if not await _run_migrate(cmd, svc_work_dir, extra_env, log):
         return _migrate_failed()
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
@@ -1196,6 +1198,83 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         if await attempt(run_id, request, target_dir, svc_work_dir, stack_info, log):
             return True
     return False
+
+
+async def _retry_while_alive(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path, stack_info,
+                             log) -> bool:
+    """Surec yasiyor ama port acilmadi: bu durumda da guvenle denenebilen kurallar, sirayla; ilk uyan calisir -> True."""
+    from backend.services import log_dir_retry, rust_build_retry, windows_container
+    args = (run_id, request, target_dir, svc_work_dir, stack_info, log)
+    run = active_runs[run_id]
+    if await _try_container_web_port_retry(*args):  # Fix #308: gunlukteki http(s) dinleme portu
+        return True
+    if windows_container.retryable_while_alive(run, run.get("logs", [])) and await _try_container_retry(*args):
+        return True  # Fix #462: acilis istisnasi sureci oldurmedi (Django yeniden yukleyicisi)
+    if await asyncio.to_thread(rust_build_retry.doomed, run, run.get("logs", [])) and await _try_rust_build_retry(*args):
+        return True  # Fix #578: bagimlilik derlenemedi, cargo oteki isleri bitiriyor
+    if await _try_missing_env_retry(*args):  # Fix #466: yeniden yukleyici sureci yasatiyor (runserver, uvicorn --reload)
+        return True
+    if not await asyncio.to_thread(log_dir_retry.retryable_while_alive, run, run.get("logs", []), target_dir):
+        return False
+    await asyncio.to_thread(process_runner.stop, run_id)  # Fix #278
+    return await _try_log_dir_retry(*args)
+
+
+async def _retry_after_install_failure(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path, stack_info,
+                                       log) -> bool:
+    """Kurulum/derleme adimi dustu: ilk uyan yeniden deneme calisir -> True."""
+    for attempt in (_try_container_retry, _try_rust_build_retry, _try_dockerfile_lib_retry):
+        if await attempt(run_id, request, target_dir, svc_work_dir, stack_info, log):
+            return True
+    return False
+
+
+async def _service_rule_retry(rules, run_id: str, request: RunRequest, target_dir: Path, svc_dir: Path, svc: ServiceConfig,
+                              state: dict, lines: list[str], stack_info, log) -> Optional[ServiceConfig]:
+    """Fix #600: tek servisli kosunun kural zinciri (`rules`) yalniz bu servise uygulanir; servisin yeni hali ya da None.
+    Hicbir servisi baslatmaz ya da durdurmaz; kuralin istedigi kurulum burada calisir."""
+    with service_retry.scope(active_runs, run_id, svc, state, lines) as (key, captured):
+        await rules(key, service_retry.service_request(request, svc), target_dir, svc_dir,
+                    service_retry.stack_view(stack_info, svc), log)
+    plan = service_retry.planned(svc, captured)
+    if plan is None or active_runs[run_id].get("status") == StatusEnum.STOPPED:
+        return None
+    moved, install = plan
+    if values := state.get(named_env_retry.ENV_KEY):  # Fix #621: uretilen parola kullaniciya durum kaydinda gorunur
+        active_runs[run_id][named_env_retry.ENV_KEY] = {**active_runs[run_id].get(named_env_retry.ENV_KEY, {}), **values}
+    if install and not await asyncio.to_thread(env_manager.install_dependencies, svc_dir, install, log, run_id):
+        return None
+    log(f"[RETRY] [{svc.role.upper()}] Fix #600: yalnız bu servis yeniden başlatılıyor; öteki servisler çalışmaya devam ediyor.")
+    return moved
+
+
+async def _service_migrate(run_id: str, proc_key: str, request: RunRequest, target_dir: Path, svc_dir: Path, svc: ServiceConfig,
+                           state: dict, lines: list[str], entrypoint: Optional[str], log) -> bool:
+    """Fix #600 (#290/#315/#359): cok servisli kosuda semasi olmayan Django arka ucu; `migrate` sunucunun kendi ortamiyla bir
+    kez calisir, hicbir servis durmaz. Sema kurulduysa True (saglik kontrolu yinelenir)."""
+    from backend.services import django_migrate_retry
+    raw = await asyncio.to_thread(django_migrate_retry.plan, state, lines, svc.run_command)
+    if raw is None or command_risk.gate([raw], request.approved_risky):
+        return False
+    cmd, extra_env = _prepare_python_cmd_and_env(raw, svc_dir, target_dir, entrypoint, {})
+    live_env = await asyncio.to_thread(process_runner.process_env, proc_key) or {}
+    run = active_runs[run_id]
+    error = run.pop("app_error", None)  # Fix #480: izleyen taraf bu isareti gorunce kosuyu durduruyor
+    log(f"[RETRY] [{svc.role.upper()}] Veritabanı şeması yok (Fix #600): `migrate --noinput` bir kez çalıştırılıyor; servisler açık.")
+    if await _run_migrate(cmd, svc_dir, {**extra_env, **live_env}, log):
+        return True
+    run["app_error"] = error or "http_500"
+    return False
+
+
+def _with_retry_env(run: dict, cmd: list[str], extra_env: dict[str, str], svc_dir: Path, target_dir: Path,
+                    port: int) -> tuple[list[str], dict[str, str]]:
+    """Yeniden deneme kurallarinin buldugu ortam degerleri (#441, #466) komuta/ortama eklenir; degerler gunluge yazilmaz."""
+    from backend.services import missing_env_retry
+    if run.get(missing_env_retry.ENV_KEY):
+        infra = sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir)
+        cmd, extra_env = missing_env_retry.apply(run, cmd, extra_env, infra, port)
+    return named_env_retry.apply(cmd, extra_env, run.get(named_env_retry.ENV_KEY, {}))
 
 
 def _health_timeout(framework: str) -> float:
@@ -1580,6 +1659,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
     3. Bağımlılıkları Yükle (Sanal Ortam .venv + pip install)
     4. Uygulamayı Başlat ve Port Sağlık Kontrolü Yap
     """
+    if service_retry.capture(run_id, request):  # Fix #600: cok servisli kosuda yalniz o servis yeniden baslatilir
+        return
+
     def log(msg: str):
         broadcast_log(run_id, msg)
 
@@ -1716,6 +1798,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             active_runs[run_id]["ports"] = [s.port for s in enabled_services]
             active_runs[run_id]["services"] = [s.model_dump() for s in enabled_services]
             active_runs[run_id]["status"] = StatusEnum.INSTALLING
+            retry_state: dict[str, dict] = {}  # Fix #600: servis kimligi -> kurallarin deneme kaydi ve buldugu ortam
+            wanted_ports = {s.id: s.port for s in enabled_services}  # `svc.port` acilan gercek porta guncellenir
+            launched_at: dict[str, int] = {}  # servisin son baslatmasinin gunlukteki yeri
 
             for idx, svc in enumerate(enabled_services):
                 if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
@@ -1737,6 +1822,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     if not ok:
                         moved = await _service_container_retry(  # Fix #461
                             run_id, request, target_dir, svc, active_runs[run_id]["logs"][log_start:], log)
+                        moved = moved or await _service_rule_retry(  # Fix #600
+                            _retry_after_install_failure, run_id, request, target_dir, svc_dir, svc,
+                            retry_state.setdefault(svc.id, {}), active_runs[run_id]["logs"][log_start:], stack_info, log)
                         if moved is not None:
                             enabled_services[idx] = moved
                             continue
@@ -1778,12 +1866,23 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     svc.run_command, svc_dir, target_dir, stack_info.entrypoint, injected_env
                 )
                 cmd = _prepare_dotnet_cmd_and_env(cmd, svc.install_command, svc.port, svc_extra_env, enabled_services)
+                launched_at[svc.id] = len(active_runs[run_id]["logs"])
                 log(f"--> Step 4 [{svc.role.upper()} :{svc.port}]: Launching $ {' '.join(cmd)}")
+                cmd, svc_extra_env = _with_retry_env(  # Fix #600
+                    retry_state.get(svc.id, {}), cmd, svc_extra_env, svc_dir, target_dir, svc.port)
+                backend = next((s for s in enabled_services if s.role == "backend"), None)
+                if svc.role == "frontend" and backend is not None:  # Fix #603
+                    links = await asyncio.to_thread(service_links.frontend_env, svc_dir, target_dir, backend.port,
+                                                    svc_extra_env, cmd[:1] != ["docker"])
+                    if links:
+                        cmd, svc_extra_env = named_env_retry.apply(cmd, svc_extra_env, links)
+                        log(f"[UI] Arayüze arka uç adresi verildi (Fix #603, :{backend.port}): {', '.join(links)}")
                 if cmd and cmd[0] == "docker":
                     await asyncio.to_thread(env_manager.ensure_docker_daemon, log)
                 if idx == 0:
                     pre_sidecar_cmd = cmd
-                    cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False, explicit_env=svc_extra_env)
+                    cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False,
+                                                          explicit_env=svc_extra_env, retry_run=retry_state.get(svc.id, {}))
                     await _django_makemigrations_step(svc.run_command, pre_sidecar_cmd, cmd, svc_dir, target_dir,
                                                       stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
                     await _schema_step(proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
@@ -1808,17 +1907,38 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             for idx, (svc, proc, proc_key) in enumerate(spawned_procs):
                 hc_timeout = max(_health_timeout(svc.framework), _health_timeout(stack_info.framework))
                 h, live_port = await _health_with_port_discovery(svc.port, proc_key, hc_timeout, log)
-                if not h or live_port != svc.port:  # baska port: uygulama degil, dev sunucusunun HMR ucu olabilir
-                    prefix = f"[{svc.role.upper()} :{svc.port}] "
-                    own = [ln[len(prefix):] for ln in active_runs[run_id]["logs"] if ln.startswith(prefix)]
+                for _ in range(service_retry.MAX_ROUNDS):
+                    # baska port: uygulama degil, dev sunucusunun HMR ucu olabilir (yalniz #461 bakar)
+                    if (h and live_port == svc.port) or active_runs[run_id].get("status") == StatusEnum.STOPPED:
+                        break
+                    svc_dir = recipes.safe_service_dir(target_dir, svc.working_dir) or target_dir
+                    state = retry_state.setdefault(svc.id, {})
+                    own = service_retry.own_lines(active_runs[run_id]["logs"][launched_at[svc.id]:],
+                                                  f"[{svc.role.upper()} :{svc.port}] ", with_sidecars=idx == 0)
                     moved = await _service_container_retry(run_id, request, target_dir, svc, own, log)
-                    if moved is not None:  # Fix #461: yalniz bu servisin sureci durur, otekiler calisir
-                        await asyncio.to_thread(process_runner.stop, proc_key, False)
-                        active_runs[run_id].pop("app_error", None)
-                        svc = enabled_services[idx] = moved
-                        _, proc, proc_key = await _launch_service(idx, svc)
-                        h, live_port = await _health_with_port_discovery(
-                            svc.port, proc_key, _health_timeout(svc.framework), log)
+                    if moved is None and not h:  # Fix #600
+                        server_error = getattr(process_runner, "server_error", None)
+                        if proc.poll() is None and server_error and server_error(proc_key):
+                            if not await _service_migrate(run_id, proc_key, request, target_dir, svc_dir, svc, state, own,
+                                                          stack_info.entrypoint, log):
+                                break
+                            h, live_port = await _health_with_port_discovery(
+                                svc.port, proc_key, _health_timeout(svc.framework), log)
+                            continue
+                        if proc.poll() == 0 and not late_health.ended_with_exception(own):  # Fix #592
+                            break
+                        moved = await _service_rule_retry(
+                            _retry_while_alive if proc.poll() is None else _retry_after_exit,
+                            run_id, request, target_dir, svc_dir, svc, state, own, stack_info, log)
+                    if moved is None:
+                        break
+                    # Fix #461: yalniz bu servisin sureci durur, otekiler calisir
+                    await asyncio.to_thread(process_runner.stop, proc_key, False)
+                    active_runs[run_id].pop("app_error", None)
+                    svc = enabled_services[idx] = moved
+                    _, proc, proc_key = await _launch_service(idx, svc)
+                    h, live_port = await _health_with_port_discovery(
+                        svc.port, proc_key, _health_timeout(svc.framework), log)
                 svc_health.append((svc, h))
                 if h:
                     svc.port = live_port
@@ -1835,6 +1955,14 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 log("[ERROR] Backend service exited or never listened; a frontend dev server answering alone is not "
                     "a success. / Arka uç çıktı ya da hiç dinlemedi; yalnız ön yüzün yanıtı başarı sayılmaz.")
             active_runs[run_id]["is_healthy"] = any_healthy
+            live = {s.role: s for s, ok in reversed(svc_health) if ok}
+            if any_healthy and "backend" in live and "frontend" in live:  # Fix #603
+                ui = live["frontend"]
+                await service_links.connect(
+                    recipes.safe_service_dir(target_dir, ui.working_dir) or target_dir, target_dir, ui.port,
+                    wanted_ports.get(live["backend"].id, live["backend"].port), live["backend"].port,
+                    {s.port for s in enabled_services},
+                    lambda: active_runs.get(run_id, {}).get("status") in (None, StatusEnum.STOPPED, StatusEnum.FAILED), log)
             if all_healthy:
                 primary_port = enabled_services[0].port
                 log(f"[SUCCESS] All {len(enabled_services)} service tiers are live!")
@@ -1917,10 +2045,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 _env_hint = pick_install_hint(active_runs[run_id]["logs"][-40:])
                 if _env_hint:
                     log(f"[HINT] {_env_hint}")
-                if len(enabled_services) <= 1 and (
-                        await _try_container_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)
-                        or await _try_rust_build_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)
-                        or await _try_dockerfile_lib_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
+                if await _retry_after_install_failure(run_id, request, target_dir, svc_work_dir, stack_info, log):
                     return
                 active_runs[run_id]["status"] = StatusEnum.FAILED
                 ProjectMetaManager.record_run_result(
@@ -1980,13 +2105,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 repo_url=request.repo_url
             )
             return
-        if active_runs[run_id].get("missing_env_values"):  # Fix #441 (degerler gunluge yazilmaz)
-            from backend.services import missing_env_retry
-            infra = sidecars.infra_services(svc_work_dir) or sidecars.infra_services(target_dir)
-            cmd, svc_extra_env = missing_env_retry.apply(active_runs[run_id], cmd, svc_extra_env, infra, request.port)
-        from backend.services import named_env_retry
-        cmd, svc_extra_env = named_env_retry.apply(  # Fix #466
-            cmd, svc_extra_env, active_runs[run_id].get(named_env_retry.ENV_KEY, {}))
+        cmd, svc_extra_env = _with_retry_env(active_runs[run_id], cmd, svc_extra_env, svc_work_dir, target_dir, request.port)
         pre_sidecar_cmd = cmd
         cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log, explicit_env=svc_extra_env)
         await _django_makemigrations_step(stack_info.run_command, pre_sidecar_cmd, cmd, svc_work_dir, target_dir,
@@ -2059,24 +2178,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         elif not active_runs[run_id].get("app_error"):
             # Fix #278: surec hayatta ama sunucu kurulmadi (Django: `django-main-thread` log hatasiyla oldu, otomatik
             # yeniden yukleyici surucuyu yasatir) -> #254 imzasi ayni; surec durdurulup tek yeniden deneme yapilir
-            if (len(enabled_services) <= 1 and proc.poll() is None
-                    and await _try_container_web_port_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
-                return  # Fix #308: log'daki http(s) dinleme portuna cevrilip tek yeniden deneme sonucu o cagrida yazildi
-            if len(enabled_services) <= 1 and proc.poll() is None:
-                from backend.services import log_dir_retry, rust_build_retry, windows_container
-                if (windows_container.retryable_while_alive(active_runs[run_id], active_runs[run_id].get("logs", []))
-                        and await _try_container_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
-                    return  # Fix #462: acilis istisnasi sureci oldurmedi (Django yeniden yukleyicisi)
-                if (await asyncio.to_thread(rust_build_retry.doomed, active_runs[run_id], active_runs[run_id].get("logs", []))
-                        and await _try_rust_build_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
-                    return  # Fix #578: bagimlilik derlenemedi, cargo oteki isleri bitiriyor
-                if await _try_missing_env_retry(run_id, request, target_dir, svc_work_dir, stack_info, log):
-                    return  # Fix #466: yeniden yukleyici sureci yasatiyor (Django runserver, uvicorn --reload)
-                if await asyncio.to_thread(log_dir_retry.retryable_while_alive, active_runs[run_id],
-                                           active_runs[run_id].get("logs", []), target_dir):
-                    await asyncio.to_thread(process_runner.stop, run_id)
-                    if await _try_log_dir_retry(run_id, request, target_dir, svc_work_dir, stack_info, log):
-                        return
+            if proc.poll() is None and await _retry_while_alive(
+                    run_id, request, target_dir, svc_work_dir, stack_info, log):
+                return
             log(f"[INFO] Process spawned (PID active). Awaiting port response: http://localhost:{request.port}")
 
             async def _late_watch() -> None:

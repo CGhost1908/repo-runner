@@ -34,6 +34,7 @@ _SIGNATURES = tuple(re.compile(p) for p in (
     rf"[Ee]nvironment variable:? {_Q}{_NAME}{_Q} (?:is |was )?(?:not set|not found|not defined|required|missing|must be set)",
     rf"[Mm]issing (?:required )?(?:env|environment|config)(?:uration)?(?: variables?| vars?| secrets?)?:? {_Q}{_NAME}\b",
     rf'key not found: "{_NAME}" \(KeyError\)',
+    rf"\b[Ss]et the {_Q}{_NAME}{_Q} (?:env|environment) variable",  # Fix #604: django-environ (exa-studio/ApiVault: DB_ENGINE)
     rf"KeyError: '{_NAME}'",
 ))
 _LAUNCH = "Step 4: Launching"
