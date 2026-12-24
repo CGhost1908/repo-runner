@@ -77,7 +77,15 @@ def _own_dockerfile(repo_dir: Path, port: int, info: StackInfo) -> Optional[Stac
     return replace(found, env_vars=info.env_vars, ai_requirements=info.ai_requirements) if found else None
 
 
-RULES = (_console_server, _python_entry, _own_dockerfile)
+def _subdir_apps(repo_dir: Path, port: int, info: StackInfo) -> Optional[StackInfo]:
+    from backend.services.detector import StackDetector
+    from backend.services.subdir_apps import subdir_stack
+    if info.framework != "unknown":
+        return None
+    return subdir_stack(repo_dir, port, info, lambda path, p: StackDetector().analyze(path, p))
+
+
+RULES = (_console_server, _python_entry, _own_dockerfile, _subdir_apps)
 
 
 def apply(repo_dir: Path, port: int, info: StackInfo) -> StackInfo:

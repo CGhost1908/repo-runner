@@ -30,6 +30,22 @@ def _option_names(fn: ast.FunctionDef) -> Optional[set[str]]:
     return names if command else None
 
 
+def _group_prefix(tree: ast.Module, fn: ast.FunctionDef) -> str:
+    """Fix #543: komut ayni dosyadaki bir alt grubun altindaysa grubun adi (yfge/ai-video-studio: `@manage.group() def
+    server` + `@server.command() def run` -> `manage.py server run`). `@click.group()` kok gruptur, ad eklenmez."""
+    groups = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    words, current = [], fn
+    for _ in range(4):
+        owner = next((d.func.value.id for d in current.decorator_list if isinstance(d, ast.Call)
+                      and isinstance(d.func, ast.Attribute) and d.func.attr in ("command", "group")
+                      and isinstance(d.func.value, ast.Name)), None)
+        if owner is None or owner == "click" or owner not in groups or groups[owner] is current:
+            break
+        current = groups[owner]
+        words.insert(0, owner.replace("_", "-"))
+    return "".join(f"{w} " for w in words[1:])  # ilk halka kok grubun kendisidir
+
+
 def _package_dirs(repo_dir: Path, text: str) -> list[Path]:
     dirs = []
     for m in re.finditer(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)", text, re.M):
@@ -50,7 +66,7 @@ def serve_command(repo_dir: Path, entry: str, port: int) -> Optional[str]:
     files = [repo_dir / entry]
     for d in _package_dirs(repo_dir, text):
         files += list(iter_repo_files(d, (".py",), max_files=_MAX_FILES))
-    found: dict[str, set[str]] = {}
+    found: dict[str, tuple[set[str], str]] = {}
     for f in files:
         try:
             tree = ast.parse(read_text_any(f).lstrip("\ufeff"))
@@ -59,9 +75,10 @@ def serve_command(repo_dir: Path, entry: str, port: int) -> Optional[str]:
         for node in tree.body:
             options = _option_names(node) if isinstance(node, ast.FunctionDef) and node.name in _NAMES else None
             if options and "--port" in options:
-                found.setdefault(node.name, options)
+                found.setdefault(node.name, (options, _group_prefix(tree, node)))
     name = next((n for n in _NAMES if n in found), None)
     if name is None:
         return None
-    host = " --host 0.0.0.0" if "--host" in found[name] else ""
-    return f"python {entry} {name}{host} --port {port}"
+    options, prefix = found[name]
+    host = " --host 0.0.0.0" if "--host" in options else ""
+    return f"python {entry} {prefix}{name}{host} --port {port}"
