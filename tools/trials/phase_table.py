@@ -278,6 +278,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#336", "e5f128e", ["EdiWang/Moonglade"]),
     # #337 (Madde 10ai): venv yorumlayicisi pyproject requires-python / poetry python araligina uydurulur; era secimi ya da calisan surum aralik disindaysa araliga uyan en yuksek kararli 3.x (StatementSensei: 3.14.9 not in <3.14)
     ("#337", "228344e", ["benjamin-awd/StatementSensei"]),
+    # #338 (Madde 10aj): gec izleyici, istenen port sessizse surec agacinin baska sagliklı portunu da benimser (uygulama portu env ile degil argparse varsayilaniyla acar; ilk arama portu gormeden bitmisti; qwen-tts-webui :7860 vs :8308)
+    ("#338", "c42fee6", ["licyk/qwen-tts-webui"]),
+    # #339 (Madde 10aj): Vite build.outDir arka uc paketindeki StaticFiles/Jinja2Templates klasorunu gosteriyorsa on yuz ayri servis olmaz; bir kez derlenir, yalniz arka uc calisir (codex-lb: 503 Frontend assets are missing)
+    ("#339", "2465ee8", ["Soju06/codex-lb"]),
 ]
 
 
