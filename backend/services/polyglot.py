@@ -1967,6 +1967,31 @@ _LARAVEL_CUSTOM_DB_FILE = re.compile(r"^DB_DATABASE=\S", re.MULTILINE)  # active
 _LARAVEL_SERVER_DB = re.compile(r"^DB_CONNECTION=['\"]?(mysql|mariadb|pgsql)['\"]?\s*$", re.MULTILINE)
 
 
+_LARAVEL_SCHEMA_CLIENT_PKG = {"mysql": "mariadb-client", "mariadb": "mariadb-client", "pgsql": "postgresql-client"}
+
+
+def _laravel_schema_client_step(repo_dir: Path, env_text: str) -> Optional[str]:
+    """Fix #346: Laravel loads `database/schema/<driver>-schema.sql` with the database's own command-line client
+    (`mariadb` / `mysql` / `psql`), which the official php:X-cli image lacks: RAWeb's `artisan migrate` died with
+    `sh: 1: mariadb: not found` (ProcessFailedException) and every request hit `Table 'sessions' doesn't exist`.
+    When the active driver has such a dump the client package is installed in the container first (a failed apt
+    only warns). No dump for the driver -> None, the plan stays as before."""
+    m = _LARAVEL_SERVER_DB.search(env_text)
+    if not m:
+        return None
+    driver = m.group(1)
+    schema = repo_dir / "database" / "schema"
+    try:
+        has_dump = any(f.is_file() for f in schema.glob(f"{driver}-schema.*"))
+    except OSError:
+        has_dump = False
+    pkg = _LARAVEL_SCHEMA_CLIENT_PKG.get(driver)
+    if not (has_dump and pkg):
+        return None
+    return (f"(apt-get update && apt-get install -y --no-install-recommends {pkg}"
+            f" || echo 'UYARI: {pkg} kurulamadi, migrate yine de deneniyor')")
+
+
 def _laravel_prepare(repo_dir: Path) -> list[str]:
     """Fix #239: Laravel icin sunucudan once bir kez hazirlik komutlari (sirali kabuk adimlari).
 
@@ -1988,6 +2013,9 @@ def _laravel_prepare(repo_dir: Path) -> list[str]:
         # (trial 913c86b: statamic/reviactyl kept `APP_KEY=` and MissingAppKeyException, no "key set" line in any log).
         steps.append("(php artisan key:generate --force || echo 'UYARI: key:generate basarisiz, sunucu yine de baslatiliyor')")
     if _LARAVEL_SERVER_DB.search(text) and sidecars.infra_services(repo_dir):
+        client = _laravel_schema_client_step(repo_dir, text)
+        if client:  # Fix #346
+            steps.append(client)
         steps.append("(php artisan migrate --force || echo 'UYARI: migrate basarisiz, sunucu yine de baslatiliyor')")
     if (_LARAVEL_SQLITE_DB.search(text) and not _LARAVEL_CUSTOM_DB_FILE.search(text)
             and not (repo_dir / "database" / "database.sqlite").exists()):
