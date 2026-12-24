@@ -859,7 +859,7 @@ async def _try_log_dir_retry(run_id: str, request: RunRequest, target_dir: Path,
     out, made = plan
     if command_risk.gate([out["run_command"]], request.approved_risky):
         return False
-    log(f"[RETRY] Günlük dizini yoktu (Fix #254): {made.name}/ oluşturuldu, aynı komut bir kez yeniden deneniyor.")
+    log(f"[RETRY] Uygulamanın beklediği klasör yoktu (Fix #254/#571): {made.name}/ oluşturuldu, aynı komut bir kez yeniden deneniyor.")
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
