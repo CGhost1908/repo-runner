@@ -19,7 +19,7 @@ from typing import Optional
 
 import yaml
 
-from backend.services import local_secret, missing_env_retry, path_guard, sidecars
+from backend.services import declared_env, local_secret, missing_env_retry, path_guard, sidecars
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.stack_info import REPO_SKIP_DIRS
 
@@ -117,6 +117,10 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
     if len(tried) >= MAX_ROUNDS:
         return None
     given = {**run.get(ENV_KEY, {}), **(run.get(missing_env_retry.ENV_KEY) or {})}
+    if encoded := declared_env.base64_values(list(lines or [])[-TAIL_LINES:], _known_values(repo_dir, svc_dir, given)):
+        if not any(set(encoded) <= set(t) for t in tried):  # Fix #533
+            run[RETRY_KEY] = [*tried, list(encoded)]
+            return encoded, "örnek değerin base64 hali"
     wanted = [n for n in named_variables(lines) if n not in given and not any(n in t for t in tried)]
     if not wanted:
         return None
@@ -133,12 +137,26 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
     found, source = {n: ci[n] for n in wanted if _usable(ci.get(n, ""))}, ".github/workflows"
     if not found:  # Fix #523
         found, source = local_secret.generate(wanted, repo_dir, sample_env_files(repo_dir, svc_dir))
+    if not found:  # Fix #534
+        unset = declared_env.compose_unset(wanted, repo_dir, _known_values(repo_dir, svc_dir, given))
+        found, source = {k: v for k, v in unset.items() if not _RESERVED.match(k)}, "compose (değersiz bırakılan adlar)"
+        wanted = list(found) or wanted
     if not found and (mode := _local_mode(lines, repo_dir, svc_dir, given)):  # Fix #524
         wanted, found, source = list(mode), mode, "yerel koşu için geliştirme kipi"
     if not found:
         return None
     run[RETRY_KEY] = [*tried, wanted]
     return found, source
+
+
+def _known_values(repo_dir: Path, svc_dir: Path, given: dict) -> dict[str, str]:
+    """Uygulamanin zaten gordugu ya da kok/servis orneginde yazan degerler; hazirlanan `.env` ornegi, `given` onu ezer."""
+    out: dict[str, str] = {}
+    for folder in dict.fromkeys([repo_dir, svc_dir]):
+        for name in (*reversed(ENV_TEMPLATE_FILES), ".env"):
+            if (folder / name).is_file():
+                out.update({k: _clean(v) for k, v in sidecars.read_dotenv(folder / name).items() if _clean(v)})
+    return {**out, **given}
 
 
 def _local_mode(lines, repo_dir: Path, svc_dir: Path, given: dict) -> dict[str, str]:
