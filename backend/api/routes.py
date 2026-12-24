@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, late_health
+from backend.services import build_progress, documented_config, env_placeholders, late_health
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -190,12 +190,13 @@ def _sync_env_vars_to_files(dirs: list[Path], user_env: dict[str, str], log_cb=N
                 tpl_path = d / tpl_name
                 if tpl_path.exists() and not _outside(tpl_path):
                     try:
-                        env_path.write_text(
-                            tpl_path.read_text(encoding="utf-8", errors="ignore"),
-                            encoding="utf-8"
-                        )
+                        content, dropped = env_placeholders.neutralize(  # Fix #521, #522
+                            tpl_path.read_text(encoding="utf-8", errors="ignore"))
+                        env_path.write_text(content, encoding="utf-8")
                         if log_cb:
                             log_cb(f"[ENV] Provisioned {env_path.name} from {tpl_name} in '{d.name}'")
+                            if dropped:
+                                log_cb(f"[ENV] Yer tutucu değer kullanılmadı (Fix #521/#522): {', '.join(dropped)}")
                     except Exception:
                         pass
                     break
