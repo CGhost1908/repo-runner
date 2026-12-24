@@ -56,6 +56,7 @@ CASES = {
     "profile": ("no_web_entry", {".git/config": '[remote "origin"]\n\turl = https://github.com/Ahmer/ahmer.git\n',
                                  "README.md": "hi", "projects/x/case.html": "<html>"}),
     "seo-agent-tools": ("no_web_entry", {
+        "README.md": "# tools",
         "package.json": json.dumps({"private": True, "scripts": {"test": "npm --prefix tools test"}}),
         "tools/package.json": json.dumps({"dependencies": {"next": "15"}, "scripts": {"typecheck": "tsc"}}),
         "tools/src/app/seo/page.tsx": ""}),

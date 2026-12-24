@@ -180,7 +180,7 @@ def launcher_or_collection(repo_dir: Path, info: StackInfo) -> Reason:
 def no_start_script(repo_dir: Path, info: StackInfo) -> Reason:
     """Fix #553: Node paketlerinin hicbirinde (kok ve iki seviye) calistirma ya da derleme betigi yok; Fix #158 dinleyen
     sunucu dosyasi da bulamadi (loophalt/seo-agent-tools: `test`, `typecheck`; sayfalar baska bir sitenin kaynagi)."""
-    if info.framework != "node":
+    if info.framework != "node" or not any((repo_dir / p).is_file() for p in ("README.md", "readme.md", "README")):
         return None
     for package in (p for pattern in ("package.json", "*/package.json", "*/*/package.json") for p in repo_dir.glob(pattern)):
         try:
