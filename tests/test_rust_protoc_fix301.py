@@ -23,7 +23,7 @@ def test_protoc_installed_before_build(tmp_path, monkeypatch):
     _project(tmp_path, '[[package]]\nname = "prost-build"\nversion = "0.14.1"\n')
     info = _analyze(tmp_path, monkeypatch)
     assert "apt-get install -y --no-install-recommends protobuf-compiler" in info.run_command
-    assert info.run_command.index("protobuf-compiler") < info.run_command.index("cargo build")
+    assert info.run_command.index("protobuf-compiler") < info.run_command.index("cargo run")
     assert polyglot.RUST_PROTOC_NOTE in info.detected_files
 
 
