@@ -114,9 +114,50 @@ _VAR_FILES = (".env.template", ".env.sample", ".env.example", ".env")  # later w
 _VAR_REF = re.compile(r"\$\{([A-Za-z_]\w*)(?::?-([^}$]*))?\}")
 
 
+# Fix #352: a compose app service's `env_file:` (activist: `.env.dev` holds DATABASE_USER/NAME/HOST/PORT) is where the stack
+# keeps its values; `${DATABASE_USER}` stayed unresolved, the db sidecar got no user and the local Django ran as the OS user
+# (`role "<os user>" does not exist`). Repo-internal env_file entries (inside the repo root, existing) are now the lowest
+# variable source, and their connection keys also reach the natively run app. Password/secret/token-like keys are never
+# taken (not logged, not passed): the sidecar then keeps its documented trust-auth path.
+_SECRET_NAME = re.compile(r"PASS|SECRET|TOKEN|PRIVATE|CREDENTIAL|API_?KEY", re.I)
+
+
+def compose_env_file_values(repo_dir: Path) -> dict[str, str]:
+    """Non-secret KEY=VALUE pairs of the repo-internal `env_file` entries of the compose services (first key wins)."""
+    compose = next((repo_dir / f for f in COMPOSE_FILES if (repo_dir / f).exists()), None) or dev_compose(repo_dir)
+    if not compose:
+        return {}
+    try:
+        data = yaml.safe_load(compose.read_text(encoding="utf-8", errors="ignore")) or {}
+        root = repo_dir.resolve()
+    except (yaml.YAMLError, OSError):
+        return {}
+    services = data.get("services") if isinstance(data, dict) else None
+    if not isinstance(services, dict):
+        return {}
+    out: dict[str, str] = {}
+    for svc in services.values():
+        entries = svc.get("env_file") if isinstance(svc, dict) else None
+        entries = [entries] if isinstance(entries, (str, dict)) else entries if isinstance(entries, list) else []
+        for entry in entries:
+            rel = entry.get("path") if isinstance(entry, dict) else entry
+            if not isinstance(rel, str):
+                continue
+            try:
+                path = (compose.parent / rel).resolve()
+                path.relative_to(root)
+            except (OSError, ValueError):
+                continue
+            if path.is_file():
+                for k, v in read_dotenv(path).items():
+                    if v != "" and not _SECRET_NAME.search(k):
+                        out.setdefault(k, v)
+    return out
+
+
 def compose_variables(repo_dir: Path) -> dict[str, str]:
     """KEY=VALUE pairs from the repo's env templates and .env next to the compose file (.env wins)."""
-    out: dict[str, str] = {}
+    out: dict[str, str] = compose_env_file_values(repo_dir)  # Fix #352: lowest priority
     for name in _VAR_FILES:
         out.update({k: v for k, v in read_dotenv(repo_dir / name).items() if v != ""})
     return _expand_nested(out)
@@ -976,6 +1017,23 @@ def native_host_env(app_dir: Path, services: list[dict]) -> dict[str, str]:
         m = re.fullmatch(r"([A-Za-z][\w+.-]*://(?:[^@/]*@)?)([^:/?#@]+)(.*)", text)
         if m and m.group(2) in names:
             out[key] = f"{m.group(1)}{LOOPBACK}{m.group(3)}"
+    return out
+
+
+def compose_env_file_env(repo_dir: Path, services: list[dict], own_envs: list[Path]) -> dict[str, str]:
+    """Fix #352: connection keys (non-secret) from the compose `env_file` entries for a natively run app, with a sidecar
+    service name as host turned into 127.0.0.1. Keys the app's own .env files define are left to the app."""
+    names = {str(s["name"]) for s in services}
+    if not names:
+        return {}
+    own = {k for p in own_envs for k in read_dotenv(p)}
+    out: dict[str, str] = {}
+    for key, val in compose_env_file_values(repo_dir).items():
+        if key in own or not _CONN_KEY.search(key):
+            continue
+        text = str(val).strip().strip("\"'")
+        m = re.fullmatch(r"([A-Za-z][\w+.-]*://(?:[^@/]*@)?)([^:/?#@]+)(.*)", text)
+        out[key] = LOOPBACK if text in names else f"{m.group(1)}{LOOPBACK}{m.group(3)}" if m and m.group(2) in names else text
     return out
 
 

@@ -457,6 +457,8 @@ async def _start_sidecars_if_needed(
     if is_docker_app:
         return sidecars.join_pod(cmd, target_dir, infra)
     native = sidecars.native_host_env(svc_dir, infra) or sidecars.native_host_env(target_dir, infra)  # Fix #292
+    own_envs = [d / n for d in (svc_dir, target_dir) for n in (".env", ".env.example", ".env.sample", ".env.template")]
+    native = {**sidecars.compose_env_file_env(target_dir, infra, own_envs), **native}  # Fix #352
     if native:
         log("[SIDECAR] yerel uygulama: yan servis adı 127.0.0.1'e çevrildi: " + ", ".join(native))
     return [f"{k}={v}" for k, v in native.items()] + cmd
