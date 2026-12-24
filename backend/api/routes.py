@@ -1024,6 +1024,31 @@ async def _try_prepare_step_retry(run_id: str, request: RunRequest, target_dir: 
     return True
 
 
+async def _try_dockerfile_lib_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                    stack_info, log) -> bool:
+    """Fix #581: Dockerfile derlemesi eksik sistem kitapligiyla dustuyse gecici kopyayla bir kez yeniden derlenir."""
+    from backend.services import dockerfile_lib_retry
+    if svc_work_dir.resolve() != target_dir.resolve():
+        return False
+    svc = {"install_command": stack_info.install_command}
+    run = active_runs[run_id]
+    plan = await asyncio.to_thread(dockerfile_lib_retry.plan_retry, run, run.get("logs", []), svc, target_dir)
+    if plan is None:
+        return False
+    out, packages = plan
+    log(f"[RETRY] Dockerfile derlemesinde sistem kitaplığı eksik (Fix #581): {', '.join(packages)} geçici bir Dockerfile "
+        "kopyasında kurulup bir kez yeniden derleniyor (repo dosyasına yazılmaz).")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({stack_info.framework})",
+                                        framework=_running_framework(request, stack_info), working_dir=".",
+                                        install_command=out["install_command"], run_command=stack_info.run_command,
+                                        port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 async def _try_ruby_ffi_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                              stack_info, log) -> bool:
     """Fix #255: `Could not open library 'libX.so'` (ruby ffi) imzasiyla dusen Ruby KONTEYNERINDE, tablodaki kutuphanenin
@@ -1880,7 +1905,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     log(f"[HINT] {_env_hint}")
                 if len(enabled_services) <= 1 and (
                         await _try_container_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)
-                        or await _try_rust_build_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
+                        or await _try_rust_build_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)
+                        or await _try_dockerfile_lib_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
                     return
                 active_runs[run_id]["status"] = StatusEnum.FAILED
                 ProjectMetaManager.record_run_result(
