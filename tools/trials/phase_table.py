@@ -247,6 +247,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#321", "2e1185a", ["hrishikeshdkakkad/fluidbox"]),
     # #322 (Madde 10z): pnpm ilk kurulum IGNORED_BUILDS + bayrakli yeniden deneme "Already up to date" -> --force ile yeniden baglama
     ("#322", "e739a7f", ["BenLorantfy/nestjs-zod"]),
+    # #323 (Madde 10aa): cok servisli kosuda arka uc cikti/dinlemediyse yalniz on yuz dev sunucusunun (ya da HMR portunun) yaniti basari degil; sinif backend_exited (olcum duzeltmesi)
+    ("#323", "57fd447", ["exa-studio/ApiVault", "steponeerror/ip-radar", "Soju06/codex-lb", "ithtelab/workbuddy-manager",
+                         "megabyte0x/healthysync", "activist-org/activist"]),
 ]
 
 
