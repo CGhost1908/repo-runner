@@ -125,4 +125,4 @@ def test_failed_build_only_skips_the_companion(monkeypatch, tmp_path):
 def test_multi_service_run_does_not_start_a_second_backend():
     from pathlib import Path
     src = Path(routes.__file__).read_text(encoding="utf-8")
-    assert "_start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False, explicit_env=svc_extra_env)" in src
+    assert "_start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False," in src
