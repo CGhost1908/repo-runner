@@ -450,6 +450,8 @@ def infra_services(repo_dir: Path) -> list[dict]:
     out.extend(config_loopback_sidecar.services(repo_dir, out))
     from backend.services import undefined_host_sidecar  # Fix #491: veritabani adi compose'ta yok, yazarin harici aginda
     out.extend(undefined_host_sidecar.services(repo_dir, out))
+    from backend.services import go_getenv_sidecar  # Fix #492: giris yalniz os.Getenv("DB_HOST") ... ile okunuyor, deger yok
+    out.extend(go_getenv_sidecar.services(repo_dir, out))
     return out
 
 

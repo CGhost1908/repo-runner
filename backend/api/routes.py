@@ -534,6 +534,7 @@ async def _start_sidecars_if_needed(
     own_envs = [d / n for d in (svc_dir, target_dir) for n in (".env", ".env.example", ".env.sample", ".env.template")]
     native = {**sidecars.compose_env_file_env(target_dir, infra, own_envs),  # Fix #352
               **sidecars.compose_app_host_env(target_dir, infra, own_envs), **native}  # Fix #355 (compose environment wins over env_file)
+    native = {**{k: v for s in infra if s.get("native_env") for k, v in s["app_env"].items()}, **native}  # Fix #492
     if native:
         log("[SIDECAR] yerel uygulama: yan servis adı 127.0.0.1'e çevrildi: " + ", ".join(native))
     return [f"{k}={v}" for k, v in native.items()] + cmd
