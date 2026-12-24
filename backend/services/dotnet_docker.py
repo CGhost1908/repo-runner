@@ -19,11 +19,6 @@ Fix #334: csproj bir MSBuild hedefinde npm/yarn/pnpm cagiriyorsa (SpaRoot, Exec 
 once, nodejs.org'un surumu belirtilmis resmi ikili arsivi /usr/local'e acilir (apt yok; #250/#318 ile ayni
 konteyner-ici `docker_pre` yolu). Surum: package.json engines.node / .nvmrc, yoksa #318'in Node 24 varsayilani.
 Sinyal yoksa komutlar ve imaj birebir eskisi gibi kalir.
-
-Fix #537: depo `TreatWarningsAsErrors=true` ise ve NuGet denetimini kendisi ele almiyorsa (NuGetAudit / NU1901-NU1904
-yok) konteynere `NuGetAudit=false` verilir. Saglik veritabani zamanla yeni acik bildirir; sabitlenmis paket
-"NU1903: Warning As Error ... known high severity vulnerability" ile derlemeyi durdurur (blaizio/blaizio 24ed164.log:47-48;
-csproj'un yuvalanmis `dotnet pack` Exec'i yalniz ortami miras alir, bu yuzden ortam degiskeni). Sinyal yoksa env ayni.
 """
 import json
 import re
@@ -48,12 +43,6 @@ _RUN = re.compile(r'^dotnet run --project "([^"]+)"')
 _VERSION = re.compile(r"(\d{1,3})\.(\d{1,3})\.(\d{1,5})(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?")
 _BUILD_PROPS = ("directory.build.props", "directory.build.targets")
 _PROJECT_REF = re.compile(r'<ProjectReference\b[^>]*?\bInclude\s*=\s*"([^"]+)"', re.IGNORECASE)
-# Fix #537
-NUGET_AUDIT_ENV = ("NuGetAudit=false",)
-_WARN_AS_ERROR = re.compile(r"<TreatWarningsAsErrors>\s*true\s*</TreatWarningsAsErrors>", re.IGNORECASE)
-_AUDIT_HANDLED = re.compile(r"NuGetAudit|NU190[1-4]", re.IGNORECASE)
-_MSBUILD_EXTS = (".csproj", ".props", ".targets")
-_MSBUILD_MAX_FILES = 400
 
 
 # Fix #334: Node gerektiren MSBuild sinyalleri (yorum satirlari ayiklandiktan sonra aranir)
@@ -303,21 +292,6 @@ def shares_project_reference(repo_dir: Path, projects: list[str]) -> bool:
     return any(n >= 2 for n in owners.values())
 
 
-def nuget_audit_is_error(repo_dir: Path) -> bool:
-    """Fix #537: bir MSBuild dosyasi uyarilari hata sayiyor ve hicbiri NuGet denetimini ele almiyor mu."""
-    warn = False
-    for f in iter_repo_files(repo_dir, _MSBUILD_EXTS, max_files=_MSBUILD_MAX_FILES):
-        text = _XML_COMMENT.sub("", read_text_any(f))
-        if _AUDIT_HANDLED.search(text):
-            return False
-        warn = warn or bool(_WARN_AS_ERROR.search(text))
-    return warn
-
-
-def container_env(repo_dir: Path) -> tuple[str, ...]:
-    return DOTNET_CONTAINER_ENV + (NUGET_AUDIT_ENV if nuget_audit_is_error(repo_dir) else ())
-
-
 def _with_aspire(info: StackInfo, repo_dir: Path) -> StackInfo:
     """Fix #428: yerel `dotnet run` komutuna AppHost'taki yan servislerin adresleri eklenir; AppHost yoksa info aynen doner."""
     services, changed = [], False
@@ -361,9 +335,6 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
     # (kurulum adimi) kendi `dotnet build`ini yapar, calistirma `--no-build` olur. Aksi halde komutlar eskisi gibi.
     # Fix #334: csproj npm/yarn cagiriyorsa (SDK imajinda Node yok) derlemeden once konteynerde Node kurulur.
     node_notes: list[str] = []
-    env = container_env(repo_dir)  # Fix #537
-    if env != DOTNET_CONTAINER_ENV:
-        node_notes.append("Fix #537: TreatWarningsAsErrors=true ve NuGet denetimi ele alınmamış; konteynerde NuGetAudit=false verildi")
     shared = shares_project_reference(repo_dir, [p[2] for p in plans if p[2]])
     services, images = [], []
     for svc, port, project, image, _need in plans:
@@ -385,9 +356,9 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
         if shared:
             cmd = f"dotnet run --no-build --project {project} --urls http://0.0.0.0:{port}{aspire}"
             install = _containerize(repo_dir, port, image, None, f"dotnet build {project}",
-                                    extra_env=env, app_port=port, **({"pre": pre} if pre else {}))
+                                    extra_env=DOTNET_CONTAINER_ENV, app_port=port, **({"pre": pre} if pre else {}))
         services.append({**svc, "framework": "dotnet_docker", "install_command": install,
-                         "run_command": _containerize(repo_dir, port, image, None, cmd, extra_env=env,
+                         "run_command": _containerize(repo_dir, port, image, None, cmd, extra_env=DOTNET_CONTAINER_ENV,
                                                       app_port=port, **({"pre": pre} if pre else {}))})
     if not services:
         return info
