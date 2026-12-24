@@ -128,6 +128,17 @@ def _chain_argv(tokens: list) -> list:
     return [sys.executable, "-c", _CHAIN_RUNNER, json.dumps([_chain_step(s) for s in steps if s])]
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+_PATCH_FAILED = re.compile(r"Failed to apply patch for package \S+ at path\s+(node_modules/\S+)")
+
+
+def failed_patch_dirs(output: str, repo_dir: Path) -> list[Path]:
+    """patch-package'in yamalayamadigi, repo'nun kendi node_modules'u icindeki paket klasorleri."""
+    root = (repo_dir / "node_modules").resolve()
+    dirs = [(repo_dir / m).resolve() for m in _PATCH_FAILED.findall(_ANSI.sub("", output))]
+    return [d for d in dict.fromkeys(dirs) if root in d.parents]
+
+
 def bun_copy_backend_tokens(tokens: list, repo_dir: Path) -> list:
     """Fix #332: patch-package kullanan bir repoda `bun install` dosyalari kopyalayarak kurar (`--backend=copyfile`).
 

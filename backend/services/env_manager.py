@@ -9,6 +9,7 @@ import tomllib
 import fnmatch
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -868,6 +869,24 @@ class EnvManager:
                 return list(tokens) + ["--legacy-peer-deps"]
         return None
 
+    def _bun_dirty_cache_retry(self, tokens: list[str], repo_dir: Path, output: str,
+                               log_cb: Optional[Callable[[str], None]], run_id: str) -> Optional[int]:
+        """bun'in genel onbellegindeki paket onceden yamalanmissa patch-package tutmaz (Saluana/or3-chat). Yalniz
+        o paketler silinir ve gecici, bos bir onbellekten bir kez kurulur; kullanicinin onbellegine dokunulmaz."""
+        if tokens[0].lower() != "bun" or any(t.startswith("--cache-dir") for t in tokens):
+            return None
+        from backend.services.node_pm import failed_patch_dirs
+        broken = failed_patch_dirs(output, repo_dir)
+        if not broken:
+            return None
+        if log_cb:
+            log_cb(f"[RETRY] patch-package {len(broken)} paketi yamalayamadi (onbellekteki kopya degismis olabilir): "
+                   "yalniz bu paketler gecici, bos bir bun onbelleginden bir kez yeniden kuruluyor.")
+        for d in broken:
+            shutil.rmtree(d, ignore_errors=True)
+        with tempfile.TemporaryDirectory(prefix="rr-bun-", ignore_cleanup_errors=True) as cache:
+            return self._run_pip_cmd(resolve_node_cmd([*tokens, f"--cache-dir={cache}"]), repo_dir, log_cb, run_id=run_id)
+
     @staticmethod
     def _pnpm_relink_tokens(retry: list[str], first_output: str, retry_output: str) -> Optional[list[str]]:
         """Fix #322: ilk pnpm kurulumu paketleri indirip ERR_PNPM_IGNORED_BUILDS ile bagsiz dustuyse ve bayrakli
@@ -953,6 +972,9 @@ class EnvManager:
                             log_cb("[RETRY] pnpm ilk kurulum baglari tamamlamadan dustu, yeniden deneme 'Already up to date' dedi: "
                                    "`--force` ile bir kez yeniden baglaniyor (repo dosyalarina yazilmaz).")
                         returncode = self._run_pip_cmd(resolve_node_cmd(force), repo_dir, log_cb, run_id=run_id)
+                else:
+                    clean = self._bun_dirty_cache_retry(tokens, repo_dir, "\n".join(seen), log_cb, run_id)
+                    returncode = returncode if clean is None else clean
             return returncode == 0
 
         # Handle .NET SDK commands (dotnet restore / dotnet build)
