@@ -1997,7 +1997,11 @@ def _laravel_schema_client_step(repo_dir: Path, env_text: str) -> Optional[str]:
     pkg = _LARAVEL_SCHEMA_CLIENT_PKG.get(driver)
     if not (has_dump and pkg):
         return None
-    return (f"(apt-get update && apt-get install -y --no-install-recommends {pkg}"
+    # Fix #360: Debian trixie'nin mariadb-client 11.8'i TLS'yi varsayilan ISTER; Runner'in kurdugu yerel yan servis TLS
+    # sunmaz (RAWeb: `ERROR 2026 (HY000): TLS/SSL error: SSL is required, but the server does not support it`, dump
+    # yuklenmedi, `sessions` tablosu yok). Yalniz bu kapsayicidaki istemci icin `[client] skip-ssl` yazilir.
+    no_tls = " && printf '[client]\\nskip-ssl\\n' > $HOME/.my.cnf" if pkg == "mariadb-client" else ""
+    return (f"(apt-get update && apt-get install -y --no-install-recommends {pkg}{no_tls}"
             f" || echo 'UYARI: {pkg} kurulamadi, migrate yine de deneniyor')")
 
 
