@@ -1078,6 +1078,12 @@ class NodeInspectMixin:
         if gen_run != info.get("run_command"):
             info = {**info, "run_command": gen_run,
                     "note": (info.get("note", "") + " Fix #218: .gitignore'daki üretilmemiş çıktı dizini için kod üretim betiği başlatmadan önce çalışır.").strip()}
+        # Fix #327: yapilandirmanin ice aktardigi, .gitignore'daki uretilmemis JSON dosyasini yazan betik (build:register vb.)
+        from backend.services.node_generated_json import with_generated_json_script
+        gjson_run = with_generated_json_script(pkg_path, pm, info.get("run_command"))
+        if gjson_run != info.get("run_command"):
+            info = {**info, "run_command": gjson_run,
+                    "note": (info.get("note", "") + " Fix #327: yapılandırma .gitignore'daki üretilmemiş bir JSON dosyasını içe aktarıyor; başlatmadan önce onu yazan betik çalışır.").strip()}
         # Fix #281: vite'in varsayilan acik yerel HTTPS eklentisi (mkcert/basic-ssl) projenin kendi ortam degiskeniyle kapatilir
         from backend.services.node_https_optout import with_https_optout
         https_run = with_https_optout(pkg_path.parent, info.get("run_command"))
