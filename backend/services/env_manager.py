@@ -1369,6 +1369,13 @@ class EnvManager:
         to list in requirements.txt (e.g., 'jwt' -> PyJWT + cryptography, 'dotenv' -> python-dotenv)
         and installs any missing ones into .venv automatically.
         """
+        from backend.services import pkg_resources_dep
+        if package := pkg_resources_dep.user_of_missing_module(python_bin):  # Fix #643
+            if log_cb:
+                log_cb(f"[RULE] Kurulu `{package}` paketi `pkg_resources` istiyor, ortamda yok (Fix #643): "
+                       f"{pkg_resources_dep.REQUIREMENT} kuruluyor.")
+            self._run_pip_cmd([str(python_bin), "-m", "pip", "install", "--progress-bar", "off", pkg_resources_dep.REQUIREMENT],
+                              repo_dir, log_cb, run_id=run_id)
         COMMON_IMPORT_TO_PIP = {
             "jwt": ["PyJWT", "cryptography"],
             "dotenv": ["python-dotenv"],
