@@ -85,7 +85,18 @@ def _subdir_apps(repo_dir: Path, port: int, info: StackInfo) -> Optional[StackIn
     return subdir_stack(repo_dir, port, info, lambda path, p: StackDetector().analyze(path, p))
 
 
-RULES = (_console_server, _python_entry, _own_dockerfile, _subdir_apps)
+def _makefile(repo_dir: Path, port: int, info: StackInfo) -> Optional[StackInfo]:
+    from backend.services.makefile_serve import makefile_serve
+    if info.framework not in ("unknown", "generic_python"):
+        return None
+    found = makefile_serve(repo_dir, port)
+    if not found:
+        return None
+    note = f"Fix #546: sunucu komutu Makefile'ın `{found.target}` hedefinden alındı"
+    return with_python_command(info, port, found.run, found.build, note, "generic_python")
+
+
+RULES = (_console_server, _python_entry, _own_dockerfile, _subdir_apps, _makefile)
 
 
 def apply(repo_dir: Path, port: int, info: StackInfo) -> StackInfo:
