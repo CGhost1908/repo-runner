@@ -23,6 +23,24 @@ _TAR_FALLBACK = re.compile(r"command -v unzip.*?\.tar\.gz", re.S)
 _NO_IMAGE = "-Dspring-boot.build-image.skip=true -Djib.skip=true"
 BUILD_FLAGS = ("-B -DskipTests -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=warn "
                f"{_NO_IMAGE}")
+# Fix #796: `<version>${revision}</version>` olan cok modullu projede `install` ust POM'u degisken adiyla yazar; ayri kosan
+# `spring-boot:run` kardes modulu cozemez (terrakube cbbe641: "terrakube-platform:pom:${revision} (absent)"). Maven'in belgedeki
+# cozumu flatten eklentisidir; repo onu kullanmiyorsa ayni kosuda komut satirindan eklenir.
+_CI_VERSION = re.compile(r"<version>[^<]*\$\{(?:revision|sha1|changelist)\}[^<]*</version>")
+FLATTEN = ("org.codehaus.mojo:flatten-maven-plugin:1.6.0:flatten "
+           "-Dflatten.mode=resolveCiFriendliesOnly -DupdatePomFile=true ")
+
+
+def flatten_goal(repo_dir: Path) -> str:
+    """Kok POM surumu CI degiskeniyse ve flatten eklentisi yoksa `install` oncesine eklenecek hedef; yoksa bos."""
+    pom = repo_dir / "pom.xml"
+    try:
+        text = read_text_any(pom) if pom.is_file() else ""
+    except OSError:
+        return ""
+    return FLATTEN if _CI_VERSION.search(text) and "flatten-maven-plugin" not in text else ""
+
+
 UNZIP_PRELUDE = ("(apt-get update && apt-get install -y --no-install-recommends unzip"
                  " || echo 'UYARI: unzip kurulamadi, derlemeye devam ediliyor')")
 UNZIP_NOTE = "Fix #420: maven-wrapper özeti zip dosyasına ait; mvnw zip'i indirsin diye konteynere unzip kurulur"

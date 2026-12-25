@@ -2642,7 +2642,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
                 note += f" | Fix #425: `{module}` modülünün zorunlu ayarları deponun {env_source} örneğinden verildi"
             # `install` yalniz konteynerin gecici ~/.m2'sine yazsin: Docker varken yerel mvn kullanilmaz
             return dict(framework="java_maven", tool="mvn", image=_java_image(repo_dir, "maven"),
-                        install=f"{mvn} {maven_build.BUILD_FLAGS} -pl {module} -am install",
+                        install=f"{mvn} {maven_build.BUILD_FLAGS} -pl {module} -am {maven_build.flatten_goal(repo_dir)}install",
                         run=f"{mvn} -q -pl {module} {maven_modules.run_goal(repo_dir)} -Dspring-boot.run.arguments=--server.port={port}"
                             + (f" -Dspring-boot.run.profiles={profile}" if profile else ""),
                         docker_only=bool(shutil.which("docker")), extra_env=sample_env, **_spring_headless_extras(repo_dir / module),
