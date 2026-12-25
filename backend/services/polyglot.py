@@ -1128,7 +1128,9 @@ def _php_missing_exts(repo_dir: Path) -> list[str]:
     missing = _php_required_exts(repo_dir) - _PHP_BUILTIN_EXTS
     implicit = laravel_db_sidecar.implicit_driver(repo_dir)
     if implicit:  # Fix #493: composer:2 imajinda pdo_mysql/redis yok, `package:discover` "could not find driver" ile duser
-        missing |= {_PHP_DB_DRIVER_EXT[implicit]} | ({"redis"} if laravel_db_sidecar.needs_phpredis(repo_dir) else set())
+        missing |= {_PHP_DB_DRIVER_EXT[implicit]}
+    if laravel_db_sidecar.needs_phpredis(repo_dir):  # Fix #493, #616
+        missing |= {"redis"}
     if not missing:
         return []
     driver = _php_db_driver_ext(repo_dir)  # Fix #305

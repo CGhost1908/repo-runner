@@ -34,9 +34,30 @@ def implicit_driver(repo_dir: Path) -> Optional[str]:
     return found.group(1) if found and found.group(1) in _KIND else None
 
 
+# Fix #616 (RetroAchievements/RAWeb config/database.php:101): `.env` predis diyor, ama compose'un verdigi LARAVEL_SAIL ile
+# config phpredis'i seciyor; resmi php imajinda eklenti yok -> `Class "Redis" not found`, kok adres 500.
+_CLIENT = re.compile(r"['\"]client['\"]\s*=>\s*([^\n]+)")
+_SAIL_CLIENT = re.compile(r"env\(\s*['\"]LARAVEL_SAIL['\"]\s*\)\s*\?\s*['\"]phpredis['\"]")
+_ENV_CLIENT = re.compile(r"env\(\s*['\"]REDIS_CLIENT['\"]\s*,\s*['\"]phpredis['\"]\s*\)")
+
+
+def _client(repo_dir: Path, env: dict[str, str]) -> Optional[str]:
+    """Uygulamanin gercekten kullanacagi istemci: Sail kosulu, sonra REDIS_CLIENT, sonra config varsayilani."""
+    config = repo_dir / "config" / "database.php"
+    found = _CLIENT.search(config.read_text(encoding="utf-8", errors="ignore")) if config.is_file() else None
+    line = found.group(1) if found else ""
+    if _SAIL_CLIENT.search(line) and env.get("APP_ENV", "local") == "local":
+        from backend.services import compose_full_env
+        if compose_full_env.main_app_env(repo_dir, "/app").get("LARAVEL_SAIL"):
+            return "phpredis"
+    return env.get("REDIS_CLIENT") or ("phpredis" if _ENV_CLIENT.search(line) else None)
+
+
 def needs_phpredis(repo_dir: Path) -> bool:
+    if not (repo_dir / "artisan").is_file():
+        return False
     env = _env(repo_dir)
-    return (repo_dir / "artisan").is_file() and env.get("REDIS_CLIENT") == "phpredis" and any(env.get(k) == "redis" for k in _REDIS_USERS)
+    return any(env.get(k) == "redis" for k in _REDIS_USERS) and _client(repo_dir, env) == "phpredis"
 
 
 def services(repo_dir: Path, existing: list[dict]) -> list[dict]:
