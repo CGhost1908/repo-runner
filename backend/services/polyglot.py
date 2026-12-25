@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from backend.services import (container_node, gradle_library, maven_build, maven_modules, module_env, php_package, rust_system_libs,
+from backend.services import (container_node, gradle_library, gradle_modules, maven_build, maven_modules, module_env, php_package, rust_system_libs,
                               sibling_build)
 from backend.services.detector import StackInfo
 from backend.services.stack_info import REPO_SKIP_DIRS, dockerfile_serves, iter_repo_files, read_text_any
@@ -2659,11 +2659,14 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         gradle = "./gradlew" if has("gradlew") else "gradle"
         run = f"{gradle} bootRun --args=--server.port={port}" if "springframework.boot" in read("build.gradle") + read("build.gradle.kts") \
             else f"{gradle} run"
+        module = gradle_modules.boot_module(repo_dir) or ""  # Fix #808: uygulama alt projede
+        if module:
+            run = f"{gradle} {module}:bootRun --args=--server.port={port}"
         return dict(framework="java_gradle", tool="gradle" if gradle == "gradle" else "java",
                     image=_java_image(repo_dir, "gradle" if gradle == "gradle" else "gradlew"),
                     # Fix #802: `build` kapsam/stil denetimlerini de kosar; testsiz kosuda kover %0 der ve dusurur (hononeko/miru
                     # 04feaa6). `assemble` degil: arayuz derlemesini `build`e baglayan projeler var.
-                    install=f"{gradle} build -x test -x check", run=run, **_java_node_extras(repo_dir))
+                    install=f"{gradle} {module + ':' if module else ''}build -x test -x check", run=run, **_java_node_extras(repo_dir))
     if has("Gemfile"):
         gemfile = read("Gemfile")
         if _has_gem(gemfile, "jekyll", "github-pages") or _jekyll_theme(repo_dir, gemfile):
