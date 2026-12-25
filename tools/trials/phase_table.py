@@ -534,6 +534,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#684", "8f066aa", ["eusonlito/GPS-Tracker"]),       # deponun db:seed komutu goclerden sonra
     ("#685", "a04c071", ["katayama8000/axum-ddd-rust"]),  # compose environment portu yayimlanan port
     ("#743", "ae5abc0", ["bitmakerla/estela"]),           # paket indirme ag kesintisinde kurulum bir kez yinelenir
+    # Madde 10bl: 1719 sonrasi dususlerden
+    ("#744", "4e4da20", ["RetroAchievements/RAWeb"]),     # uzun db:seed artisan serve'i bekletmez (arka planda)
+    ("#745", "9b557f3", ["Nerimity/nerimity-server"]),    # ortam ornegindeki API_PORT'a arac portu verilir
 ]
 
 
