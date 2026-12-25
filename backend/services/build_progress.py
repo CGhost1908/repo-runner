@@ -59,6 +59,36 @@ _DTS_START = re.compile(r"^\s*(?:\S+\s+){0,2}DTS Build start\s*$")
 _DTS_END = re.compile(r"\bDTS (?:\S+ )?Build (?:success|error)\b|error occurred in dts build", re.IGNORECASE)
 
 
+# Fix #692: basladigini ve bittigini yazan JS derlemeleri; arasi dakikalarca sessiz (open-fixture-library 4866749: webpackbar).
+# Next'in istek gelince derleyen `○ Compiling /` satiri bilerek yok: o sirada port zaten aciktir.
+_JOBS = tuple((re.compile(start, re.I), re.compile(end, re.I)) for start, end in (
+    (r"\[webpackbar\]\s+ℹ Compiling (?P<name>\w+)", r"\[webpackbar\]\s+\S+ (?P<name>\w+): Compiled\b"),
+    (r"\bvite v[\d.]+\S* building\b.*\bfor production", r"(?:✓ )?\bbuilt in [\d.]+|error during build|Build failed in"),
+    (r"Creating an optimized production build", r"Compiled (?:successfully|with\b)|Failed to compile"),
+    (r"Linting and checking validity of types|Collecting page data|Generating static pages",
+     r"Route \((?:app|pages)\)|Failed to compile|Build error occurred"),
+    (r"[ℹ●] Building (?P<name>client|server)\b", r"✔ (?:Vite |Nuxt Nitro )?(?P<name>client|server) built in"),
+    (r"Building Nuxt for production", r"\bBuild complete\b")))
+_JOBS_FAILED = re.compile(r"\bnpm (?:ERR!|error)\s|\bELIFECYCLE\b")
+
+
+def _job_key(kind: int, line: str, match: re.Match) -> tuple[int, str, str]:
+    """Ayni anda kosan paketler satir onekiyle ayrilir (`packages/ui build: `); sayi, isaret ve `[nitro]` gibi etiket sayilmaz."""
+    prefix = re.sub(r"\[\w+\]|[^A-Za-z@/ -]", "", line[:match.start()]).strip()
+    return kind, prefix, (match.groupdict().get("name") or "").lower()
+
+
+def _open_jobs(jobs: frozenset, line: str) -> frozenset:
+    if _JOBS_FAILED.search(line):
+        return frozenset()
+    for kind, (start, end) in enumerate(_JOBS):
+        if m := start.search(line):
+            return jobs | {_job_key(kind, line, m)}
+        if m := end.search(line):
+            jobs = jobs - {_job_key(kind, line, m)}
+    return jobs
+
+
 def _silent_step(line: str) -> bool:
     if m := _COUNTER.match(line):
         return int(m.group(1)) < int(m.group(2))
@@ -78,6 +108,7 @@ class BuildProgress:
         self._seen = 0
         self._silent = False
         self._open_dts = 0
+        self._jobs: frozenset = frozenset()
         self._last_build: Optional[float] = None
 
     def observe(self) -> None:
@@ -85,7 +116,10 @@ class BuildProgress:
         fresh, self._seen = lines[self._seen:], len(lines)
         if not fresh:
             return
-        if self._silent or any(_build_trace(x) for x in fresh):
+        before = self._jobs
+        for line in fresh:
+            self._jobs = _open_jobs(self._jobs, line)
+        if self._silent or before != self._jobs or any(_build_trace(x) for x in fresh):
             self._last_build = self._clock()  # sessiz adim simdi bitti ya da yeni derleme satiri geldi
         self._silent = _silent_step(fresh[-1])
         for line in fresh:
@@ -100,7 +134,7 @@ class BuildProgress:
 
     def active(self) -> bool:
         self.observe()
-        return self._silent or self._open_dts > 0 or (self._last_build is not None and self._clock() - self._last_build <= self._idle)
+        return self._silent or self._open_dts > 0 or bool(self._jobs) or (self._last_build is not None and self._clock() - self._last_build <= self._idle)
 
 
 async def wait_healthy(check: Callable[[float], Awaitable[bool]], progress: BuildProgress, base_s: float,
