@@ -6,6 +6,7 @@ Fix #575 (opendatacube/datacube-ows 4c206d0): gunicorn ayakta ama her iscisi aci
 (`Worker (pid:209) exited with code 1.`); ana surec olmedigi icin 15 dakika beklendi.
 Fix #766 (exa-studio/ApiVault, letsrevel/revel-backend, Abolfazlrwm/docubot, shipkeepdev/shipkeep): gelistirme sunucusunun
 yeniden yukleyicisi cokmus uygulamanin ardindan dosya degisikligi bekler; surec yasadigi icin port acilmadan 300 sn daha bekleniyordu.
+Fix #795 (mx-space/core c49e348): ayni durum deponun kendi kosucusunda, `[dev] server exited (code=1, ...); waiting for file changes`.
 """
 import re
 import time
@@ -23,6 +24,7 @@ _LAUNCH = "--> Step 4"
 _CRASHED = re.compile(
     r"^(?:\[nodemon\] app crashed - waiting for file changes|Failed running '[^']+'\. Waiting for file changes"
     r"|\s*NX\s+(?:Process exited with code [1-9]\d*|Build failed), waiting for changes to restart"
+    r"|(?:\[[\w-]+\] )?(?:server|app|process) exited \(code=[1-9]\d*[^)]*\); waiting for file changes"  # Fix #795
     r"|failed to build, error: )")  # air (runner/engine.go)
 _THREAD_DIED = re.compile(r"^Exception in thread django-main-thread:")
 _CHILD_DIED = re.compile(r"^Process SpawnProcess-\d+:")
@@ -31,7 +33,7 @@ _EXCEPTION = re.compile(r"^[A-Za-z_][\w.]*(?:: .*)?$")
 _RESTARTED = re.compile(
     r"Watching for file changes with |changed, reloading\.|Starting development server at |Started server process \["
     r"|Application startup complete|detected changes in |restarting due to changes|^Restarting '|NX\s+File change detected"
-    r"|^building\.\.\.")
+    r"|^building\.\.\.|-> starting server\b")
 
 
 def last_launch(lines) -> list[str]:
