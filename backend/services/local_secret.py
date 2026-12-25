@@ -13,6 +13,9 @@ Fix #621: uygulama ornek dosyadan gelen degeri yer tutucu diye REDDEDIP yenisini
 uygulamanin kendi cumlesidir (gnacho/netpulse 132ac7d.log:542 `- AUTH_PASS: contains a placeholder value from
 .env.example; generate a real secret`). Burada ad kurali daha dardir: adin butun sozcukleri uygulamanin kendi oturum,
 parola ya da imza sozcugu (ya da deponun adi) olmali; `ADGUARD_PASS`, `DB_PASSWORD`, `*_TOKEN` baska bir seye aittir.
+
+Fix #794: `JWT_SECRET must be at least 32 characters` (mx-space/core; .env.example `JWT_SECRET=` bos) ayni ad kuraliyla.
+Sifreleme anahtari haric: her kosuda degisen deger, onceki kosuda sifrelenen veriyi okunmaz yapar.
 """
 import base64
 import re
@@ -34,6 +37,9 @@ MIN_BYTES, MAX_BYTES, MAX_DOC = 16, 128, 400_000
 REPLACED_KEY = "local_secret_replaced"  # Fix #621: yerine rastgele deger uretilmis adlar (kosu basina bir kez)
 _REJECTED = re.compile(r"\b(?:placeholder|default|example|sample|insecure|weak)\b", re.IGNORECASE)
 _GENERATE = re.compile(r"\b(?:generate|random(?:ly)?|openssl rand)\b", re.IGNORECASE)
+_TOO_SHORT = re.compile(r"(?<![A-Za-z0-9_$%{.])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)[`'\"]? (?:must|has to|needs to) "
+                        r"(?:be|have|contain) at least (\d{1,3}) char", re.ASCII)
+_DATA_KEY = re.compile(r"ENCRYPT|CIPHER|MASTER")
 _WORD = re.compile(r"(?<![A-Za-z0-9_$%{.])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![A-Za-z0-9_(])")
 _SECRET_WORDS = frozenset({"SECRET", "KEY", "SALT", "PASS", "PASSWORD", "PASSPHRASE", "PEPPER"})
 _OWN_WORDS = _SECRET_WORDS | {"APP", "APPLICATION", "SERVER", "WEB", "AUTH", "ADMIN", "ROOT", "MASTER", "USER", "INITIAL",
@@ -70,14 +76,23 @@ def rejected_placeholders(lines, repo_dir: Path) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def too_short(lines, repo_dir: Path) -> dict[str, int]:
+    """Fix #794: uygulamanin kisa buldugu kendi gizli degeri -> istedigi en az uzunluk."""
+    return {name: int(size) for line in map(str, lines or ()) for name, size in _TOO_SHORT.findall(line)
+            if _is_own(name, repo_dir) and not _DATA_KEY.search(name) and int(size) <= MAX_BYTES}
+
+
 def replace_rejected(run: dict, lines, repo_dir: Path, env_files) -> dict[str, str]:
     """{ad: rastgele deger}; deponun kendi uretim komutu varsa onunla, yoksa 32 onaltilik karakter. Ayni ad iki kez uretilmez."""
     done = run.get(REPLACED_KEY, [])
-    names = [n for n in rejected_placeholders(lines, repo_dir) if n not in done]
+    short = too_short(lines, repo_dir)
+    names = [n for n in dict.fromkeys([*rejected_placeholders(lines, repo_dir), *short]) if n not in done]
     if not names:
         return {}
     run[REPLACED_KEY] = [*done, *names]
-    return {**{n: secrets.token_hex(MIN_BYTES) for n in names}, **generate(names, repo_dir, env_files)[0]}
+    made = generate(names, repo_dir, env_files)[0]
+    return {n: made[n] if len(made.get(n, "")) >= max(1, short.get(n, 0))
+            else secrets.token_hex(max(MIN_BYTES, (short.get(n, 0) + 1) // 2)) for n in names}
 
 
 def _generator(text: str) -> Optional[Callable[[], str]]:

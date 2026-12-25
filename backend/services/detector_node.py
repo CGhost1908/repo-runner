@@ -599,6 +599,29 @@ def _run_scripts(pkg: Path) -> tuple[dict, dict]:
     return scripts, deps
 
 
+_INTEGRATION_DIRS = frozenset({"integration", "integration-test", "integration-tests", "integration_tests", "integrationtests"})
+
+
+def _hosts_own_libraries_for_tests(pkg: Path, repo_dir: Path, workspace: list[Path]) -> bool:
+    """Fix #793 (golevelup/nestjs): `integration/` altindaki yayimlanmayan paket, deponun yayimladigi kitapligi deneyen test
+    uygulamasidir. Uc kosul birden: klasor adi, `private`, ve depodaki yayimlanan (private olmayan) bir pakete bagimlilik."""
+    if not any(x.lower() in _INTEGRATION_DIRS for x in pkg.relative_to(repo_dir).parts[:-1]):
+        return False
+
+    def data(path: Path) -> dict:
+        try:
+            found = json.loads(read_text_any(path))
+        except (OSError, ValueError, TypeError):
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    if not data(pkg).get("private"):
+        return False
+    _, deps = _run_scripts(pkg)
+    return any(d.get("name") in deps and not d.get("private") and any(d.get(k) for k in ("main", "module", "exports"))
+               for d in map(data, workspace) if d.get("name"))
+
+
 def workspace_app_package(repo_dir: Path) -> Optional[Path]:
     """Fix #121: kok package.json'da dev/start/serve yoksa monorepo icindeki uygulama paketini secer.
 
@@ -620,7 +643,7 @@ def workspace_app_package(repo_dir: Path) -> Optional[Path]:
         if not any(k in scripts for k in _RUN_SCRIPTS):
             continue
         rel_parts = [x.lower() for x in pkg.relative_to(repo_dir).parts[:-1]]
-        if any(x in _NON_APP_PATH for x in rel_parts):
+        if any(x in _NON_APP_PATH for x in rel_parts) or _hosts_own_libraries_for_tests(pkg, repo_dir, cands):
             continue
         name = pkg.parent.name.lower()
         if any(h == name or name.startswith(h + "-") or name.endswith("-" + h) for h in _NON_APP_HINTS):
