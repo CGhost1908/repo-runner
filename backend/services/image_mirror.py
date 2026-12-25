@@ -19,12 +19,16 @@ _PULL_FAILED = re.compile(r"failed to resolve reference|unable to find image|err
 # Gunluk hatanin ilk 200 karakterini (katman satirlarini) yazdigi icin asil neden kayboldu; hata metni en sondadir.
 _LASTING = re.compile(r"manifest unknown|not found|no matching manifest|denied|toomanyrequests|unauthorized|no space left|"
                       r"read-only file system|invalid reference", re.IGNORECASE)
+# Fix #814 (mateaix/mateclaw 38e81f0): `NotFound: content digest sha256:...: not found` etiketin yoklugu degil, inen katmanin Docker
+# deposundan kaybolmasidir; ayni `postgres:16` dakikalar sonra indi. Kalici sayildigi icin uygulama 1777 sn sonra veritabanisiz dustu.
+_LOST_CONTENT = re.compile(r"content digest sha256:[0-9a-f]{64}: not found", re.IGNORECASE)
 _NOISE = re.compile(r"^(?:[0-9a-f]{6,64}: |[\w.-]+: Pulling from |Unable to find image |Run 'docker |Digest: |Status: |\s*$)")
 
 
 def interrupted_pull(error: str) -> bool:
     """Imaj yerelde yoktu ve indirme gecici bir nedenle dustu (olmayan etiket, yetki, kota ve disk haric)."""
-    return "Unable to find image" in (error or "") and not _LASTING.search(error)
+    rest = _LOST_CONTENT.sub("", error or "")
+    return ("Unable to find image" in rest or rest != (error or "")) and not _LASTING.search(rest)
 
 
 def reason(error: str) -> str:
