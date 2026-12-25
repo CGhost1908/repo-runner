@@ -523,6 +523,17 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#616", "54f9008", ["RetroAchievements/RAWeb"]),     # etkin Redis istemcisi phpredis ise eklenti kurulur
     ("#617", "a2d299f", ["vulnwatch/sentinel"]),          # alt klasor .env tahmini kok compose'u gizlemez
     ("#618", "120086b", ["bitmakerla/estela"]),           # bos ALLOWED_HOSTS degiskenine yerel adres
+    # Madde 10bl: 1719 sonrasi inen ajan/yonetici Fix'leri; repolar her commit govdesinin "Neden" satirindan
+    ("#675", "3dedff0", ["RetroAchievements/RAWeb"]),     # Laravel redis: predis/phpredis (#616 ile ayni repo; ilk plan)
+    ("#680", "76652ac", ["TruePPM/trueppm"]),             # sessiz kalan uygulanmamis goc yan serviste
+    ("#740", "751ecea", ["usetrmnl/kuroshiro"]),          # arayuz beklenirken dongu kosuyu kesmez
+    ("#741", "6de1f38", ["Breeze/temphire.angular"]),     # cok servisli kosuda konteyner kendi suresini alir
+    ("#742", "bf6ebf8", ["Monamoxie/metton-app"]),        # uzun kurulumdan sonra baslatilmadan kesilmez (8595d80 daraltma)
+    ("#682", "8e451f0", ["OpenLightingProject/open-fixture-library"]),  # sessiz kurulum docker top ile taninir
+    ("#683", "a8cb0d5", ["opennavo/OpenNavo"]),           # gec izlemede yavas sayfa kesilmez, 5xx bildirilir
+    ("#684", "8f066aa", ["eusonlito/GPS-Tracker"]),       # deponun db:seed komutu goclerden sonra
+    ("#685", "a04c071", ["katayama8000/axum-ddd-rust"]),  # compose environment portu yayimlanan port
+    ("#743", "ae5abc0", ["bitmakerla/estela"]),           # paket indirme ag kesintisinde kurulum bir kez yinelenir
 ]
 
 

@@ -422,3 +422,16 @@ def test_madde_10bh_rules_include_641_to_643_and_645():
     assert rules["#645"] == ("aefe59e", ["myccarl/ai-shortVideo-pipeline"])
     assert rules["#644"][0] == "d3c9b48"
     assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_madde_10bl_rules_map_to_their_repos():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#682"] == ("8e451f0", ["OpenLightingProject/open-fixture-library"])
+    assert rules["#683"] == ("a8cb0d5", ["opennavo/OpenNavo"])
+    assert rules["#684"] == ("8f066aa", ["eusonlito/GPS-Tracker"])
+    assert rules["#685"] == ("a04c071", ["katayama8000/axum-ddd-rust"])
+    assert rules["#741"] == ("6de1f38", ["Breeze/temphire.angular"])
+    assert rules["#742"] == ("bf6ebf8", ["Monamoxie/metton-app"])
+    assert rules["#743"] == ("ae5abc0", ["bitmakerla/estela"])
+    assert rules["#740"][0] == "751ecea" and rules["#680"][0] == "76652ac"
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
