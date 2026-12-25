@@ -560,6 +560,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#770", "735c837", ["ardinbig/storm-api"]),          # uygulamanin calistirmadigi sqlx gocleri yan serviste tamamlanir
     ("#771", "c4f9936", ["RetroAchievements/RAWeb"]),     # Laravel arayuzu sunucudan once ayni kapsayicida derlenir
     ("#778", "658a627", ["dj-bolt/django-bolt"]),         # pip derlemesi Windows arac takimini bulamazsa Linux imajinda (Rust icin rustup)
+    # Madde 10bo: #773-#775 ve #777 (master'da, RULES'a girmemisti); #776 (pip/cargo onbellek hizi) belirli repo bildirmez
+    ("#773", "75a79bc", ["vol1ura/Sat_9am_5km", "lylo/pagecord", "yshmarov/moneygun", "quintel/etengine"]),  # tailwindcss-rails CSS'i sunucudan once uretilir
+    ("#774", "0598a53", ["damienbod/AngularWebpackVisualStudio"]),  # kapsayicidaki npm ERESOLVE bir kez --legacy-peer-deps ile denenir
+    ("#775", "6cf0bc2", ["RustyRAG/RustyRAG"]),           # README'deki birden cok sayfadan uygulamanin sundugu secilir
+    ("#777", "1b6e8d2", ["exa-studio/ApiVault"]),         # kullanici bildirmeyen veritabani servisi uygulamanin girisiyle acilir
 ]
 
 
