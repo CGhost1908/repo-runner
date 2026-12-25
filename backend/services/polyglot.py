@@ -2564,6 +2564,19 @@ def _loose_go_program(repo_dir: Path) -> bool:
     return bool(re.search(r"^package\s+main\b", read_text_any(main), re.M))
 
 
+def _go_readme_plan(repo_dir: Path, port: int) -> tuple:
+    """(arguman, not). Fix #693: adi ornekte gecen ikili bu modulun BASKA bir main paketiyse (cmd/apispec) onun ornegi secilen
+    hedefe (cmd/apidiag) verilmez; hedefin kendi adiyla yazilan ornek aranir."""
+    from backend.services.readme_args import binary_names, readme_cli_plan, without_sample_paths
+    names = binary_names(repo_dir)
+    target = _go_main_target(repo_dir).rsplit("/", 1)[-1]
+    others = {rel.rsplit("/", 1)[-1] for rel in _go_scan_packages(repo_dir).pkgs} - {target, "."}
+    if target == "." or not others.intersection(names):
+        return readme_cli_plan(repo_dir, names, port)
+    args, note = readme_cli_plan(repo_dir, [target, *(n for n in names if n not in others and n != target)], port)
+    return without_sample_paths(args, repo_dir), note
+
+
 def _plan(repo_dir: Path, port: int) -> Optional[dict]:
     """(framework, tool, image, install, run) for the first ecosystem marker found at repo root."""
     def has(name: str) -> bool:
@@ -2599,8 +2612,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
         hugo = _hugo_plan(repo_dir, port, with_gomod=True)  # Fix #151: Hugo siteleri/temalari go.mod tasiyabilir
         if hugo:
             return hugo
-        from backend.services.readme_args import readme_cli_plan, binary_names
-        extra, readme_note = readme_cli_plan(repo_dir, binary_names(repo_dir), port)
+        extra, readme_note = _go_readme_plan(repo_dir, port)
         from backend.services.go_sum import go_sum_incomplete
         from backend.services.go_embed import go_embed_plan
         notes = []

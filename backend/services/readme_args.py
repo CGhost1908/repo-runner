@@ -229,6 +229,36 @@ def init_server_chain(invocations: list) -> Optional[tuple]:
     return None
 
 
+def _strip_comment(line: str) -> str:
+    """Fix #693: tirnak disinda, bosluktan sonraki `#` kabukta yorumdur (`-o openapi.yaml   # YAML, ...`)."""
+    quote = ""
+    for i, char in enumerate(line):
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (i == 0 or line[i - 1].isspace()):
+            return line[:i].rstrip()
+    return line
+
+
+_SAMPLE_PATH = re.compile(r"^(?:\./|/)?(?:(?:my|your)[-_]|path/to/)")
+
+
+def without_sample_paths(args: str, repo_dir: Path) -> str:
+    """Fix #693: degeri depoda olmayan ornek klasor (`--dir ./my-go-project`) olan secenek atilir; uygulamanin varsayilani kalir."""
+    out: list[str] = []
+    for tok in shlex.split(args):
+        flag, eq, value = tok.partition("=")
+        if eq and flag.startswith("-") and _SAMPLE_PATH.match(value) and not (repo_dir / value).exists():
+            continue
+        if out and out[-1].startswith("-") and _SAMPLE_PATH.match(tok) and not (repo_dir / tok).exists():
+            out.pop()
+            continue
+        out.append(tok)
+    return shlex.join(out)
+
+
 def _readme_invocations(repo_dir: Path, binary_names: list):
     """(binary, args) of every safe README example line starting with one of binary_names, in order."""
     repo_dir = Path(repo_dir)
@@ -240,7 +270,7 @@ def _readme_invocations(repo_dir: Path, binary_names: list):
     for line in _candidate_lines(text):
         if line.startswith("$ "):
             line = line[2:].strip()
-        line = _TRAILING_BG_AMP.sub("", line)  # Fix #65
+        line = _TRAILING_BG_AMP.sub("", _strip_comment(line))  # Fix #65, #693
         if _DANGEROUS.search(line):
             continue
         try:
