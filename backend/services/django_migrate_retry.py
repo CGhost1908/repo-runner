@@ -11,6 +11,7 @@ tavan); kimlik dogrulama, ayarlar ve ortam degiskenleri degistirilmez, superuser
 """
 import json
 import re
+import shlex
 from typing import Optional
 
 RETRY_KEY = "django_migrate_retry"
@@ -41,13 +42,15 @@ def signature(lines, need_unapplied: bool = True) -> bool:
 
 # Fix #609 (pretalx/pretalx): Windows'ta kurulamayan Django kapsayicida calisiyor; komut `docker run ... sh -c "... python
 # src/manage.py runserver ..."` oldugu icin #290 uymuyordu. Kapsayicida stdout tamponlu: `unapplied` satiri gunluge dusmeyebilir.
-_BOXED_RUNSERVER = re.compile(r"(?<![^\s\"'(;&])((?:\w+=[^\s\"']+\s+)*python3?\s+[^\s\"';&]*manage\.py)\s+runserver\b")
+# Fix #781: `python -m <paket> runserver` de ayni komut (pretalx belgesi `python -m pretalx`).
+_BOXED_RUNSERVER = re.compile(
+    r"(?<![^\s\"'(;&])((?:\w+=[^\s\"']+\s+)*python3?\s+(?:[^\s\"';&]*manage\.py|-m\s+[A-Za-z_][\w.]*))\s+runserver\b")
 
 
 def container_plan(run: dict, lines, run_command: Optional[str]) -> Optional[str]:
     """Ayni `docker run` komutu, sunucudan once `migrate --noinput` ile (ve `run[RETRY_KEY]` isaretlenir) ya da None."""
     cmd = run_command or ""
-    if run.get(RETRY_KEY) or not cmd.startswith("docker run ") or " sh -c " not in cmd or re.search(r"manage\.py\s+migrate\b", cmd):
+    if run.get(RETRY_KEY) or not cmd.startswith("docker run ") or " sh -c " not in cmd or re.search(r"(?:manage\.py|-m\s+[\w.]+)\s+migrate\b", cmd):
         return None
     if len(_BOXED_RUNSERVER.findall(cmd)) != 1 or not signature(lines, need_unapplied=False):
         return None
@@ -105,6 +108,30 @@ TARGET_PROBE = (
     f"print('{TARGET_MARK}' + json.dumps({{'engine': str(d.get('ENGINE', '')), 'host': str(d.get('HOST') or ''), "
     "'port': str(d.get('PORT') or ''), 'redirected': any(k in (d.get('OPTIONS') or {}) for k in "
     "('host', 'hostaddr', 'port', 'service', 'dsn', 'unix_socket', 'read_default_file'))}))")
+# Fix #781 (pretalx/pretalx c4f9936): depo `shell` komutunu ezmis, `--event` verilmeden -1 ile cikiyor; hedef hic okunamiyordu.
+# manage.py/paket kendi ayar secimiyle calisir ama komut yerine yalniz TARGET_PROBE kosar: hicbir yonetim komutu calismaz.
+_SETTINGS_PROBE = f"""import os, runpy, sys
+from django.core import management
+def show(*args, **options):
+    {TARGET_PROBE}
+management.execute_from_command_line = show
+form = sys.argv[1:]
+sys.argv = [form[-1], 'help']
+if form[0] == '-m':
+    sys.path.insert(0, os.getcwd())
+    runpy.run_module(form[1], run_name='__main__')
+else:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(form[0])))
+    runpy.run_path(form[0], run_name='__main__')
+"""
+
+
+def settings_probe(manage: str) -> str:
+    """`[cd X &&] [A=1] python <manage.py | -m paket>` -> ayni on ekle, `shell` komutu gerektirmeyen hedef sorgusu."""
+    head, python, form = re.fullmatch(r"(.*?)(python3?)\s+(\S*manage\.py|-m\s+[\w.]+)", manage).groups()
+    return f"{head}{python} -c {shlex.quote(_SETTINGS_PROBE)} {form}"
+
+
 _ENGINE_PORTS = (("postg", 5432), ("mysql", 3306))
 _LOCAL = frozenset({"localhost", "127.0.0.1", "::1"})
 

@@ -1019,13 +1019,16 @@ async def _boxed_django_target(run_id: str, target_dir: Path, svc_work_dir: Path
     if not container or not manage:
         return None, False
     shell = ["docker", "exec", container, "sh", "-c"]
-    try:
-        probe = await asyncio.to_thread(
-            subprocess.run, [*shell, f"{manage} shell -c {shlex.quote(retry.TARGET_PROBE)}"], capture_output=True, text=True,
-            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        return None, False
-    target = retry.parse_target(probe.stdout or "")
+    target = None
+    for script in (f"{manage} shell -c {shlex.quote(retry.TARGET_PROBE)}", retry.settings_probe(manage)):  # Fix #781
+        try:
+            probe = await asyncio.to_thread(subprocess.run, [*shell, script], capture_output=True, text=True, encoding="utf-8",
+                                            errors="replace", stdin=subprocess.DEVNULL, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            return None, False
+        target = retry.parse_target(probe.stdout or "")
+        if target is not None:
+            break
     if target is None:
         return None, False
     names: list[str] = []
@@ -1050,7 +1053,14 @@ async def _try_django_container_migrate(run_id: str, request: RunRequest, target
     if command_risk.gate([cmd], request.approved_risky):
         run.pop(django_migrate_retry.RETRY_KEY, None)
         return False
+    # Fix #781: sorgu saniyeler surer; izleyen taraf isareti gorup /stop cagiriyordu (#480 ile ayni neden)
+    error = run.pop("app_error", None)
     inside, own = await _boxed_django_target(run_id, target_dir, svc_work_dir, stack_info.run_command)
+    stopped = run.get("status") == StatusEnum.STOPPED
+    if error and (stopped or inside and not own):
+        run["app_error"] = error
+    if stopped:  # sorgu sirasinda durdurulan kosu bastan kurulmaz
+        return False
     if inside and not own:
         log("[WARNING] Veritabanı şeması yok ama veritabanının bu koşuya ait olduğu doğrulanamadı; göç çalıştırılmadı (Fix #687).")
         return False
@@ -1059,7 +1069,6 @@ async def _try_django_container_migrate(run_id: str, request: RunRequest, target
             run_id, request, target_dir, svc_work_dir, stack_info, log, inside, {}, django_migrate_retry.EXEC_MIGRATE_S,
             "[RETRY] Kapsayıcıdaki Django'nun veritabanı şeması yok (Fix #609/#687): `migrate --noinput` aynı kapsayıcının "
             "içinde bir kez çalıştırılıyor; kurulum yinelenmiyor.")
-    run.pop("app_error", None)  # Fix #480
     log("[RETRY] Kapsayıcıdaki Django'nun veritabanı şeması yok (Fix #609): aynı komut, önce `migrate --noinput` ile bir kez yeniden deneniyor.")
     await asyncio.to_thread(process_runner.stop, run_id)
     retry_req = request.model_copy(deep=True)
@@ -2154,9 +2163,11 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                         server_error = getattr(process_runner, "server_error", None)
                         failing = proc.poll() is None and server_error and server_error(proc_key)
                         if failing and str(svc.run_command or "").startswith("docker run "):  # Fix #609
+                            error = active_runs[run_id].pop("app_error", None)  # Fix #781
                             moved = await _service_rule_retry(_try_django_container_migrate, run_id, request, target_dir,
                                                               svc_dir, svc, state, own, stack_info, log)
                             if moved is None:
+                                active_runs[run_id]["app_error"] = error or "http_500"
                                 break
                         elif failing:
                             if not await _service_migrate(run_id, proc_key, request, target_dir, svc_dir, svc, state, own,
