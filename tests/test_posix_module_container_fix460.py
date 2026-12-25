@@ -11,6 +11,7 @@ import pytest
 from backend.api import routes
 from backend.models import RunRequest, StatusEnum
 from backend.services import dockerfile_facts, windows_container as wc
+from backend.services.pkg_resources_dep import container_step
 
 SCOUT = ['  File "C:\\Users\\X\\ws\\scout\\app\\archivio.py", line 8, in <module>', "    import fcntl",
          "ModuleNotFoundError: No module named 'fcntl'",
@@ -55,7 +56,7 @@ def test_container_uses_repo_declared_packages_and_python(win, tmp_path):
     cmd = out["run_command"]
     assert " python:3.11 sh -c " in cmd and out["framework"] == "flask_docker"
     assert "--no-install-recommends gcc libpcsclite-dev libzbar0 pcscd ||" in cmd
-    assert "pip install -r requirements.txt && flask --app app.py run --host=0.0.0.0 --port=8315" in cmd
+    assert f"pip install -r requirements.txt && {container_step()} && flask --app app.py run --host=0.0.0.0 --port=8315" in cmd
     assert "$p" in shlex.split(cmd)[-1]                      # kabuk degiskeni konteyner sh'ina ulasir
 
 

@@ -4,6 +4,8 @@ Kanit (bitmakerla/estela d3c9b48): `drf_yasg/__init__.py`, line 2 -> `ModuleNotF
 Python 3.12+ ve uv ortamlari setuptools icermez; yeni setuptools surumleri de `pkg_resources`'i artik tasimaz. Paketler bu
 bagimliligi bildirmedigi icin gereksinim dosyasinda gorunmez.
 Yalniz ust duzey `__init__.py` ve tek dosyali moduller okunur; `try` icindeki (girintili) import istege bagli sayilir.
+Fix #666: resmi Python imajindaki kurulumda ayni denetim kabuk adimi olarak calisir (exa-studio/ApiVault 95366e3.log:3393,
+`rest_framework_simplejwt/__init__.py`; gunicorn setuptools 84'u getirmisti, o surumde modul yok).
 """
 import re
 from pathlib import Path
@@ -12,6 +14,16 @@ from typing import Optional
 REQUIREMENT = "setuptools<81"
 _IMPORT = re.compile(r"^(?:import pkg_resources\b|from pkg_resources\b[\w.]* import )", re.MULTILINE)
 _OWN = {"setuptools", "pkg_resources", "pip", "_distutils_hack"}
+
+
+def container_step(lib: str = "/usr/local/lib") -> str:
+    """Kapsayicida `pip install`dan sonra calisan adim: modul varsa ya da isteyen yoksa hicbir sey yapmaz, kosuyu hic durdurmaz.
+    Komut `sh -c "..."` icinde tasinir; cift tirnak icermez."""
+    own = "|".join(sorted(_OWN))
+    return (f"(for d in {lib}/python3*/site-packages; do [ -d $d/pkg_resources ] || "
+            f"! grep -lwE '^(import|from) pkg_resources' $d/*.py $d/*/__init__.py 2>/dev/null | grep -qvE '/({own})/' || "
+            f"(echo 'Kurulu bir paket pkg_resources istiyor, modul yok (Fix #666): {REQUIREMENT} kuruluyor'; "
+            f"pip install '{REQUIREMENT}') || echo 'UYARI: {REQUIREMENT} kurulamadi'; done; true)")
 
 
 def site_packages(python_bin: Path) -> Optional[Path]:
