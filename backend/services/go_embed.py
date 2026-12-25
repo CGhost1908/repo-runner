@@ -11,7 +11,7 @@ import json
 import os
 import re
 from pathlib import Path, PurePosixPath
-from typing import Optional
+from typing import Callable, Optional
 
 _EMBED_LINE = re.compile(r"^[ \t]*//go:embed[ \t]+(.+?)[ \t]*$", re.M)
 _EMBED_TOKEN = re.compile(r'"([^"\\]*)"|`([^`]*)`|(\S+)')
@@ -45,7 +45,14 @@ def _embed_patterns(text: str) -> list[tuple[str, bool]]:
     return out
 
 
-def _closure_patterns(repo_dir: Path) -> Optional[list[tuple[str, str, bool]]]:
+def missing_packages(repo_dir: Path) -> list[str]:
+    """Fix #690: calistirilacak main paketinin istedigi, modulun kendi yolunda olup klasoru bulunmayan paketler."""
+    missing: list[str] = []
+    return sorted(missing) if _closure_patterns(repo_dir, missing.append) is not None else []
+
+
+def _closure_patterns(repo_dir: Path, on_missing: Callable[[str], None] = lambda _rel: None
+                      ) -> Optional[list[tuple[str, str, bool]]]:
     """Calistirilacak main paketinin ve ayni modul icindeki yerel paketlerinin (gecisli) derlemeye giren .go
     dosyalarindaki embed desenleri: [(paket_dizini (repo'ya gore), desen, all)]. Cozulemezse None."""
     from backend.services.polyglot import (_go_imports, _go_main_target, _go_module_path, _go_pkg_files,
@@ -61,6 +68,8 @@ def _closure_patterns(repo_dir: Path) -> Optional[list[tuple[str, str, bool]]]:
         pkg_dir = repo_dir if rel == "." else repo_dir.joinpath(*rel.split("/"))
         files = _go_pkg_files(pkg_dir)
         if not files:
+            if not os.path.lexists(pkg_dir):
+                on_missing(rel)
             continue
         for f in files:
             files_read += 1

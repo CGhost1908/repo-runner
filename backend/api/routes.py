@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, early_verdict, env_placeholders, late_health, named_env_retry, placeholder_login, port_adoption, service_links, service_retry, shared_pod
+from backend.services import build_progress, documented_config, early_verdict, env_placeholders, go_copied_package, late_health, named_env_retry, placeholder_login, port_adoption, service_links, service_retry, shared_pod
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -637,14 +637,20 @@ async def _try_container_retry(run_id: str, request: RunRequest, target_dir: Pat
     if plan is None:
         return False
     out, sig = plan
-    if command_risk.gate([out["run_command"]], request.approved_risky):
+    own_image = out["framework"] == "dockerfile"  # Fix #688: once `docker build`
+    install = out["install_command"] if own_image else None
+    if command_risk.gate([c for c in (install, out["run_command"]) if c], request.approved_risky):
         run.pop(windows_container.RETRY_KEY, None)
         return False
-    log(f"[RETRY] Windows imzasi ({sig.family}, Fix {sig.fix}): ayni komut resmi Linux imajinda bir kez yeniden deneniyor.")
+    if own_image:
+        log(f"[RETRY] Windows imzasi ({sig.family}, Fix {sig.fix}); betikler Node ve Rust istiyor: deponun kendi Dockerfile'i "
+            "bir kez deneniyor (Fix #688).")
+    else:
+        log(f"[RETRY] Windows imzasi ({sig.family}, Fix {sig.fix}): ayni komut resmi Linux imajinda bir kez yeniden deneniyor.")
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
-                                        framework=out["framework"], working_dir=".", install_command=None,
+                                        framework=out["framework"], working_dir=".", install_command=install,
                                         run_command=out["run_command"], port=request.port)]
     run["status"] = StatusEnum.CLONING
     await _execute_pipeline(run_id, retry_req)
@@ -943,12 +949,12 @@ async def _live_sidecar_env(run_id: str) -> Optional[dict[str, str]]:
     return await asyncio.to_thread(process_runner.process_env, run_id)
 
 
-async def _run_migrate(cmd: list[str], cwd: Path, env: dict[str, str], log) -> bool:
+async def _run_migrate(cmd: list[str], cwd: Path, env: dict[str, str], log, timeout_s: float = 300) -> bool:
     """`migrate --noinput` bir kez; son satirlari gunluge yazilir. Basarisizsa False."""
     try:
         done = await asyncio.to_thread(
             subprocess.run, cmd, cwd=str(cwd), env={**os.environ, **env}, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=timeout_s)
     except (OSError, subprocess.SubprocessError) as exc:
         log(f"[WARNING] migrate çalıştırılamadı: {exc}")
         return False
@@ -960,14 +966,15 @@ async def _run_migrate(cmd: list[str], cwd: Path, env: dict[str, str], log) -> b
 
 
 async def _django_migrate_in_place(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
-                                   stack_info, log, cmd: list[str], env: dict[str, str]) -> bool:
+                                   stack_info, log, cmd: list[str], env: dict[str, str],
+                                   timeout_s: float = 300, note: Optional[str] = None) -> bool:
     """Fix #359: yan servis (PostgreSQL) VARKEN `migrate --noinput` sunucunun kendi ortamiyla (tasinan port/ad dahil)
     calisir. Sunucu ve yan servis durdurulmaz (eskiden `stop` pod'u siliyor, migrate olmayan veritabanina baglaniyordu,
     yeniden deneme bos bir pod kuruyordu); Django yeniden baslamadan yeni semayi gorur, saglik kontrolu yinelenir."""
     run = active_runs[run_id]
     run.pop("app_error", None)  # deneme dongusu bu isareti gorunce kosuyu bitirip /stop cagiriyor
     run["status"] = StatusEnum.INSTALLING
-    log("[RETRY] Veritabanı şeması yok (Fix #290/#315/#359): sunucu ve yan servis AYAKTA bırakıldı, `migrate --noinput` "
+    log(note or "[RETRY] Veritabanı şeması yok (Fix #290/#315/#359): sunucu ve yan servis AYAKTA bırakıldı, `migrate --noinput` "
         "yan servis veritabanında bir kez çalıştırılıyor.")
 
     def _give_up() -> bool:
@@ -975,7 +982,7 @@ async def _django_migrate_in_place(run_id: str, request: RunRequest, target_dir:
         run["status"] = StatusEnum.RUNNING
         return False
 
-    if not await _run_migrate(cmd, svc_work_dir, env, log):
+    if not await _run_migrate(cmd, svc_work_dir, env, log, timeout_s):
         return _give_up()
     run["status"] = StatusEnum.RUNNING
     healthy, live_port = await _health_with_port_discovery(
@@ -993,6 +1000,31 @@ async def _django_migrate_in_place(run_id: str, request: RunRequest, target_dir:
     return True
 
 
+async def _boxed_django_target(run_id: str, target_dir: Path, svc_work_dir: Path,
+                               run_command: Optional[str]) -> tuple[Optional[list[str]], bool]:
+    """Fix #687: (ayaktaki kapsayicida kosacak migrate komutu, veritabani bu kosunun mu); kapsayici sorulamazsa (None, False)."""
+    from backend.services import django_migrate_retry as retry
+    container = getattr(process_runner, "container_name", lambda key: None)(run_id)
+    manage = retry.boxed_manage(run_command)
+    if not container or not manage:
+        return None, False
+    shell = ["docker", "exec", container, "sh", "-c"]
+    try:
+        probe = await asyncio.to_thread(
+            subprocess.run, [*shell, f"{manage} shell -c {shlex.quote(retry.TARGET_PROBE)}"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None, False
+    target = retry.parse_target(probe.stdout or "")
+    if target is None:
+        return None, False
+    names: list[str] = []
+    if process_runner.has_sidecar(run_id):
+        infra = await asyncio.to_thread(sidecars.infra_for, svc_work_dir, target_dir)
+        names = [sidecars.LOOPBACK, "localhost", *sidecars._host_names(infra)]
+    return [*shell, f"{manage} migrate --noinput"], retry.is_own_boxed_database(target, names)
+
+
 async def _try_django_container_migrate(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                         stack_info, log) -> bool:
     """Fix #609: kapsayicidaki Django semasiz (HTTP 500): ayni komut, sunucudan once `migrate --noinput` ile bir kez."""
@@ -1008,6 +1040,15 @@ async def _try_django_container_migrate(run_id: str, request: RunRequest, target
     if command_risk.gate([cmd], request.approved_risky):
         run.pop(django_migrate_retry.RETRY_KEY, None)
         return False
+    inside, own = await _boxed_django_target(run_id, target_dir, svc_work_dir, stack_info.run_command)
+    if inside and not own:
+        log("[WARNING] Veritabanı şeması yok ama veritabanının bu koşuya ait olduğu doğrulanamadı; göç çalıştırılmadı (Fix #687).")
+        return False
+    if inside:
+        return await _django_migrate_in_place(
+            run_id, request, target_dir, svc_work_dir, stack_info, log, inside, {}, django_migrate_retry.EXEC_MIGRATE_S,
+            "[RETRY] Kapsayıcıdaki Django'nun veritabanı şeması yok (Fix #609/#687): `migrate --noinput` aynı kapsayıcının "
+            "içinde bir kez çalıştırılıyor; kurulum yinelenmiyor.")
     run.pop("app_error", None)  # Fix #480
     log("[RETRY] Kapsayıcıdaki Django'nun veritabanı şeması yok (Fix #609): aynı komut, önce `migrate --noinput` ile bir kez yeniden deneniyor.")
     await asyncio.to_thread(process_runner.stop, run_id)
@@ -1460,7 +1501,7 @@ async def _attach_frontend(run_id: str, request: RunRequest, target_dir: Path, s
 
     async def wait(ui) -> tuple[bool, int]:
         announce()
-        return await _health_with_port_discovery(ui.port, key, companion_frontend.UI_HEALTH_S, log)
+        return await _health_with_port_discovery(ui.port, key, companion_frontend.UI_HEALTH_S, log, companion_frontend.UI_IDLE_S)
 
     def stopped() -> bool:
         return active_runs.get(run_id, {}).get("status") in (None, StatusEnum.STOPPED, StatusEnum.FAILED)
@@ -1468,7 +1509,7 @@ async def _attach_frontend(run_id: str, request: RunRequest, target_dir: Path, s
     published = next((p for s in active_runs[run_id].get("services") or [] if (p := (s.get("extra_ports") or {}).get("ui"))), None)
     if published:  # Fix #559: arayuz ayni kapsayicida, kendi portunda
         announce()
-        if await _wait_port(published, run_id, companion_frontend.UI_HEALTH_S, log, None):
+        if await _wait_port(published, run_id, companion_frontend.UI_HEALTH_S, log, None, companion_frontend.UI_IDLE_S):
             active_runs[run_id].update(open_port=published, ports=[request.port, published])
             log(f"[UI] Web arayüzü hazır: http://localhost:{published}")
             return True
@@ -1534,13 +1575,15 @@ async def _run_build_services(run_id: str, builds: list[ServiceConfig], target_d
     return True
 
 
-async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str], None], server_error) -> bool:
-    """Portu `timeout` sn bekler; kapsayicida derleme ilerliyorsa bekleme uzar (services/build_progress.py)."""
+async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str], None], server_error,
+                     idle_s: Optional[float] = None) -> bool:
+    """Portu `timeout` sn bekler; kapsayicida derleme ilerliyorsa bekleme uzar (services/build_progress.py).
+    `idle_s` (Fix #691): kisa sureli arayuz beklemesi de uzar, son derleme izi en cok bu kadar eskiyse."""
     async def check(seconds: float) -> bool:
         return await process_runner.check_health(port, timeout_seconds=seconds, run_id=run_id)
 
     run = active_runs.get(run_id.split(":", 1)[0])
-    if timeout < CONTAINER_HEALTH_TIMEOUT_S or run is None:
+    if run is None or (timeout < CONTAINER_HEALTH_TIMEOUT_S and idle_s is None):
         return await check(timeout)
 
     def alive() -> bool:
@@ -1549,8 +1592,10 @@ async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str]
                 and not (proc is not None and proc.poll() is not None)
                 and not (server_error and server_error(run_id)))
 
-    progress = build_progress.BuildProgress(lambda: list(run.get("logs") or []), port)
-    settled = early_verdict.watcher(run) if len(run.get("services") or []) <= 1 else None  # Fix #574/#575
+    options = {} if idle_s is None else {"idle_s": idle_s}
+    progress = build_progress.BuildProgress(lambda: list(run.get("logs") or []), port, **options)
+    # Fix #574/#575; ek arayuzde gunluk arka ucundur, onun karari arayuzu bitirmez
+    settled = early_verdict.watcher(run) if idle_s is None and len(run.get("services") or []) <= 1 else None
     container = getattr(process_runner, "container_name", lambda key: None)(run_id)
 
     async def installing() -> bool:  # Fix #682
@@ -1561,10 +1606,10 @@ async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str]
 
 
 async def _health_with_port_discovery(
-    port: int, run_id: str, timeout: float, log: Callable[[str], None]
+    port: int, run_id: str, timeout: float, log: Callable[[str], None], idle_s: Optional[float] = None
 ) -> tuple[bool, int]:
     """Port yaniti + (Fix #467) Streamlit'te betigin istisnasiz calistiginin dogrulanmasi."""
-    healthy, live_port = await _port_health_with_discovery(port, run_id, timeout, log)
+    healthy, live_port = await _port_health_with_discovery(port, run_id, timeout, log, idle_s)
     script_failed = getattr(process_runner, "script_failed", None)  # sahte calistiricilarda olmayabilir
     if not healthy or script_failed is None or not await script_failed(live_port, run_id):
         return healthy, live_port
@@ -1577,11 +1622,11 @@ async def _health_with_port_discovery(
 
 
 async def _port_health_with_discovery(
-    port: int, run_id: str, timeout: float, log: Callable[[str], None]
+    port: int, run_id: str, timeout: float, log: Callable[[str], None], idle_s: Optional[float] = None
 ) -> tuple[bool, int]:
     """Health-check the requested port; if the app bound a different one (hardcoded :8080 etc.), find and use it."""
     server_error = getattr(process_runner, "server_error", None)  # sahte calistiricilarda olmayabilir
-    if await _wait_port(port, run_id, timeout, log, server_error):
+    if await _wait_port(port, run_id, timeout, log, server_error, idle_s):
         return True, port
     if server_error and server_error(run_id):  # Fix #131: port dogru, uygulama hata veriyor; port aramasi gereksiz
         log(f"[ERROR] Sunucu :{port} portunda ayakta ama isteklere HTTP 500 dönüyor: uygulama hatası "
@@ -1890,6 +1935,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             active_runs[run_id]["approval"] = {"risks": need["risks"], "fingerprint": need["fingerprint"]}
             _refuse_unsafe_command(run_id, need["message"], target_dir, request, log)
             return
+
+        for folder in [recipes.safe_service_dir(target_dir, s.working_dir) for s in enabled_services] or [target_dir]:
+            await asyncio.to_thread(go_copied_package.prepare, target_dir, folder or target_dir, log)  # Fix #690
 
         if build_services and not await _run_build_services(run_id, build_services, target_dir, request, log):
             return
