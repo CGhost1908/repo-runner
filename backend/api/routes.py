@@ -1312,6 +1312,15 @@ async def _try_next_nudge_retry(run_id: str, request: RunRequest, target_dir: Pa
         "uyarı yukarıda duruyor, yükseltme çalıştırılmıyor.")
 
 
+async def _try_rejected_host_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                   stack_info, log) -> bool:
+    """Fix #799: uygulama eklenen `--host` secenegini tanimiyorsa ayni komut o secenek olmadan (rejected_host_retry)."""
+    from backend.services import rejected_host_retry
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, rejected_host_retry,
+        "[RETRY] Uygulama `--host` seçeneğini tanımıyor (Fix #799, tek seferlik): komut bu seçenek olmadan yeniden deneniyor.")
+
+
 async def _try_spawn_shim_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                 stack_info, log) -> bool:
     """Fix #652: Windows'ta kabuksuz `spawn pnpm ENOENT` -> ayni komut yerelde, node yonlendirmesiyle (spawn_shim_retry)."""
@@ -1352,6 +1361,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_ruby_ffi_retry,  # Fix #255
         _try_missing_command_retry,  # Fix #782
         _try_next_nudge_retry,  # Fix #256
+        _try_rejected_host_retry,  # Fix #799
         _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
     )
     for attempt in attempts:
