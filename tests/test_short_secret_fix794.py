@@ -50,3 +50,12 @@ def test_a_repo_command_that_makes_a_shorter_value_is_not_used(repo):
 ])
 def test_other_values_are_not_invented(repo, line):
     assert local_secret.replace_rejected({}, [line], repo, []) == {}
+
+
+@pytest.mark.parametrize("line", [
+    '{"message":"  - AUTH_SESSION_SECRET: must be at least 32 characters when AUTH_MODE != none","level":"ERROR"}',  # hononeko/miru
+    "AUTH_SESSION_SECRET: String must contain at least 32 character(s)",  # Zod
+])
+def test_colon_after_the_name_fix809(repo, line):
+    env, _ = mer.plan({}, ["--> Step 4: Launching application (Port: 8308)...", line], repo, repo, True)
+    assert list(env) == ["AUTH_SESSION_SECRET"] and len(env["AUTH_SESSION_SECRET"]) >= 32

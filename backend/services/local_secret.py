@@ -37,7 +37,9 @@ MIN_BYTES, MAX_BYTES, MAX_DOC = 16, 128, 400_000
 REPLACED_KEY = "local_secret_replaced"  # Fix #621: yerine rastgele deger uretilmis adlar (kosu basina bir kez)
 _REJECTED = re.compile(r"\b(?:placeholder|default|example|sample|insecure|weak)\b", re.IGNORECASE)
 _GENERATE = re.compile(r"\b(?:generate|random(?:ly)?|openssl rand)\b", re.IGNORECASE)
-_TOO_SHORT = re.compile(r"(?<![A-Za-z0-9_$%{.])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)[`'\"]? (?:must|has to|needs to) "
+# Fix #809: ad ile cumle arasinda iki nokta (hononeko/miru `AUTH_SESSION_SECRET: must be at least 32 characters`) ve Zod'un
+# `String must contain at least 32 character(s)` cumlesi de taninir
+_TOO_SHORT = re.compile(r"(?<![A-Za-z0-9_$%{.])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)[`'\"]?:? (?:String )?(?:must|has to|needs to) "
                         r"(?:be|have|contain) at least (\d{1,3}) char", re.ASCII)
 _DATA_KEY = re.compile(r"ENCRYPT|CIPHER|MASTER")
 _WORD = re.compile(r"(?<![A-Za-z0-9_$%{.])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![A-Za-z0-9_(])")
