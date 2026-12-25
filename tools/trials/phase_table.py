@@ -516,6 +516,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#671", "c0d6ac7", ["rust-ui/ui"]),
     ("#672", "ba3138f", ["TruePPM/trueppm"]),            # Madde 10bi: psycopg[binary] ekstrasi
     ("#673", "e6aa02f", ["Monamoxie/metton-app"]),       # Madde 10bi: X_PORT yayimlanan ana makine portu
+    ("#674", "2fb99eb", ["exa-studio/ApiVault"]),         # Madde 10bj: kapsayicida pkg_resources isteyen paket icin setuptools<81
 ]
 
 
