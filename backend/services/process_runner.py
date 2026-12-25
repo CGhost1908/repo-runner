@@ -69,6 +69,8 @@ BASE_REQUEST_TIMEOUT_S = 0.5
 # Fix #424: istek basina suresi 30 sn'yi asan tek is parcacikli sunucuda her yeni istek terk edilenlerin arkasina girer;
 # son basamaklar kuyrugun bosalmasini bekleyecek kadar uzundur (project-real-estate: istek basina 19-89 sn).
 SLOW_REQUEST_TIMEOUT_STEPS = (2.0, 8.0, 30.0, 120.0, 300.0)
+PATIENT_CONNECT_S = 3.0  # Fix #683: Windows'ta kapali yerel porta baglanti ~2 sn'de reddedilir
+PATIENT_RETRY_S = 5.0
 
 # Fix #172: yalniz https sunan gelistirme sunuculari (vite `server.https`, `Local: https://localhost:8301/`) http
 # sagligina yanit vermez; uygulamanin KENDI log satirinda bildirdigi yerel https adresi bu kume ile saglik
@@ -104,6 +106,7 @@ class ProcessRunner:
         self._envs: dict[str, dict[str, str]] = {}  # Fix #359: run key -> surecin son ortami (yerinde migrate icin)
         self._streamlit_keys: set[str] = set()  # Fix #467: betigi ayrica dogrulanacak kosular
         self._https_ports: dict[str, set[int]] = {}  # Fix #172: run key -> uygulamanin log'da bildirdigi yerel https portlari
+        self._last_statuses: dict[str, int] = {}  # Fix #683: run key -> portun son HTTP yanit kodu
         self._server_errors: dict[str, int] = {}  # Fix #131: run key -> sunucunun israrla dondurdugu HTTP 5xx
         self._app_containers: dict[str, Optional[str]] = {}  # Fix #682: run key -> uygulama kapsayicisinin adi
         self._started: dict[str, tuple[Path, float]] = {}  # Fix #139: run key -> (cwd, baslangic zamani)
@@ -638,6 +641,7 @@ class ProcessRunner:
         last_status: Optional[int] = None
         if run_id:
             self._server_errors.pop(run_id, None)
+            self._last_statuses.pop(run_id, None)
         async with httpx.AsyncClient() as client:
             while (loop.time() - start_time) < timeout_seconds:
                 if run_id and run_id in self._processes:
@@ -690,9 +694,30 @@ class ProcessRunner:
                 if first_500 is not None and loop.time() - first_500 >= SERVER_ERROR_GRACE_S:
                     break
                 await asyncio.sleep(0.25)
+        if run_id and last_status is not None:
+            self._last_statuses[run_id] = last_status
         if run_id and last_status == 500:
             self._server_errors[run_id] = 500
         return False
+
+    async def wait_answer(self, port: int, run_id: str) -> bool:
+        """Fix #683: tek istek, okuma suresi sinirsiz (cagiran iptal eder). Kabul olcutu check_health ile ayni: 2xx-4xx."""
+        async with httpx.AsyncClient() as client:
+            while True:
+                for url in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+                    try:
+                        res = await client.get(url, timeout=httpx.Timeout(None, connect=PATIENT_CONNECT_S))
+                    except httpx.HTTPError:
+                        continue
+                    if 200 <= res.status_code < 500:
+                        return True
+                    self._last_statuses[run_id] = res.status_code
+                    break
+                await asyncio.sleep(PATIENT_RETRY_S)
+
+    def last_status(self, run_id: str) -> Optional[int]:
+        """Fix #683: portun son HTTP yanit kodu; hic yanit gelmediyse None."""
+        return self._last_statuses.get(run_id)
 
     async def script_failed(self, port: int, run_id: str) -> bool:
         """Fix #467: kosu bir Streamlit uygulamasi ve betigi istisna atiyorsa True; oteki her durumda False."""

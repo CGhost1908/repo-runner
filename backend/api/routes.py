@@ -1337,7 +1337,7 @@ async def _service_late_watch(run_id: str, proc_key: str, svc: ServiceConfig, pr
         view, proc_key, proc, svc.port, process_runner.check_health, log, on_healthy=lambda: None, on_failed=log,
         budget_s=budget_s, on_port=found.append,
         discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, proc_key),
-        serves_page=getattr(process_runner, "serves_page", None))
+        serves_page=getattr(process_runner, "serves_page", None), **late_health.answer_hooks(process_runner, proc_key))
     return outcome, found[-1]
 
 
@@ -2377,7 +2377,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     active_runs[run_id], run_id, proc, request.port, process_runner.check_health, log,
                     on_healthy=lambda: None, on_failed=log, on_port=_adopt_port,
                     discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, run_id),
-                    serves_page=getattr(process_runner, "serves_page", None))
+                    serves_page=getattr(process_runner, "serves_page", None),
+                    **late_health.answer_hooks(process_runner, run_id))
                 if outcome == "healthy":
                     await _finish_healthy()
                 if outcome not in ("exited", "exited0", "crashed"):
