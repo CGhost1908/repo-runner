@@ -93,6 +93,28 @@ def _norm_pkg(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+_PIP_REQUEST_OPTS = frozenset({"-r", "--requirement", "-c", "--constraint", "-e", "--editable"})
+
+
+def requested_args(install_command: str) -> list[str]:
+    """Fix #689: `pip install`in kurulacak seyleri soyleyen argumanlari (`-r/-c/-e X`, paket, yol); oteki secenekler atilir.
+
+    Tarihli kurulum yalniz ilk `-r` dosyasini kuruyor, komutun yanindaki `uvicorn`u sessizce dusurup basari donuyordu."""
+    tokens = install_command.split()
+    start = next((i for i, t in enumerate(tokens) if t.lower() == "install"), len(tokens)) + 1
+    out: list[str] = []
+    pending = ""
+    for tok in (t.strip("\"'") for t in tokens[start:]):
+        if pending:
+            out += [pending, tok] if pending in _PIP_REQUEST_OPTS else []
+            pending = ""
+        elif tok in _PIP_VALUE_OPTS or tok == "--progress-bar":
+            pending = tok
+        elif not tok.startswith("-") and not is_os_bound_requirement(tok):
+            out.append(tok)
+    return out
+
+
 def extra_pip_packages(tokens: list[str]) -> list[str]:
     """Fix #595: `pip install -r requirements.txt uvicorn` komutunda `-r` dosyasinin yaninda yazan duz paket adlari.
 
@@ -1383,7 +1405,7 @@ class EnvManager:
         cutoff = f"{date}T23:59:59Z"
         if log_cb:
             log_cb(f"[ENV] Unpinned requirements: resolving versions as of last commit ({date})")
-        cmd = ["uv", "pip", "install", "--python", str(python_bin), "-r", req_match.group(1), "--exclude-newer", cutoff]
+        cmd = ["uv", "pip", "install", "--python", str(python_bin), *requested_args(install_command), "--exclude-newer", cutoff]
 
         def tee(line: str) -> None:
             seen(line)
