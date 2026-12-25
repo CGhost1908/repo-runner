@@ -708,6 +708,11 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             elif fe_notes:  # Fix #158: komutsuz frontend dusurulur, nedeni kullaniciya gorunen notta kalir
                 py_stack.detected_files = list(py_stack.detected_files or []) + fe_notes
 
+            if py_stack.framework == "streamlit":
+                from backend.services import streamlit_component_build
+                build = streamlit_component_build.plan_build_service(repo_dir)  # Fix #805
+                if build and build["working_dir"] not in {s.get("working_dir") for s in services}:
+                    services.append(build)
             py_stack.services = services
             py_stack.env_vars = detected_env_vars
             py_stack.ai_requirements = detected_ai_reqs
