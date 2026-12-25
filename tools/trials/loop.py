@@ -37,7 +37,7 @@ if str(ROOT) not in sys.path:
 from backend.api.routes import CONTAINER_HEALTH_TIMEOUT_S  # noqa: E402
 from backend.services.build_progress import EXTEND_MARKER, STEP_S as EXTEND_STEP_S  # noqa: E402
 from backend.services.companion_frontend import UI_HEALTH_S, UI_WAIT_MARKER  # noqa: E402
-from backend.services import companion_frontend  # noqa: E402
+from backend.services import companion_frontend, root_verdict  # noqa: E402
 from backend.services.detector import StackDetector  # noqa: E402
 from backend.services.scope import OUT_OF_SCOPE_REASONS  # noqa: E402
 from backend.services.subdir_apps import FRONTEND_PORT  # noqa: E402
@@ -183,6 +183,18 @@ def root_statuses(st: dict, fallback_port: int) -> dict[str, Optional[int]]:
             except httpx.HTTPError:
                 continue
     return out
+
+
+def failing_roots(st: dict, roots: dict[str, Optional[int]]) -> dict[int, int]:
+    """Fix #779: basari yazilan COK SERVISLI kosuda koku 5xx olculen web servisleri (port -> kod). Arka uc rolu sayilmaz
+    (Fix #323); belgedeki sayfasi (`open_path`) acilan port da sayilmaz. Tek servisli kosunun olcutu saglik denetimidir."""
+    services = st.get("services") or []
+    if len(services) < 2:
+        return {}
+    backends = {str(s.get("port")) for s in services if s.get("role") == "backend"}
+    pages = {k.split("/", 1)[0] for k, code in roots.items() if "/" in k and code is not None and code < 500}
+    return {int(p): code for p, code in roots.items()
+            if "/" not in p and p not in backends | pages and code is not None and code >= 500}
 
 
 _FAILED_SERVICE = re.compile(r"\[ERROR\] (.+?) failed to respond on port :(\d+)")
@@ -657,10 +669,14 @@ class Trial:
 
         st, statuses, timed_out, timeout_reason = wait_for_run(get_status)
         logs = [str(x) for x in st.get("logs") or []]
+        broken: list[str] = []  # Fix #779
         if st.get("is_healthy"):
             rec["root_status"] = root_statuses(st, self.port)
             if failed := failed_services(logs):
                 rec["failed_services"] = failed
+            broken = [root_verdict.error_line(p, code) for p, known in failing_roots(st, rec["root_status"]).items()
+                      if (code := root_verdict.lasting_error(p, known))]
+            logs = logs + broken
         try:
             self.c.post(f"/stop/{rid}", timeout=60)
         except httpx.HTTPError:
@@ -669,7 +685,7 @@ class Trial:
         rec["statuses"] = statuses
         rec["final_framework"] = st.get("framework")
         self._save_log(rec, logs)
-        if st.get("is_healthy") and st.get("framework") != "generic_http":
+        if st.get("is_healthy") and st.get("framework") != "generic_http" and not broken:
             return {**rec, "verdict": "success", "is_desktop": bool(st.get("is_desktop"))}
         stage = stage_of(statuses, timed_out, logs)
         out = {**rec, "verdict": "fail", "stage": stage, "timed_out": timed_out,

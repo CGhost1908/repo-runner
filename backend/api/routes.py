@@ -1677,6 +1677,17 @@ def _backend_down_behind_frontend(outcomes: list[tuple[str, bool]]) -> bool:
     return has_frontend and bool(backends) and not any(backends)
 
 
+async def _broken_page(outcomes: list[tuple], log: Callable[[str], None]) -> bool:
+    """Fix #779: (servis, saglikli, surec anahtari); arka uc olmayan bir servisin koku kalici 5xx ise True."""
+    from backend.services import root_verdict
+    last = getattr(process_runner, "last_status", None)  # sahte calistiricilarda olmayabilir
+    for svc, status in root_verdict.suspects(outcomes, last) if last else []:
+        if code := await asyncio.to_thread(root_verdict.lasting_error, svc.port, status):
+            log(root_verdict.error_line(svc.port, code))
+            return True
+    return False
+
+
 def _extra_ports(services) -> list[int]:
     return [p for s in services for p in (getattr(s, "extra_ports", None) or {}).values()]
 
@@ -2125,6 +2136,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             any_healthy = False
             all_healthy = True
             svc_health: list[tuple] = []
+            page_health: list[tuple] = []  # Fix #779
             for idx, (svc, proc, proc_key) in enumerate(spawned_procs):
                 hc_timeout = max(_health_timeout(svc.framework), _health_timeout(stack_info.framework))
                 h, live_port = await _health_with_port_discovery(svc.port, proc_key, hc_timeout, log)
@@ -2193,6 +2205,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                         service_retry.own_lines(active_runs[run_id]["logs"][launched_at[svc.id]:], prefix, with_sidecars=False),
                         stack_info.entrypoint, log)
                 svc_health.append((svc, h))
+                page_health.append((svc, h, proc_key))
                 if h:
                     svc.port = live_port
                     any_healthy = True
@@ -2209,6 +2222,10 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 any_healthy = False
                 log("[ERROR] Backend service exited or never listened; a frontend dev server answering alone is not "
                     "a success. / Arka uç çıktı ya da hiç dinlemedi; yalnız ön yüzün yanıtı başarı sayılmaz.")
+            if any_healthy and await _broken_page(page_health, log):  # Fix #779
+                any_healthy = False
+                if active_runs[run_id].get("status") == StatusEnum.STOPPED:
+                    return
             active_runs[run_id]["is_healthy"] = any_healthy
             live = {s.role: s for s, ok in reversed(svc_health) if ok}
             if any_healthy and "backend" in live and "frontend" in live:  # Fix #603
