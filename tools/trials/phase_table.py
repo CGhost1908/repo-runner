@@ -574,6 +574,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#784", "970f4bc", ["euanwm/OpenWeightlifting"]),    # kapsayicida sessiz suren Go derlemesi beklemeyi uzatir
     ("#785", "eb3562b", ["kromatv/kroma"]),               # Dockerfile'daki agir Rust release profili gecici kopyada hafifletilir
     ("#790", "3eef837", ["Koimsurai/sora-to-ki"]),        # arka uc kosarken depo kokundeki web arayuzu de acilir
+    ("#791", "44af575", ["safe-global/safe-client-gateway"]),  # node imajinda yarn yoksa corepack ile kurulur; yarida kalan yan servis indirmesi yinelenir
+    ("#792", "f229c8f", ["liberusoftware/project-real-estate-laravel-php-filament"]),  # PHP kapsayicisinin hazirligi surerken kosu kesilmez
 ]
 
 
