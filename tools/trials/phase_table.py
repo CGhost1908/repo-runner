@@ -627,8 +627,9 @@ RULES: list[tuple[str, str, list[str]]] = [
 
     # Madde 10bv: #814 (yonetici) commit govdesinin "Neden" satirindan
     ("#814", "7a4d7de", ["mateaix/mateclaw"]),            # Docker deposundan kaybolan katman (content digest not found) kalici sayilmaz, yeniden indirilir
-    # Madde 10bv: #815 (bu is) docker_pull_retry
-    ("#815", "3961d92", ["cezarykluczynski/stapi"]),      # Docker deposunun kaybettigi katman (failed commit on ref layer-sha256) uygulama imaji indirilirken de bir kez yeniden denenir
+    # Madde 10bv: #815 ve #816 (yonetici) commit govdelerinden; docker_pull_retry kaybolan katman kurali ilk kez 3961d92 (bu is, ayni numarayla etiketlendi)
+    ("#815", "2de7d92", ["cezarykluczynski/stapi", "shipkeepdev/shipkeep"]),  # imaj temizligi yan denemenin indirmesini bozmaz (failed commit on ref / No such image)
+    ("#816", "56394b5", ["cezarykluczynski/stapi"]),      # indirilirken kaybolan katman (failed commit on ref layer-sha256) bir kez yeniden indirilir; 3961d92 ile ayni kural
 ]
 
 
