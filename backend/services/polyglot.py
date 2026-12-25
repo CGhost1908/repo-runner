@@ -2049,6 +2049,8 @@ def _laravel_prepare(repo_dir: Path) -> list[str]:
         # Fix #297: the step exists only because the key is empty in the file read above, so no runtime grep guard
         # (trial 913c86b: statamic/reviactyl kept `APP_KEY=` and MissingAppKeyException, no "key set" line in any log).
         steps.append("(php artisan key:generate --force || echo 'UYARI: key:generate basarisiz, sunucu yine de baslatiliyor')")
+        # Fix #615: composer betigi `config:cache` kosmussa onbellekte bos APP_KEY kalir ve .env okunmaz (eusonlito/GPS-Tracker)
+        steps.append("(php artisan config:clear || echo 'UYARI: config:clear basarisiz, sunucu yine de baslatiliyor')")
     from backend.services import laravel_db_sidecar
     server_db = _LARAVEL_SERVER_DB.search(text) or laravel_db_sidecar.implicit_driver(repo_dir)  # Fix #493
     if server_db and sidecars.infra_services(repo_dir):
