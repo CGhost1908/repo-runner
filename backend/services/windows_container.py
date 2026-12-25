@@ -87,6 +87,27 @@ def _python_build_tool(text: str) -> str:
 _C_HEADER = re.compile(r"fatal error C1083: Cannot open include file: '([^']+\.h(?:pp|xx)?)'", re.IGNORECASE)
 _WHEEL_FAILED = re.compile(r"Failed building wheel for|failed-wheel-build-for-install|Failed to build ", re.IGNORECASE)
 _DEB_NAME = re.compile(r"[a-z0-9][a-z0-9+.\-]{0,63}")
+# Fix #778 (django-bolt/django-bolt 380951c.log): pip, kaynaktan derledigi Rust/C eklentisinde Windows'un derleyici
+# takimini bulamaz (NASM, link.exe, MSVC Build Tools); Linux imajinda gcc zaten vardir. Rust'a ihtiyac depodan okunur.
+_NATIVE_TOOLCHAIN = re.compile(
+    r"NASM command not found|linker `link\.exe` not found|Microsoft Visual C\+\+ [\d.]+ or greater is required|"
+    r"Unable to find vcvarsall\.bat", re.IGNORECASE)
+_RUST_BACKENDS = re.compile(r"maturin|setuptools[-_]rust", re.IGNORECASE)
+RUSTUP = ("{ curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal && . $HOME/.cargo/env; } || "
+          "echo 'UYARI: rust kurulamadi, devam ediliyor'")
+
+
+def _needs_rust(pkg_dir: Path) -> bool:
+    """Paket kokunde Cargo.toml var ya da pyproject.toml derleme arka ucu olarak maturin/setuptools-rust istiyor."""
+    try:
+        if (pkg_dir / "Cargo.toml").is_file():
+            return True
+        pyproject = pkg_dir / "pyproject.toml"
+        return pyproject.is_file() and bool(_RUST_BACKENDS.search(pyproject.read_text(encoding="utf-8", errors="ignore")))
+    except OSError:
+        return False
+
+
 # Fix #460: bu ailelerde paket ve surum deponun kendi Linux bildiriminden (packages.txt, Dockerfile) okunur.
 LINUX_PYTHON_FAMILIES = ("posix_module", "geo_library", "linux_strftime")
 PACKAGES_FILE = "packages.txt"
@@ -180,6 +201,8 @@ def windows_signature(lines) -> Signature | None:
         return Signature("python_build_tool", "#229", tool)
     if _C_HEADER.search(text) and _WHEEL_FAILED.search(text):
         return Signature("system_header", "#341")
+    if _NATIVE_TOOLCHAIN.search(text) and _WHEEL_FAILED.search(text):
+        return Signature("native_toolchain", "#778")
     if _POSIX_MODULE.search(text):
         return Signature("posix_module", "#460")
     if _GEO_LIBRARY.search(text):
@@ -249,12 +272,17 @@ def _python_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
     Fix #341 (`system_header`): paketler deponun packages.txt'sinden, imaj requires-python'a uyan surumden."""
     from backend.services import node_pm, polyglot
     wd = node_pm._container_workdir(svc.get("working_dir"))
-    image, extra = "python:3", ()
+    image, extra, rust = "python:3", (), False
     if sig.family == "system_header":
         extra = tuple(_apt_packages_file(repo_dir, wd or ""))
         if not extra:
             return None  # packages.txt yok: hangi Debian paketinin gerektigi tahmin edilmez
         image = _python_image(repo_dir / wd if wd else repo_dir)
+    elif sig.family == "native_toolchain":  # Fix #778
+        from backend.services import dockerfile_facts
+        extra = tuple(dict.fromkeys([*_apt_packages_file(repo_dir, wd or ""), *dockerfile_facts.apt_packages(repo_dir, wd or "")]))
+        image = _linux_python_image(repo_dir, wd or "")
+        rust = _needs_rust(repo_dir / wd if wd else repo_dir)
     elif sig.family in LINUX_PYTHON_FAMILIES:
         from backend.services import dockerfile_facts
         geo = GEO_PACKAGES if sig.family == "geo_library" else ()
@@ -273,7 +301,7 @@ def _python_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
         install = f"{install} && {pkg_resources_dep.container_step()}"  # Fix #666
     cmd = polyglot._containerize(repo_dir, svc["port"], image, f"{cd}{install}" if install else None,
                                  f"{cd}{run}" if not install else run, app_port=svc["port"],
-                                 pre=_apt_prefix(sig.tool, extra).rstrip("; "))
+                                 pre="; ".join(p for p in (_apt_prefix(sig.tool, extra).rstrip("; "), RUSTUP if rust else "") if p))
     return {**svc, "framework": f"{svc.get('framework', 'python')}_docker", "install_command": None, "run_command": cmd}
 
 
@@ -283,7 +311,7 @@ def container_service(svc: dict, repo_dir: Path, sig: Signature, lines=()) -> di
         return None
     if _first(svc.get("run_command")) == "docker" or _first(svc.get("install_command")) == "docker":
         return None
-    if sig.family in ("python_build_tool", "system_header", *LINUX_PYTHON_FAMILIES):
+    if sig.family in ("python_build_tool", "system_header", "native_toolchain", *LINUX_PYTHON_FAMILIES):
         return _python_container(svc, repo_dir, sig) if _is_python_service(svc) else None
     if _is_node_service(svc):
         return _node_container(svc, repo_dir, sig, lines)

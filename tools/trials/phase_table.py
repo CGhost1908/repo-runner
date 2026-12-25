@@ -554,6 +554,12 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#762", "53a6edc", ["AsterCommunity/AsterYggdrasil", "qarax/qarax", "intelligentwolf/WolfStack"]),  # cargo target/ adli birimde
     ("#764", "555d809", ["pretalx/pretalx"]),             # Java/.NET/ara npm ciktilari adli birimde (#763 ayni commit)
     ("#765", "c1b4fb2", ["exa-studio/ApiVault"]),         # Python 3.12+ ortaminda calismayan eski six yukseltilir
+    # Madde 10bo: master'a inen #766-#771 ve bu isin #778'i (RULES disi kalmasin); repolar commit govdelerinin "Neden" satirindan
+    ("#766", "1ddd2b5", ["exa-studio/ApiVault", "Abolfazlrwm/docubot", "code4romania/redirectioneaza", "kanishka-linux/reminiscence", "openstax/openstax-cms", "shipkeepdev/shipkeep"]),  # cokmus yeniden yukleyici surec bitmis sayilir
+    ("#769", "20fb04f", ["TruePPM/trueppm"]),             # goc ciktisi akar, ilerledikce suresi uzar
+    ("#770", "735c837", ["ardinbig/storm-api"]),          # uygulamanin calistirmadigi sqlx gocleri yan serviste tamamlanir
+    ("#771", "c4f9936", ["RetroAchievements/RAWeb"]),     # Laravel arayuzu sunucudan once ayni kapsayicida derlenir
+    ("#778", "658a627", ["dj-bolt/django-bolt"]),         # pip derlemesi Windows arac takimini bulamazsa Linux imajinda (Rust icin rustup)
 ]
 
 
