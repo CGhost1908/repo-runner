@@ -269,6 +269,8 @@ def _python_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
     if _first(install) == "uv":  # Fix #594: resmi Python imajinda uv yok; yalniz konteynere kurulur
         install = f"pip install -q uv && {install}"
     install = distro_requirements.container_install(install, repo_dir / (wd or ""))  # Fix #661
+    from backend.services import pkg_resources_dep
+    install = pkg_resources_dep.container_install(install, svc.get("install_command"), repo_dir / (wd or ""))  # Fix #674
     cmd = polyglot._containerize(repo_dir, svc["port"], image, f"{cd}{install}" if install else None,
                                  f"{cd}{run}" if not install else run, app_port=svc["port"],
                                  pre=_apt_prefix(sig.tool, extra).rstrip("; "))
