@@ -614,6 +614,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#805", "1b59dbb", ["andfanilo/streamlit-echarts"]),  # asset_dir bildiren ama derlenmemis bilesen arayuzu uygulamadan once derlenir
     ("#806", "4310a12", ["benjamin-awd/StatementSensei"]),  # baslatici betik yerine acilan uygulama calistirilir (Streamlit CLI cift cagrisi)
     ("#807", "57fb60d", ["andfanilo/streamlit-echarts"]),  # npm ERESOLVE yeniden denemesi npm ci'yi de kapsar
+    # Madde 10bu: #808 (yonetici) 10bt'den sonra indi; repo commit govdesinin "Neden" satirindan
+    ("#808", "bd3f2e5", ["cezarykluczynski/stapi"]),      # Spring Boot uygulamasi alt projedeyse o proje calistirilir ('Task run not found')
 ]
 
 
