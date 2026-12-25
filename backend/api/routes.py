@@ -1519,7 +1519,7 @@ async def _attach_frontend(run_id: str, request: RunRequest, target_dir: Path, s
         return False
     opened = await companion_frontend.attach(
         active_runs[run_id], target_dir, svc_work_dir, request.port, request.approved_risky,
-        companion_frontend.Tools(detector.analyze, install, launch, wait, stopped, log))
+        companion_frontend.Tools(detector.analyze, install, launch, wait, stopped, log, detector.analyze_root_package))
     if not opened:
         opened = await _build_spa_in_project(run_id, request, target_dir, log, stopped)  # Fix #560
     if not opened and (page := await documented_entry.open_path(target_dir, request.port)):  # Fix #558
