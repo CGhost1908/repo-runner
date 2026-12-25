@@ -605,6 +605,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#789", "a5a1be1", ["kromatv/kroma"]),               # kok durumu tarayici basligiyla sorulur (yalniz root_status olcumu, basari karari degil)
     ("#796", "04feaa6", ["terrakube-io/terrakube"]),      # ${revision} surumlu cok modullu projede POM'lar kurulurken duzlestirilir (yonetici)
     ("#800", "1190620", ["openstax/openstax-cms"]),       # Django ilk pencereden sonra acilirsa gec 5xx'te yan servis veritabaninda bir kez migrate
+    # Madde 10bt: #802 (yonetici, 10bs sonrasi) ve bu isin #803'u
+    ("#802", "c7f16a3", ["hononeko/miru"]),               # Gradle derlemesi `-x check`: testsiz kosuda koverVerify %0 kapsamla derlemeyi dusurmez
+    ("#803", "5e2dbac", ["DFE-Digital/early-years-foundation-recovery"]),  # kok 3xx yerel yonlendirmesi 5xx'e variyorsa basari yazilmaz (yanlis basari)
 ]
 
 
