@@ -518,6 +518,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#673", "e6aa02f", ["Monamoxie/metton-app"]),       # Madde 10bi: X_PORT yayimlanan ana makine portu
     ("#674", "2fb99eb", ["exa-studio/ApiVault"]),         # #666 ile değişti (paket adı listesi yerine kurulu dosyaya bakılır)
     ("#666", "1a5a21e", ["exa-studio/ApiVault"]),         # kapsayicida eksik pkg_resources: kurulu paket istiyorsa setuptools<81
+    # Madde 10bk: ajan/python kurallari; #675 yerine #616 (leftovers.md, yonetici notu 12-25 07:58)
+    ("#615", "01f09a8", ["eusonlito/GPS-Tracker"]),       # key:generate sonrasi config:clear
+    ("#616", "54f9008", ["RetroAchievements/RAWeb"]),     # etkin Redis istemcisi phpredis ise eklenti kurulur
+    ("#617", "a2d299f", ["vulnwatch/sentinel"]),          # alt klasor .env tahmini kok compose'u gizlemez
+    ("#618", "120086b", ["bitmakerla/estela"]),           # bos ALLOWED_HOSTS degiskenine yerel adres
 ]
 
 
