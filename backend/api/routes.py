@@ -520,6 +520,20 @@ async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, targ
         log(f"[WARNING] şema göçü başarısız (çıkış {code}); sunucu yine de başlatılıyor.")
 
 
+async def _ef_step(run_key: str, raw_cmd: Optional[str], target_dir: Path, extra_env: dict[str, str], approved_risky,
+                   log: Callable[[str], None]) -> None:
+    """Fix #780: commit'li EF Core gocleri, uygulama uygulamiyorsa sunucudan once bir kez. Kosullar dotnet_ef modulunde."""
+    if not re.match(r"\s*dotnet\s+run\b", raw_cmd or ""):
+        return
+    from backend.services import dotnet_ef
+    pod = sidecars.pod_name(target_dir)
+    owned = pod in getattr(process_runner, "_containers", {}).get(run_key, [])
+    published = await asyncio.to_thread(sidecars.pod_host_ports, pod) if owned else {}
+    steps = await asyncio.to_thread(dotnet_ef.plan, raw_cmd, target_dir, extra_env, published)
+    if steps and not command_risk.gate([s.label for s in steps], approved_risky):
+        await asyncio.to_thread(dotnet_ef.apply, steps, target_dir, extra_env, log)
+
+
 async def _start_sidecars_if_needed(
     cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None], companions: bool = True,
     explicit_env: Optional[dict] = None, retry_run: Optional[dict] = None,
@@ -1005,13 +1019,16 @@ async def _boxed_django_target(run_id: str, target_dir: Path, svc_work_dir: Path
     if not container or not manage:
         return None, False
     shell = ["docker", "exec", container, "sh", "-c"]
-    try:
-        probe = await asyncio.to_thread(
-            subprocess.run, [*shell, f"{manage} shell -c {shlex.quote(retry.TARGET_PROBE)}"], capture_output=True, text=True,
-            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        return None, False
-    target = retry.parse_target(probe.stdout or "")
+    target = None
+    for script in (f"{manage} shell -c {shlex.quote(retry.TARGET_PROBE)}", retry.settings_probe(manage)):  # Fix #781
+        try:
+            probe = await asyncio.to_thread(subprocess.run, [*shell, script], capture_output=True, text=True, encoding="utf-8",
+                                            errors="replace", stdin=subprocess.DEVNULL, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            return None, False
+        target = retry.parse_target(probe.stdout or "")
+        if target is not None:
+            break
     if target is None:
         return None, False
     names: list[str] = []
@@ -1036,7 +1053,14 @@ async def _try_django_container_migrate(run_id: str, request: RunRequest, target
     if command_risk.gate([cmd], request.approved_risky):
         run.pop(django_migrate_retry.RETRY_KEY, None)
         return False
+    # Fix #781: sorgu saniyeler surer; izleyen taraf isareti gorup /stop cagiriyordu (#480 ile ayni neden)
+    error = run.pop("app_error", None)
     inside, own = await _boxed_django_target(run_id, target_dir, svc_work_dir, stack_info.run_command)
+    stopped = run.get("status") == StatusEnum.STOPPED
+    if error and (stopped or inside and not own):
+        run["app_error"] = error
+    if stopped:  # sorgu sirasinda durdurulan kosu bastan kurulmaz
+        return False
     if inside and not own:
         log("[WARNING] Veritabanı şeması yok ama veritabanının bu koşuya ait olduğu doğrulanamadı; göç çalıştırılmadı (Fix #687).")
         return False
@@ -1045,7 +1069,6 @@ async def _try_django_container_migrate(run_id: str, request: RunRequest, target
             run_id, request, target_dir, svc_work_dir, stack_info, log, inside, {}, django_migrate_retry.EXEC_MIGRATE_S,
             "[RETRY] Kapsayıcıdaki Django'nun veritabanı şeması yok (Fix #609/#687): `migrate --noinput` aynı kapsayıcının "
             "içinde bir kez çalıştırılıyor; kurulum yinelenmiyor.")
-    run.pop("app_error", None)  # Fix #480
     log("[RETRY] Kapsayıcıdaki Django'nun veritabanı şeması yok (Fix #609): aynı komut, önce `migrate --noinput` ile bir kez yeniden deneniyor.")
     await asyncio.to_thread(process_runner.stop, run_id)
     retry_req = request.model_copy(deep=True)
@@ -1198,6 +1221,28 @@ async def _try_ruby_ffi_retry(run_id: str, request: RunRequest, target_dir: Path
     return True
 
 
+async def _try_missing_command_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                     stack_info, log) -> bool:
+    """Fix #782: kapsayicida olmayan harici komut (f3d) acilisi dusurduyse ayni adli Debian paketi kurulup bir kez yeniden denenir."""
+    from backend.services import missing_command
+    run = active_runs[run_id]
+    svc = {"run_command": stack_info.run_command}
+    plan = await asyncio.to_thread(missing_command.plan_retry, run, run.get("logs", []), svc)
+    if plan is None or run.get("status") == StatusEnum.STOPPED or command_risk.gate([plan[0]["run_command"]], request.approved_risky):
+        return False
+    out, name = plan
+    source = await asyncio.to_thread(missing_command.repo_evidence, target_dir, name) or "apt paket içeriği"
+    log(f"[RETRY] `{name}` komutu kapsayıcıda yok (Fix #782, kanıt: {source}): Debian paketi kurulup aynı komut bir kez yeniden deneniyor.")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({stack_info.framework})",
+                                        framework=_running_framework(request, stack_info), working_dir=".", install_command=None,
+                                        run_command=out["run_command"], port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 async def _try_repo_env_file_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                  stack_info, log) -> bool:
     """Fix #441: uygulama eksik ortam degiskeni bildirip cikti; degeri repodaki env dosyasinda/compose'ta varsa o
@@ -1305,6 +1350,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_log_dir_retry,  # Fix #254
         _try_prepare_step_retry,  # Fix #577: uygulamanin istedigi kendi alt komutu
         _try_ruby_ffi_retry,  # Fix #255
+        _try_missing_command_retry,  # Fix #782
         _try_next_nudge_retry,  # Fix #256
         _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
     )
@@ -1661,6 +1707,17 @@ def _backend_down_behind_frontend(outcomes: list[tuple[str, bool]]) -> bool:
     backends = [ok for role, ok in outcomes if role == "backend"]
     has_frontend = any(role == "frontend" for role, _ in outcomes)
     return has_frontend and bool(backends) and not any(backends)
+
+
+async def _broken_page(outcomes: list[tuple], log: Callable[[str], None]) -> bool:
+    """Fix #779: (servis, saglikli, surec anahtari); arka uc olmayan bir servisin koku kalici 5xx ise True."""
+    from backend.services import root_verdict
+    last = getattr(process_runner, "last_status", None)  # sahte calistiricilarda olmayabilir
+    for svc, status in root_verdict.suspects(outcomes, last) if last else []:
+        if code := await asyncio.to_thread(root_verdict.lasting_error, svc.port, status):
+            log(root_verdict.error_line(svc.port, code))
+            return True
+    return False
 
 
 def _extra_ports(services) -> list[int]:
@@ -2091,6 +2148,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                                                       stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
                     await _schema_step(pod.owner or proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
                                        request.approved_risky, log, server_cmd=cmd)
+                    await _ef_step(pod.owner or proc_key, svc.run_command, target_dir, svc_extra_env,
+                                   request.approved_risky, log)
 
                 launched_time[svc.id] = time.monotonic()
                 proc = process_runner.start(
@@ -2109,6 +2168,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             any_healthy = False
             all_healthy = True
             svc_health: list[tuple] = []
+            page_health: list[tuple] = []  # Fix #779
             for idx, (svc, proc, proc_key) in enumerate(spawned_procs):
                 hc_timeout = max(_health_timeout(svc.framework), _health_timeout(stack_info.framework))
                 h, live_port = await _health_with_port_discovery(svc.port, proc_key, hc_timeout, log)
@@ -2126,9 +2186,11 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                         server_error = getattr(process_runner, "server_error", None)
                         failing = proc.poll() is None and server_error and server_error(proc_key)
                         if failing and str(svc.run_command or "").startswith("docker run "):  # Fix #609
+                            error = active_runs[run_id].pop("app_error", None)  # Fix #781
                             moved = await _service_rule_retry(_try_django_container_migrate, run_id, request, target_dir,
                                                               svc_dir, svc, state, own, stack_info, log)
                             if moved is None:
+                                active_runs[run_id]["app_error"] = error or "http_500"
                                 break
                         elif failing:
                             if not await _service_migrate(run_id, proc_key, request, target_dir, svc_dir, svc, state, own,
@@ -2177,6 +2239,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                         service_retry.own_lines(active_runs[run_id]["logs"][launched_at[svc.id]:], prefix, with_sidecars=False),
                         stack_info.entrypoint, log)
                 svc_health.append((svc, h))
+                page_health.append((svc, h, proc_key))
                 if h:
                     svc.port = live_port
                     any_healthy = True
@@ -2193,6 +2256,10 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 any_healthy = False
                 log("[ERROR] Backend service exited or never listened; a frontend dev server answering alone is not "
                     "a success. / Arka uç çıktı ya da hiç dinlemedi; yalnız ön yüzün yanıtı başarı sayılmaz.")
+            if any_healthy and await _broken_page(page_health, log):  # Fix #779
+                any_healthy = False
+                if active_runs[run_id].get("status") == StatusEnum.STOPPED:
+                    return
             active_runs[run_id]["is_healthy"] = any_healthy
             live = {s.role: s for s, ok in reversed(svc_health) if ok}
             if any_healthy and "backend" in live and "frontend" in live:  # Fix #603
@@ -2351,6 +2418,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                                           stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
         await _schema_step(run_id, stack_info.run_command, svc_work_dir, target_dir, stack_info.entrypoint, svc_extra_env,
                            request.approved_risky, log, server_cmd=cmd)
+        await _ef_step(run_id, stack_info.run_command, target_dir, svc_extra_env, request.approved_risky, log)
         proc = process_runner.start(
             run_id,
             cmd,
