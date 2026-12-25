@@ -10,6 +10,11 @@ container: unexpected EOF"`, cikis 125) uygulama hata vermemistir; motor yeniden
 denenir. Kanit (liberusoftware/project-real-estate-laravel-php-filament, 4dde2e7.log:1567-1568): composer indirirken
 motor koptu, kayit 120 sn'de `fail`; ayni satir iloveitaly/python-starter-template d90aca7.log:1352 icinde de var. Kimlik/kota/`not found` gibi kalici
 hatalar yine yeniden denenmez; imza yoksa davranis birebir ayni.
+
+Fix #815: Docker'in kendi icerik deposu inen katmani kaydederken kaybederse (`docker: failed commit on ref
+"layer-sha256:...": commit failed: rename .../ingest/.../data .../blobs/sha256/...: no such file or directory`) uygulama
+hic baslamamistir (cikis 127, 54,8 sn); ayni imaj yeniden denemede iner. Kanit (cezarykluczynski/stapi, 22c0bd1.log:32):
+`eclipse-temurin:25-jdk` indirilirken; ayni aileden #814 (mateclaw, `content digest ...: not found`, yan servis imaji).
 """
 import re
 from typing import Optional
@@ -23,6 +28,7 @@ _TRANSIENT = re.compile(r"context deadline exceeded|TLS handshake timeout|i/o ti
 _ENGINE_LOST = re.compile(r"error waiting for container: unexpected EOF"
                           # Fix #614: motor yeniden acilirken yan servis pod'u da kaybolur (manyfold3d/manyfold 4dde2e7.log:967)
                           r"|joining network namespace of container: No such container: rr_pod_")
+_STORE_LOST = re.compile(r'failed commit on ref "layer-sha256:[0-9a-f]{64}": commit failed: rename .+: no such file or directory')
 _PERMANENT = re.compile(r"toomanyrequests|\b40[134]\b|unauthorized|not found|denied", re.IGNORECASE)
 
 
@@ -30,7 +36,7 @@ def has_signature(lines) -> bool:
     tail = [str(x) for x in list(lines)[-TAIL_LINES:]]
     # imzali URL (Signature=...) rastgele metin tasir; kalici hata sozcukleri yalniz URL disinda aranir
     return any((_PULL.search(x) and _TRANSIENT.search(x) and not _PERMANENT.search(re.sub(r"https?://\S+", "", x)))
-               or _ENGINE_LOST.search(x) for x in tail)
+               or _ENGINE_LOST.search(x) or _STORE_LOST.search(x) for x in tail)
 
 
 def plan_retry(run: dict, lines, svc: dict) -> Optional[dict]:
