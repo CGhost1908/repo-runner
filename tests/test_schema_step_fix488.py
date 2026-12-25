@@ -68,7 +68,7 @@ def _step(monkeypatch, repo, port_output, rc=0):
     calls, logs = [], []
     monkeypatch.setattr(sidecars, "_docker", lambda args, timeout=0: SimpleNamespace(returncode=0, stdout=port_output, stderr=""))
     monkeypatch.setattr(routes.process_runner, "_containers", {"r488": [sidecars.pod_name(repo)]})
-    monkeypatch.setattr(routes.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)) or SimpleNamespace(returncode=rc, stdout="Running upgrade", stderr=""))
+    monkeypatch.setattr(routes.step_stream, "run", lambda cmd, **kw: calls.append((cmd, kw)) or rc)
     asyncio.run(routes._schema_step("r488", UVICORN, repo / "backend", repo, None, {}, None, logs.append))
     return calls, logs
 
@@ -88,7 +88,7 @@ def test_step_is_skipped_when_the_pod_does_not_publish_the_port(monkeypatch, sen
 def test_step_is_skipped_without_a_pod(monkeypatch, sentinel):
     monkeypatch.setattr(sidecars, "pod_name", lambda d: "other")
     calls = []
-    monkeypatch.setattr(routes.subprocess, "run", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(routes.step_stream, "run", lambda *a, **k: calls.append(a))
     monkeypatch.setattr(routes.process_runner, "_containers", {})
     asyncio.run(routes._schema_step("r488", UVICORN, sentinel / "backend", sentinel, None, {}, None, lambda m: None))
     assert calls == []

@@ -40,6 +40,7 @@ def _fixture(monkeypatch, tmp_path, *, sidecar, returncode=0, healthy=True, run_
         return healthy, port
 
     monkeypatch.setattr(routes.subprocess, "run", fake_run)
+    monkeypatch.setattr(routes.step_stream, "run", lambda cmd, **kw: fake_run(cmd, **kw).returncode)  # Fix #769
     monkeypatch.setattr(routes, "_execute_pipeline", fake_pipeline)
     monkeypatch.setattr(routes, "_health_with_port_discovery", fake_health)
     monkeypatch.setattr(routes.process_runner, "stop", lambda rid: calls.__setitem__("stopped", calls["stopped"] + 1))
@@ -97,7 +98,7 @@ def test_migrate_oserror_restores_error(monkeypatch, tmp_path):
     def boom(cmd, **kw):
         raise OSError("yok")
     ok, calls, logs, run = _fixture(monkeypatch, tmp_path, sidecar=True)
-    monkeypatch.setattr(routes.subprocess, "run", boom)
+    monkeypatch.setattr(routes.step_stream, "run", boom)
     run["app_error"] = None
     run.pop("django_migrate_retry", None)
     stack = SimpleNamespace(run_command=RUN, entrypoint="manage.py", framework="django", install_command=None,

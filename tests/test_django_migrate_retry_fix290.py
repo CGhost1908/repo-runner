@@ -41,6 +41,7 @@ def _fixture(monkeypatch, tmp_path, returncode):
         assert req.services[0].run_command == RUN and req.services[0].install_command is None
 
     monkeypatch.setattr(routes.subprocess, "run", fake_run)
+    monkeypatch.setattr(routes.step_stream, "run", lambda cmd, **kw: fake_run(cmd, **kw).returncode)  # Fix #769
     monkeypatch.setattr(routes, "_execute_pipeline", fake_pipeline)
     monkeypatch.setattr(routes.process_runner, "stop", lambda rid: calls.__setitem__("stopped", calls["stopped"] + 1))
     monkeypatch.setattr(routes.command_risk, "gate", lambda cmds, approved: None)

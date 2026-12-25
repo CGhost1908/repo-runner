@@ -10,7 +10,7 @@ import re
 import subprocess
 
 TOP_TIMEOUT_S = 10.0
-_SHELL = re.compile(r"^(?:\S*/)?(?:sh|bash|ash|dash|tini|docker-init|dumb-init)(?:\s|$)")
+_SHELL = re.compile(r"^(?:timeout \d+ )?(?:\S*/)?(?:sh|bash|ash|dash|tini|docker-init|dumb-init)(?:\s|$)")
 _RUNTIME = r"^(?:\S*/)?(?:(?:node|nodejs|bun|python[\d.]*|ruby[\d.]*|php[\d.]*)(?:\s+-\S+)*\s+)?"
 _TOOL = re.compile(
     _RUNTIME + r"(?:\S*/)?(?:"

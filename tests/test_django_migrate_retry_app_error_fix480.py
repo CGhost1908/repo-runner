@@ -25,6 +25,7 @@ def _retry(monkeypatch, tmp_path, returncode):
         seen["pipeline"] = True
 
     monkeypatch.setattr(routes.subprocess, "run", fake_migrate)
+    monkeypatch.setattr(routes.step_stream, "run", lambda cmd, **kw: fake_migrate(cmd, **kw).returncode)  # Fix #769
     monkeypatch.setattr(routes, "_execute_pipeline", fake_pipeline)
     monkeypatch.setattr(routes.process_runner, "stop", lambda rid: None)
     req = RunRequest(repo_url="https://example.invalid/x.git", port=8308)

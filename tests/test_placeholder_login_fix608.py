@@ -73,7 +73,7 @@ def test_schema_step_logs_in_with_the_same_account(repo, monkeypatch):
     (repo / "docker" / "backend-entrypoint.sh").write_text("alembic upgrade head\n", encoding="utf-8")
     monkeypatch.setattr(routes, "process_runner", SimpleNamespace(_containers={"r": [sidecars.pod_name(repo)]}))
     monkeypatch.setattr(sidecars, "pod_host_ports", lambda pod: {3306: 13306})
-    monkeypatch.setattr(routes.subprocess, "run", lambda cmd, **k: seen.update(k["env"]) or SimpleNamespace(returncode=0, stdout="", stderr=""))
+    monkeypatch.setattr(routes.step_stream, "run", lambda cmd, **k: seen.update(k["env"]) or 0)
     asyncio.run(routes._schema_step("r", "uvicorn app.main:app", app, repo, None, {}, None, lambda m: None,
                                     server_cmd=[f"DATABASE_URL={REAL}", "uvicorn", "app.main:app"]))
     assert seen["DATABASE_URL"] == REAL
