@@ -19,14 +19,17 @@ def host(monkeypatch):
     return setup
 
 
+LEAN = {"CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_INCREMENTAL": "0"}  # Fix #776
+
+
 def test_only_windows_without_nasm(host):
     host()
-    assert native_tools.build_env({"A": "1"}) == {KEY: "1", "A": "1"}
-    assert native_tools.build_env({KEY: "0"}) == {KEY: "0"}
+    assert native_tools.build_env({"A": "1"}) == {**LEAN, KEY: "1", "A": "1"}
+    assert native_tools.build_env({KEY: "0"}) == {**LEAN, KEY: "0"}
     host(nasm="C:/nasm/nasm.exe")
-    assert native_tools.build_env({}) == {}
+    assert native_tools.build_env({}) == LEAN
     host(name="posix")
-    assert native_tools.build_env({}) == {}
+    assert native_tools.build_env({}) == LEAN
 
 
 def test_install_and_start_both_receive_it(host, monkeypatch, tmp_path):

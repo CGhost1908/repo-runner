@@ -842,6 +842,8 @@ class EnvManager:
         env = os.environ.copy()
         env.setdefault("PYTHONUTF8", "1")  # Fix #591: kurulum/derleme betikleri ve setup.py dosyalari UTF-8 okunur
         env["PYTHONUNBUFFERED"] = "1"
+        # Fix #776: pip her dosyayi tek tek .pyc'ye cevirmesin; uygulama yalniz ice aktardiklarini ilk acilista derler
+        env.setdefault("PIP_COMPILE", "0")
         env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
         env["DOTNET_NOLOGO"] = "1"
         env["DOTNET_ROLL_FORWARD"] = "LatestMajor"
