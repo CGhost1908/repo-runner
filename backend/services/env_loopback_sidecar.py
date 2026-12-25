@@ -61,7 +61,7 @@ def _pg(env: dict[str, str]) -> Optional[dict]:
     first = None
     for key in _PG_KEYS:
         m = _URL.match(env.get(key, ""))
-        if m is None or m.group("scheme").lower() not in ("postgres", "postgresql"):
+        if m is None or m.group("scheme").lower().split("+")[0] not in ("postgres", "postgresql"):  # Fix #617: +asyncpg
             continue
         if (m.group("host") or "").lower() not in _LOCAL:
             return None  # uzak sunucu: insan girdisi, dokunma

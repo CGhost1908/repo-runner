@@ -536,7 +536,7 @@ async def _start_sidecars_if_needed(
     cmd = symlink_clone.rewrite(cmd, target_dir)  # Fix #539: git baglari Windows'ta duz dosya; sinyal yoksa cmd ayni
     others = others or []
     infra = pod.plan(target_dir, svc_dir, others) if pod is not None else (
-        sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir))
+        sidecars.infra_for(svc_dir, target_dir))
     if companions:  # Fix #496: the frontend's own backend; a multi-service run already starts it itself
         infra = infra + companion_sidecar.services(svc_dir, target_dir)
     infra = infra + compose_published_app.companions(cmd, target_dir, infra)  # Fix #651
@@ -1362,7 +1362,7 @@ def _with_retry_env(run: dict, cmd: list[str], extra_env: dict[str, str], svc_di
     """Yeniden deneme kurallarinin buldugu ortam degerleri (#441, #466) komuta/ortama eklenir; degerler gunluge yazilmaz."""
     from backend.services import missing_env_retry
     if run.get(missing_env_retry.ENV_KEY):
-        infra = sidecars.infra_services(svc_dir) or sidecars.infra_services(target_dir)
+        infra = sidecars.infra_for(svc_dir, target_dir)
         cmd, extra_env = missing_env_retry.apply(run, cmd, extra_env, infra, port)
     return named_env_retry.apply(cmd, extra_env, run.get(named_env_retry.ENV_KEY, {}))
 
