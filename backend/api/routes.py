@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, early_verdict, env_placeholders, go_copied_package, late_health, named_env_retry, placeholder_login, step_stream, port_adoption, service_links, service_retry, shared_pod
+from backend.services import build_progress, documented_config, early_verdict, env_placeholders, go_copied_package, late_health, named_env_retry, placeholder_login, sqlx_migrate, step_stream, port_adoption, service_links, service_retry, shared_pod
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -563,6 +563,7 @@ async def _start_sidecars_if_needed(
     if pod is not None:
         pod.started(run_key, names, app_ports)
     process_runner.track_containers(run_key, names)
+    await asyncio.to_thread(sqlx_migrate.apply, infra, names, svc_dir, target_dir, log)  # Fix #770
     if is_docker_app:
         return sidecars.join_pod(cmd, target_dir, infra)
     return await _with_native_sidecar_env(cmd, svc_dir, target_dir, log, explicit_env, infra, names)
@@ -572,6 +573,7 @@ async def _use_shared_pod(cmd: list[str], run_key: str, svc_dir: Path, target_di
                           explicit_env: Optional[dict], pod: shared_pod.SharedPod) -> list[str]:
     """Fix #607: pod baska servis icin kuruldu; bu servise yalniz adresleri verilir."""
     infra = shared_pod.visible_to(pod.infra, svc_dir)
+    await asyncio.to_thread(sqlx_migrate.apply, pod.infra, pod.names, svc_dir, target_dir, log)  # Fix #770
     if cmd and cmd[0] == "docker":
         if not pod.can_join(sidecars.published_ports(cmd)):
             log("[SIDECAR] bu servis kapsayıcıda çalışıyor ve portu pod'da yayımlı değil; yan servislere bağlanamaz (Fix #607)")

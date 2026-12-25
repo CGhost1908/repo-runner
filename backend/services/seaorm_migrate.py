@@ -31,14 +31,14 @@ def _is_crate(folder: Path) -> bool:
     return "sea-orm-migration" in _text(folder / "Cargo.toml") and "run_cli" in _text(folder / "src" / "main.rs")
 
 
-def _migrates_itself(repo_dir: Path, folder: Path) -> bool:
+def _migrates_itself(repo_dir: Path, folder: Path, pattern: re.Pattern = _SELF_MIGRATES) -> bool:
     for i, path in enumerate(repo_dir.rglob("*.rs")):
         if i >= MAX_SOURCES:
             return True  # tamami okunamadi: karar verilmez
         parts = path.relative_to(repo_dir).parts
         if folder in path.parents or any(p in REPO_SKIP_DIRS or p in ("target", "tests") for p in parts[:-1]):
             continue
-        if _SELF_MIGRATES.search(_text(path)):
+        if pattern.search(_text(path)):
             return True
     return False
 
