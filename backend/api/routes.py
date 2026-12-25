@@ -1318,6 +1318,13 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
     return False
 
 
+async def _retry_after_crash(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path, stack_info,
+                             log) -> bool:
+    """Fix #766: uygulama coktu, yalniz yeniden yukleyicisi yasiyor; surec durdurulur ve kosu cikmis gibi yeniden denenir."""
+    await asyncio.to_thread(process_runner.stop, run_id)
+    return await _retry_after_exit(run_id, request, target_dir, svc_work_dir, stack_info, log)
+
+
 async def _retry_while_alive(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path, stack_info,
                              log) -> bool:
     """Surec yasiyor ama port acilmadi: bu durumda da guvenle denenebilen kurallar, sirayla; ilk uyan calisir -> True."""
@@ -1595,7 +1602,10 @@ async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str]
     options = {} if idle_s is None else {"idle_s": idle_s}
     progress = build_progress.BuildProgress(lambda: list(run.get("logs") or []), port, **options)
     # Fix #574/#575; ek arayuzde gunluk arka ucundur, onun karari arayuzu bitirmez
-    settled = early_verdict.watcher(run) if idle_s is None and len(run.get("services") or []) <= 1 else None
+    settled = None
+    if idle_s is None:
+        single = len(run.get("services") or []) <= 1
+        settled = early_verdict.watcher(run) if single else early_verdict.service_watcher(run, port)  # Fix #766
     container = getattr(process_runner, "container_name", lambda key: None)(run_id)
 
     async def installing() -> bool:  # Fix #682
@@ -2106,6 +2116,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             for idx, (svc, proc, proc_key) in enumerate(spawned_procs):
                 hc_timeout = max(_health_timeout(svc.framework), _health_timeout(stack_info.framework))
                 h, live_port = await _health_with_port_discovery(svc.port, proc_key, hc_timeout, log)
+                crashed = False  # Fix #766: uygulama coktu, yeniden yukleyicisi yasiyor
                 for _ in range(service_retry.MAX_ROUNDS):
                     # baska port: uygulama degil, dev sunucusunun HMR ucu olabilir (yalniz #461 bakar)
                     if (h and live_port == svc.port) or active_runs[run_id].get("status") == StatusEnum.STOPPED:
@@ -2133,24 +2144,26 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                         if moved is None and proc.poll() == 0 and not late_health.ended_with_exception(own):  # Fix #592
                             break
                         moved = moved or await _service_rule_retry(
-                            _retry_while_alive if proc.poll() is None else _retry_after_exit,
+                            _retry_after_crash if crashed else _retry_while_alive if proc.poll() is None else _retry_after_exit,
                             run_id, request, target_dir, svc_dir, svc, state, own, stack_info, log)
                     if moved is None:
                         budget = (launched_time[svc.id] + max(hc_timeout, _health_timeout(svc.framework))
                                   + late_health.LATE_HEALTH_S - time.monotonic())
-                        if h or proc.poll() is not None or active_runs[run_id].get("app_error") or budget <= 0:
+                        if h or crashed or proc.poll() is not None or active_runs[run_id].get("app_error") or budget <= 0:
                             break
                         # Fix #606: surec yasiyor, port henuz acilmadi (model indirme, uzun kurulum)
                         outcome, live_port = await _service_late_watch(
                             run_id, proc_key, svc, proc, launched_at[svc.id], budget, log)
                         h = outcome == "healthy"
-                        if outcome in ("exited", "exited0"):
+                        crashed = outcome == "crashed"
+                        if crashed or outcome in ("exited", "exited0"):
                             continue  # gec dusus de ayni kural zincirinden gecer
                         break
                     # Fix #461: yalniz bu servisin sureci durur, otekiler calisir
                     active_runs[run_id].pop("app_error", None)  # durdurmadan once: izleyen taraf isareti gorunce kosuyu bitirir (#480)
                     await asyncio.to_thread(process_runner.stop, proc_key, False)
-                    svc = enabled_services[idx] = moved
+                    svc, crashed = moved, False
+                    enabled_services[idx] = moved
                     partners = set(pod.partners) if pod.owner == proc_key else set()
                     _, proc, proc_key = await _launch_service(idx, svc)
                     for later in range(idx + 1, len(spawned_procs)):  # Fix #607: pod yenilendi, ortaklar yeni adresle baslar
@@ -2435,7 +2448,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 # Fix #408: uzun derleme zinciri ilk beklemeden sonra da dusebilir; yeniden denemeler burada da gecerli
                 failed = outcome == "exited" or (  # Fix #592: hata verip 0 koduyla kapanan sunucu (hypercorn)
                     outcome == "exited0" and late_health.ended_with_exception(active_runs[run_id].get("logs")))
-                if failed and len(enabled_services) <= 1 and await _retry_after_exit(
+                rules = _retry_after_crash if outcome == "crashed" else _retry_after_exit if failed else None  # Fix #766
+                if rules and len(enabled_services) <= 1 and await rules(
                         run_id, request, target_dir, svc_work_dir, stack_info, log):
                     return
                 active_runs[run_id]["status"] = StatusEnum.FAILED

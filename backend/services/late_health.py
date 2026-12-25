@@ -10,7 +10,7 @@ import re
 from typing import Awaitable, Callable, Optional
 
 from backend.services import build_progress, port_adoption
-from backend.services.early_verdict import workers_keep_dying
+from backend.services.early_verdict import crashed_reloader, workers_keep_dying
 
 LATE_HEALTH_S = 300.0  # ilk kontrolden sonra ek izleme suresi
 CHECK_WINDOW_S = 10.0
@@ -33,6 +33,8 @@ def start(coro) -> None:
 
 def crash_line(logs: list) -> Optional[str]:
     """Son gunluk satirlarinda 'izleyici ayakta ama uygulama coktu' kalibi varsa o satir."""
+    if crashed := crashed_reloader(logs):  # Fix #766
+        return crashed
     for line in reversed([str(x) for x in logs[-_LOG_WINDOW:]]):
         if CRASH_WAITING.search(line):
             return line.strip()
