@@ -2508,9 +2508,16 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
 
             async def _late_watch() -> None:
                 # Fix #138: port acilinca basari, surec olunce/izleyici cokunce basarisizlik arka planda kaydedilir
+                async def _late_migrate() -> bool:  # Fix #800: yalniz yerel Django + Runner'in PostgreSQL yan servisi
+                    if len(enabled_services) > 1 or str(stack_info.run_command or "").startswith("docker run "):
+                        return False
+                    if await _live_sidecar_env(run_id) is None:
+                        return False
+                    return await _try_django_migrate_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)
+
                 outcome = await late_health.watch(
                     active_runs[run_id], run_id, proc, request.port, process_runner.check_health, log,
-                    on_healthy=lambda: None, on_failed=log, on_port=_adopt_port,
+                    on_healthy=lambda: None, on_failed=log, on_port=_adopt_port, on_server_error=_late_migrate,
                     discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, run_id),
                     serves_page=getattr(process_runner, "serves_page", None),
                     **late_health.answer_hooks(process_runner, run_id))

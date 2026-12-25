@@ -84,6 +84,7 @@ async def watch(
     serves_page: Optional[Callable[[int], Awaitable[bool]]] = None,
     answer: Optional[Callable[[int], Awaitable[bool]]] = None,
     last_status: Optional[Callable[[], Optional[int]]] = None,
+    on_server_error: Optional[Callable[[], Awaitable[bool]]] = None,
 ) -> str:
     """Sonuc: 'healthy' | 'crashed' | 'exited' | 'exited0' | 'timeout' | 'stopped'.
 
@@ -96,18 +97,21 @@ async def watch(
     STEP_S once yazilir ki deneme dongusu da kendi sinirini zamaninda uzatsin.
     Baska portun uygulama sayilma kosullari port_adoption modulunde (Fix #663).
     Fix #683: `check_health` her pencerede basamaklara bastan baslar ve pencere sonunda istegi keser; her istegi window_s'den
-    uzun suren sayfa hic kabul edilmiyordu. `answer` ayni anda TEK istegi kesmeden bekler; olcut aynidir."""
+    uzun suren sayfa hic kabul edilmiyordu. `answer` ayni anda TEK istegi kesmeden bekler; olcut aynidir.
+    Fix #800: `on_server_error` (istege bagli) port HTTP 5xx dondugunde bir kez cagrilir; True donerse onarim (yan servis
+    veritabaninda `migrate`) calismistir ve kosu saglikli isaretlendiyse 'healthy' doner. Verilmezse davranis ayni."""
     patient = asyncio.create_task(answer(port)) if answer is not None else None
     try:
         return await _watch(run, run_id, proc, port, check_health, log, on_healthy, on_failed, budget_s, window_s, clock,
-                            discover, on_port, serves_page, patient, last_status)
+                            discover, on_port, serves_page, patient, last_status, on_server_error)
     finally:
         if patient is not None:
             patient.cancel()
 
 
 async def _watch(run, run_id, proc, port, check_health, log, on_healthy, on_failed, budget_s, window_s, clock, discover,
-                 on_port, serves_page, patient: Optional[asyncio.Task], last_status) -> str:
+                 on_port, serves_page, patient: Optional[asyncio.Task], last_status,
+                 on_server_error=None) -> str:
     clock = clock or asyncio.get_running_loop().time
     started = clock()
     deadline = started + budget_s
@@ -115,6 +119,7 @@ async def _watch(run, run_id, proc, port, check_health, log, on_healthy, on_fail
     exit0_deadline: Optional[float] = None
     adoption = port_adoption.Adoption(port, lambda: run.get("logs") or [], serves_page, clock)  # Fix #663
     progress = build_progress.BuildProgress(lambda: port_adoption.clean_lines(run.get("logs"), port), port, clock)
+    repair_tried = False
     while clock() < deadline:
         status = run.get("status")
         if str(getattr(status, "value", status) or "").lower() in ("stopped", "failed"):
@@ -150,6 +155,10 @@ async def _watch(run, run_id, proc, port, check_health, log, on_healthy, on_fail
         if healthy or (answered and proc.poll() is None):
             on_healthy()
             return "healthy"
+        if on_server_error is not None and not repair_tried and last_status is not None and (last_status() or 0) >= 500:
+            repair_tried = True  # Fix #800: sunucu 40 sn'lik ilk pencereden sonra acildi; 5xx'e onarim yalniz burada denenir
+            if await on_server_error() and run.get("is_healthy"):
+                return "healthy"
         if discover is not None and code is None and clock() >= next_discover:
             next_discover = clock() + DISCOVER_EVERY_S
             for alt in adoption.ordered(await discover()):
