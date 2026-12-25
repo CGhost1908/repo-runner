@@ -36,6 +36,7 @@ READY_TIMEOUT_S = 90
 READY_FLOOR_S = 10
 POD_IMAGE = "alpine:3"
 DOCKER_SHORT_S = 30    # rm / exec / logs
+PULL_RETRY_WAIT_S = 3
 DOCKER_RUN_S = 600     # `docker run -d` may pull the image first
 DOCKER_BUILD_S = 900   # Fix #490: `docker build` of a repo-defined database image
 LOOPBACK = "127.0.0.1"  # pod ports are never published on 0.0.0.0 (Fix #48)
@@ -1289,7 +1290,6 @@ def _start_services(pod: str, started: list[tuple[dict, str]], log: Optional[Cal
         image = _built_image(name, svc["build"], log) if svc.get("build") else svc["image"]
         if image is None:  # Fix #496: a companion has no base image to fall back to
             continue
-        running.append((svc, name))
 
         def launch(img: str) -> subprocess.CompletedProcess:
             spec = ["--name", name, "--network", f"container:{pod}", *env_args, *entry, img, *svc["command"]]
@@ -1301,8 +1301,16 @@ def _start_services(pod: str, started: list[tuple[dict, str]], log: Optional[Cal
                 log(f"[SIDECAR] {svc['name']}: {image} aynadan indirilemedi; resmi Docker Hub imajı ({hub}) deneniyor (Fix #645).")
             _docker(["rm", "-f", name])
             res = launch(hub)
+        elif res.returncode != 0 and image_mirror.interrupted_pull(res.stderr):  # Fix #791
+            if log:
+                log(f"[SIDECAR] {svc['name']}: imaj indirmesi yarıda kaldı, bir kez daha deneniyor (Fix #791): {image_mirror.reason(res.stderr)}")
+            _docker(["rm", "-f", name])
+            time.sleep(PULL_RETRY_WAIT_S)
+            res = launch(image)
         if log:
-            log(f"[SIDECAR] {svc['name']} ({svc['image']}) " + ("started" if res.returncode == 0 else f"FAILED: {res.stderr.strip()[:200]}"))
+            log(f"[SIDECAR] {svc['name']} ({svc['image']}) " + ("started" if res.returncode == 0 else f"FAILED: {image_mirror.reason(res.stderr)}"))
+        if res.returncode == 0:  # Fix #791: baslamayan kapsayicinin portu beklenmez
+            running.append((svc, name))
 
     deadline = time.time() + READY_TIMEOUT_S
     for svc, name in running:

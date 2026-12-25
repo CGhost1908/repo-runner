@@ -491,6 +491,23 @@ def _pnpm_prep(major: int) -> str:
     return prep
 
 
+def _yarn_prep(pkg_dir: Path, repo_dir: Path, major: int) -> str:
+    """Fix #791: imajin yarn'i yoksa (safe-global/safe-client-gateway 658a627, node:26 -> `sh: 1: yarn: not found`) corepack kurar.
+
+    Eski imajlardaki yarn v1, depodaki yarn'i (`yarnPath`) kendisi calistirir; yarnPath yoksa `packageManager: yarn@2+`
+    olan depoda calismayi reddeder, o zaman da corepack gerekir."""
+    folders = [d for d in (pkg_dir, *pkg_dir.parents) if d == repo_dir or repo_dir in d.parents]
+    yarnrc = next((f.read_text(encoding="utf-8", errors="ignore") for d in folders if (f := d / ".yarnrc.yml").is_file()), "")
+    managers = [m.group(1) for d in folders if (f := d / "package.json").is_file()
+                and (m := re.search(r'"packageManager"\s*:\s*"yarn@(\d+)', f.read_text(encoding="utf-8", errors="ignore")))]
+    committed = re.search(r"^yarnPath\s*:", yarnrc, re.MULTILINE)
+    if major >= 16 and managers and int(managers[0]) >= 2 and not committed:
+        return _pnpm_prep(major)
+    if major >= COREPACK_REMOVED_MAJOR:
+        return "(command -v yarn > /dev/null || (npm i -g corepack && corepack enable)) && "
+    return ""
+
+
 _PNPM_ENGINE = re.compile(r"^\s*[\^~=v]*\s*(\d+\.\d+\.\d+)\s*$")
 
 
@@ -583,6 +600,8 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
     prep = _pnpm_prep(major) if install.startswith("pnpm") or run.startswith("pnpm") else ""
     if prep.startswith(("corepack enable", "npm i -g corepack")) and (pin := pnpm_engine_pin(repo_dir / wd)):
         prep += f"corepack prepare pnpm@{pin} --activate && "  # Fix #331
+    if not prep and (install.startswith("yarn") or run.startswith("yarn")):
+        prep = _yarn_prep(repo_dir / wd, repo_dir, major)  # Fix #791
     # Fix #259: @nuxt/content v3 + better-sqlite3 yok -> kurulumdan once eklenir (konteyner yolu; yerel yol routes'ta)
     sql = nuxt_content_sqlite_plan(repo_dir / wd, install.split()[0])
     launch = container_ui_port.with_forwarder(run, ui) if ui else run
