@@ -603,6 +603,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10bs: #788/#789 10bq/10br'den sonra indi; repolar commit govdelerinin "Neden" satirindan.
     ("#788", "cbbe641", ["terrakube-io/terrakube"]),      # Maven derlemesi Docker imaji uretmez (build-image-no-fork docker.sock bulamadi)
     ("#789", "a5a1be1", ["kromatv/kroma"]),               # kok durumu tarayici basligiyla sorulur (yalniz root_status olcumu, basari karari degil)
+    ("#796", "04feaa6", ["terrakube-io/terrakube"]),      # ${revision} surumlu cok modullu projede POM'lar kurulurken duzlestirilir (yonetici)
+    ("#800", "1190620", ["openstax/openstax-cms"]),       # Django ilk pencereden sonra acilirsa gec 5xx'te yan servis veritabaninda bir kez migrate
 ]
 
 
