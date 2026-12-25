@@ -5,6 +5,8 @@ Imza: OpenLightingProject/open-fixture-library (751ecea): `node:26` icinde `npm 
 Kural: kabuklar disindaki HER surec bir kurulum araci ya da onun cocugu ise kurulum suruyor demektir. Baska bir surec
 (sunucu, derleme betigi) varsa ya da liste okunamazsa False: bekleme eski sinirinda kalir. Kabuk satiri sayilmaz, cunku
 `sh -c "npm install && npm start"` metni arac adini kurulum bittikten sonra da tasir.
+Fix #784 (euanwm/OpenWeightlifting 658a627): `go mod download && go run .` hicbir satir yazmaz; imaj 25 sn'de indi, sonraki 880 sn
+sessiz gecti ve kosu kesildi. Go indirmesi/derlemesi de sayilir; `go run`in derledigi ikili (`/tmp/go-build*/.../exe/`) basladiysa sayilmaz.
 """
 import re
 import subprocess
@@ -16,7 +18,9 @@ _TOOL = re.compile(
     _RUNTIME + r"(?:\S*/)?(?:"
     r"(?:npm|pnpm|yarn|bun)(?:-cli)?(?:\.c?js)?\s+(?:-\S+\s+)*(?:install|ci|i)\b|yarn(?:\.js)?\s*$|"
     r"(?:pip[\d.]*|uv\s+pip|uv|poetry)\s+(?:-\S+\s+)*(?:install|sync)\b|"
+    r"go\s+(?:mod\s+(?:download|tidy)|build|run|install)\b|"
     r"(?:bundle|bundler|composer(?:\.phar)?)\s+(?:-\S+\s+)*(?:install|update)\b)")
+_GO_APP = re.compile(r"^\S*/go-build\d+/\S*exe/")
 _JAVA_BUILD = re.compile(r"^(?:\S*/)?java\s.*(?:plexus\.classworlds\.launcher\.Launcher|GradleWrapperMain|GradleMain|GradleDaemon)\b")
 _JAVA_RUN = re.compile(r"\s\S*(?:bootRun|:run|:dev|:start|exec:java|jettyRun)\b|\srun(?:\s|$)")
 
@@ -41,7 +45,7 @@ def installing(output: str) -> bool:
     """`docker top` ciktisina gore kapsayicida yalniz paket kurulumu mu suruyor?"""
     rows = _rows(output)
     family = {pid for pid, _, command in rows if _is_tool(command)}
-    if not family:
+    if not family or any(_GO_APP.match(command) for _, _, command in rows):
         return False
     while grown := {pid for pid, parent, _ in rows if parent in family} - family:
         family |= grown

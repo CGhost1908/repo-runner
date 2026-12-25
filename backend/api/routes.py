@@ -1376,8 +1376,7 @@ async def _service_late_watch(run_id: str, proc_key: str, svc: ServiceConfig, pr
     run, found = active_runs[run_id], [svc.port]
     prefix = f"[{svc.role.upper()} :{svc.port}] "
     view = late_health.ServiceView(run, lambda: service_retry.own_lines(run["logs"][log_start:], prefix, with_sidecars=False))
-    log(f"[INFO] [{svc.role.upper()}] Süreç çalışıyor, :{svc.port} portu henüz açılmadı; en çok {int(budget_s)} sn daha "
-        "bekleniyor (Fix #606). / Still starting; waiting for the port.")
+    log(late_health.late_wait_line(svc.role, svc.port, budget_s))
     outcome = await late_health.watch(
         view, proc_key, proc, svc.port, process_runner.check_health, log, on_healthy=lambda: None, on_failed=log,
         budget_s=budget_s, on_port=found.append,
