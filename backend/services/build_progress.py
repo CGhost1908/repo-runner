@@ -93,6 +93,10 @@ class BuildProgress:
             elif _DTS_END.search(line):
                 self._open_dts = max(0, self._open_dts - 1)
 
+    def note_build(self) -> None:
+        """Fix #682: gunluk disi kanit (surec listesi): kurulum su anda suruyor."""
+        self._last_build = self._clock()
+
     def active(self) -> bool:
         self.observe()
         return self._silent or self._open_dts > 0 or (self._last_build is not None and self._clock() - self._last_build <= BUILD_IDLE_S)
@@ -101,11 +105,21 @@ class BuildProgress:
 async def wait_healthy(check: Callable[[float], Awaitable[bool]], progress: BuildProgress, base_s: float,
                        alive: Callable[[], bool], log: Callable[[str], None],
                        clock: Callable[[], float] = time.monotonic, cap_s: float = BUILD_CAP_S,
-                       settled: Optional[Callable[[], bool]] = None) -> bool:
+                       settled: Optional[Callable[[], bool]] = None,
+                       installing: Optional[Callable[[], Awaitable[bool]]] = None) -> bool:
     """`check(sure)` ile base_s bekler; derleme ilerledikce STEP_S'lik dilimlerle, en cok cap_s'ye kadar surdurur.
 
     `alive()` False ise (surec bitti, kullanici durdurdu, sunucu 500 donuyor) uzatilmaz.
-    `settled()` True ise (Fix #574/#575: port hicbir zaman acilmayacak) bekleme hemen False ile biter."""
+    `settled()` True ise (Fix #574/#575: port hicbir zaman acilmayacak) bekleme hemen False ile biter.
+    `installing()` (Fix #682) yalniz gunlukte iz kalmayinca sorulur; True ise bu an derleme izi sayilir (BUILD_IDLE_S gecerli)."""
+    async def building() -> bool:
+        if progress.active():
+            return True
+        if installing is None or not await installing():
+            return False
+        progress.note_build()
+        return True
+
     async def sample() -> None:
         while not (settled and settled()):
             progress.observe()
@@ -123,7 +137,7 @@ async def wait_healthy(check: Callable[[float], Awaitable[bool]], progress: Buil
     sampler = asyncio.create_task(sample())
     try:
         ok = await wait(base_s)
-        while not ok and not sampler.done() and alive() and progress.active() and clock() - start + STEP_S <= cap_s:
+        while not ok and not sampler.done() and alive() and clock() - start + STEP_S <= cap_s and await building():
             log(f"{EXTEND_MARKER}: {int(clock() - start)} sn geçti, bekleme uzatılıyor (en çok {int(cap_s)} sn). / "
                 "Still building; waiting longer.")
             ok = await wait(STEP_S)

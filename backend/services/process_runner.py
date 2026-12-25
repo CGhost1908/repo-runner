@@ -105,6 +105,7 @@ class ProcessRunner:
         self._streamlit_keys: set[str] = set()  # Fix #467: betigi ayrica dogrulanacak kosular
         self._https_ports: dict[str, set[int]] = {}  # Fix #172: run key -> uygulamanin log'da bildirdigi yerel https portlari
         self._server_errors: dict[str, int] = {}  # Fix #131: run key -> sunucunun israrla dondurdugu HTTP 5xx
+        self._app_containers: dict[str, Optional[str]] = {}  # Fix #682: run key -> uygulama kapsayicisinin adi
         self._started: dict[str, tuple[Path, float]] = {}  # Fix #139: run key -> (cwd, baslangic zamani)
 
     def _descendant_pids(self, root_pid: int) -> set[int]:
@@ -492,6 +493,7 @@ class ProcessRunner:
 
         actual_cmd = loopback_forward.loopback_publish(actual_cmd)  # Fix #233: yayimlanan port yalniz 127.0.0.1'e
         name = self._docker_container_name(actual_cmd)
+        self._app_containers[run_id] = name
         forwarder = None
         if name:
             cports = loopback_forward.container_ports(actual_cmd)
@@ -599,6 +601,10 @@ class ProcessRunner:
     def has_sidecar(self, run_id: str) -> bool:
         """Fix #359: bu kosu anahtari icin Runner'in kurdugu (izlenen) yan servis kapsayicisi var mi."""
         return bool(self._containers.get(self._pod_owner.get(run_id, run_id)))
+
+    def container_name(self, run_id: str) -> Optional[str]:
+        """Fix #682: uygulamanin kendi kapsayicisi; yerel kosuda None."""
+        return self._app_containers.get(run_id)
 
     def process_env(self, run_id: str) -> Optional[dict[str, str]]:
         """Fix #359: kayitli surecin baslatildigi son ortamin kopyasi (yan servis portu/adi eslenmis); yoksa None."""

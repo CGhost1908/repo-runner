@@ -1550,7 +1550,13 @@ async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str]
 
     progress = build_progress.BuildProgress(lambda: list(run.get("logs") or []), port)
     settled = early_verdict.watcher(run) if len(run.get("services") or []) <= 1 else None  # Fix #574/#575
-    return await build_progress.wait_healthy(check, progress, timeout, alive, log, settled=settled)
+    container = getattr(process_runner, "container_name", lambda key: None)(run_id)
+
+    async def installing() -> bool:  # Fix #682
+        from backend.services import container_install
+        return container is not None and await asyncio.to_thread(container_install.probe, container)
+
+    return await build_progress.wait_healthy(check, progress, timeout, alive, log, settled=settled, installing=installing)
 
 
 async def _health_with_port_discovery(
