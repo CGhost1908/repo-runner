@@ -29,7 +29,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from backend.services import aspire_apphost
+from backend.services import aspire_apphost, dotnet_builder_args
 from backend.services.stack_info import StackInfo, iter_repo_files, read_text_any
 
 SDK_IMAGE = "mcr.microsoft.com/dotnet/sdk:{major}.0"
@@ -344,7 +344,10 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
             continue
         image = image or SDK_IMAGE.format(major=top)  # baska servis konteynerde: hepsi ayni modda calisir
         images.append(image)
-        cmd = f"dotnet run --project {project} --urls http://0.0.0.0:{port}"
+        own_env = dotnet_builder_args.container_env(repo_dir / project, port)  # Fix #798: `--urls` okunmuyor
+        profile = " --no-launch-profile" if own_env else ""
+        extra_env = (*DOTNET_CONTAINER_ENV, *(f"{k}={v}" for k, v in (own_env or {}).items()))
+        cmd = f"dotnet run --project {project}{profile} --urls http://0.0.0.0:{port}"
         install = None
         pre = ""
         sig = dotnet_node_signal(repo_dir, repo_dir / project)
@@ -356,11 +359,11 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
         cmd += aspire
         volumes = build_volumes.dotnet(repo_dir, _project_closure(repo_dir, repo_dir / project))  # Fix #763
         if shared:
-            cmd = f"dotnet run --no-build --project {project} --urls http://0.0.0.0:{port}{aspire}"
+            cmd = f"dotnet run --no-build --project {project}{profile} --urls http://0.0.0.0:{port}{aspire}"
             install = _containerize(repo_dir, port, image, None, f"dotnet build {project}",
                                     extra_env=DOTNET_CONTAINER_ENV, app_port=port, volumes=volumes, **({"pre": pre} if pre else {}))
         services.append({**svc, "framework": "dotnet_docker", "install_command": install,
-                         "run_command": _containerize(repo_dir, port, image, None, cmd, extra_env=DOTNET_CONTAINER_ENV,
+                         "run_command": _containerize(repo_dir, port, image, None, cmd, extra_env=extra_env,
                                                       app_port=port, volumes=volumes, **({"pre": pre} if pre else {}))})
     if not services:
         return info
