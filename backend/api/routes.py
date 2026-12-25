@@ -1501,7 +1501,7 @@ async def _attach_frontend(run_id: str, request: RunRequest, target_dir: Path, s
 
     async def wait(ui) -> tuple[bool, int]:
         announce()
-        return await _health_with_port_discovery(ui.port, key, companion_frontend.UI_HEALTH_S, log)
+        return await _health_with_port_discovery(ui.port, key, companion_frontend.UI_HEALTH_S, log, companion_frontend.UI_IDLE_S)
 
     def stopped() -> bool:
         return active_runs.get(run_id, {}).get("status") in (None, StatusEnum.STOPPED, StatusEnum.FAILED)
@@ -1509,7 +1509,7 @@ async def _attach_frontend(run_id: str, request: RunRequest, target_dir: Path, s
     published = next((p for s in active_runs[run_id].get("services") or [] if (p := (s.get("extra_ports") or {}).get("ui"))), None)
     if published:  # Fix #559: arayuz ayni kapsayicida, kendi portunda
         announce()
-        if await _wait_port(published, run_id, companion_frontend.UI_HEALTH_S, log, None):
+        if await _wait_port(published, run_id, companion_frontend.UI_HEALTH_S, log, None, companion_frontend.UI_IDLE_S):
             active_runs[run_id].update(open_port=published, ports=[request.port, published])
             log(f"[UI] Web arayüzü hazır: http://localhost:{published}")
             return True
@@ -1575,13 +1575,15 @@ async def _run_build_services(run_id: str, builds: list[ServiceConfig], target_d
     return True
 
 
-async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str], None], server_error) -> bool:
-    """Portu `timeout` sn bekler; kapsayicida derleme ilerliyorsa bekleme uzar (services/build_progress.py)."""
+async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str], None], server_error,
+                     idle_s: Optional[float] = None) -> bool:
+    """Portu `timeout` sn bekler; kapsayicida derleme ilerliyorsa bekleme uzar (services/build_progress.py).
+    `idle_s` (Fix #691): kisa sureli arayuz beklemesi de uzar, son derleme izi en cok bu kadar eskiyse."""
     async def check(seconds: float) -> bool:
         return await process_runner.check_health(port, timeout_seconds=seconds, run_id=run_id)
 
     run = active_runs.get(run_id.split(":", 1)[0])
-    if timeout < CONTAINER_HEALTH_TIMEOUT_S or run is None:
+    if run is None or (timeout < CONTAINER_HEALTH_TIMEOUT_S and idle_s is None):
         return await check(timeout)
 
     def alive() -> bool:
@@ -1590,8 +1592,10 @@ async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str]
                 and not (proc is not None and proc.poll() is not None)
                 and not (server_error and server_error(run_id)))
 
-    progress = build_progress.BuildProgress(lambda: list(run.get("logs") or []), port)
-    settled = early_verdict.watcher(run) if len(run.get("services") or []) <= 1 else None  # Fix #574/#575
+    options = {} if idle_s is None else {"idle_s": idle_s}
+    progress = build_progress.BuildProgress(lambda: list(run.get("logs") or []), port, **options)
+    # Fix #574/#575; ek arayuzde gunluk arka ucundur, onun karari arayuzu bitirmez
+    settled = early_verdict.watcher(run) if idle_s is None and len(run.get("services") or []) <= 1 else None
     container = getattr(process_runner, "container_name", lambda key: None)(run_id)
 
     async def installing() -> bool:  # Fix #682
@@ -1602,10 +1606,10 @@ async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str]
 
 
 async def _health_with_port_discovery(
-    port: int, run_id: str, timeout: float, log: Callable[[str], None]
+    port: int, run_id: str, timeout: float, log: Callable[[str], None], idle_s: Optional[float] = None
 ) -> tuple[bool, int]:
     """Port yaniti + (Fix #467) Streamlit'te betigin istisnasiz calistiginin dogrulanmasi."""
-    healthy, live_port = await _port_health_with_discovery(port, run_id, timeout, log)
+    healthy, live_port = await _port_health_with_discovery(port, run_id, timeout, log, idle_s)
     script_failed = getattr(process_runner, "script_failed", None)  # sahte calistiricilarda olmayabilir
     if not healthy or script_failed is None or not await script_failed(live_port, run_id):
         return healthy, live_port
@@ -1618,11 +1622,11 @@ async def _health_with_port_discovery(
 
 
 async def _port_health_with_discovery(
-    port: int, run_id: str, timeout: float, log: Callable[[str], None]
+    port: int, run_id: str, timeout: float, log: Callable[[str], None], idle_s: Optional[float] = None
 ) -> tuple[bool, int]:
     """Health-check the requested port; if the app bound a different one (hardcoded :8080 etc.), find and use it."""
     server_error = getattr(process_runner, "server_error", None)  # sahte calistiricilarda olmayabilir
-    if await _wait_port(port, run_id, timeout, log, server_error):
+    if await _wait_port(port, run_id, timeout, log, server_error, idle_s):
         return True, port
     if server_error and server_error(run_id):  # Fix #131: port dogru, uygulama hata veriyor; port aramasi gereksiz
         log(f"[ERROR] Sunucu :{port} portunda ayakta ama isteklere HTTP 500 dönüyor: uygulama hatası "

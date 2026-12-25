@@ -72,8 +72,9 @@ def _build_trace(line: str) -> bool:
 class BuildProgress:
     """Gunlugu izler ve son derleme izinin zamanini tutar."""
 
-    def __init__(self, read_logs: Callable[[], list], port: int, clock: Callable[[], float] = time.monotonic) -> None:
-        self._read, self._port, self._clock = read_logs, port, clock
+    def __init__(self, read_logs: Callable[[], list], port: int, clock: Callable[[], float] = time.monotonic,
+                 idle_s: float = BUILD_IDLE_S) -> None:
+        self._read, self._port, self._clock, self._idle = read_logs, port, clock, idle_s
         self._seen = 0
         self._silent = False
         self._open_dts = 0
@@ -99,7 +100,7 @@ class BuildProgress:
 
     def active(self) -> bool:
         self.observe()
-        return self._silent or self._open_dts > 0 or (self._last_build is not None and self._clock() - self._last_build <= BUILD_IDLE_S)
+        return self._silent or self._open_dts > 0 or (self._last_build is not None and self._clock() - self._last_build <= self._idle)
 
 
 async def wait_healthy(check: Callable[[float], Awaitable[bool]], progress: BuildProgress, base_s: float,
