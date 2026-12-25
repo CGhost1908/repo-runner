@@ -537,6 +537,23 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10bl: 1719 sonrasi dususlerden
     ("#744", "4e4da20", ["RetroAchievements/RAWeb"]),     # uzun db:seed artisan serve'i bekletmez (arka planda)
     ("#745", "9b557f3", ["Nerimity/nerimity-server"]),    # ortam ornegindeki API_PORT'a arac portu verilir
+    # Madde 10bm: ana koda inen python/ajan Fix'leri (RULES disi kalmasin); kanit repolari commit govdelerinin "Neden" satirindan
+    ("#686", "4866749", ["sbaerlocher/savvy"]),           # kimligi bos OAuth grubunun example.com adresleri bosaltilir
+    ("#687", "651e707", ["pretalx/pretalx"]),             # kapsayicidaki django gocu kurulmus kapsayicinin icinde kosar
+    ("#688", "3566443", ["kromatv/kroma"]),               # Node+Rust isteyen depo kendi Dockerfile'iyla calisir
+    ("#689", "9e87b31", ["davidefiocco/streamlit-fastapi-model-serving"]),  # tarihli kurulum -r disi paketleri de kurar
+    ("#690", "f8c326b", ["euanwm/OpenWeightlifting"]),    # Go modulunun eksik ic paketi cp -r adimiyla konur
+    ("#691", "0f7608f", ["sbaerlocher/savvy"]),           # ek arayuz beklemesi kurulum ilerledikce uzar
+    ("#746", "b65f8a9", ["ardinbig/storm-api"]),          # yan servisle ayni adli kullanici adi konak sayilmaz
+    ("#692", "337736b", ["OpenLightingProject/open-fixture-library"]),  # basladigi yazilip bittigi yazilmayan JS derlemesi acik is
+    ("#693", "9e5e45c", ["ehabterra/apispec"]),           # READMEdeki kabuk yorumu arguman olmaz
+    ("#694", "9446653", ["ehabterra/apispec"]),           # "starting on http://localhost:P" loopback dinleyen sunucu
+    ("#695", "56827dc", ["opennavo/OpenNavo"]),           # birden cok cmd/ varken dinleyen main secilir
+    ("#760", "4bbaa19", ["OpenLightingProject/open-fixture-library"]),  # node_modules adli birimde (npm install 7-18 dk -> ~23 sn)
+    ("#761", "4bbaa19", ["OpenLightingProject/open-fixture-library"]),  # npm run dev --host secenegi
+    ("#762", "53a6edc", ["AsterCommunity/AsterYggdrasil", "qarax/qarax", "intelligentwolf/WolfStack"]),  # cargo target/ adli birimde
+    ("#764", "555d809", ["pretalx/pretalx"]),             # Java/.NET/ara npm ciktilari adli birimde (#763 ayni commit)
+    ("#765", "c1b4fb2", ["exa-studio/ApiVault"]),         # Python 3.12+ ortaminda calismayan eski six yukseltilir
 ]
 
 
