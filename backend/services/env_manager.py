@@ -981,7 +981,11 @@ class EnvManager:
                     log_cb("[RETRY] npm bagimlilik cozumleme (ERESOLVE) hatasi: `--legacy-peer-deps` ile bir kez "
                            "yeniden deneniyor (`--force` kullanilmaz).")
                 return list(tokens) + ["--legacy-peer-deps"]
-        return None
+        from backend.services import node_network_retry
+        again = node_network_retry.retry_tokens(tokens, output)  # Fix #743
+        if again and log_cb:
+            log_cb(f"[RETRY] Paket indirme ag kesintisiyle dustu: kurulum bir kez yeniden deneniyor (Fix #743): {' '.join(again)}")
+        return again
 
     def _bun_dirty_cache_retry(self, tokens: list[str], repo_dir: Path, output: str,
                                log_cb: Optional[Callable[[str], None]], run_id: str) -> Optional[int]:
