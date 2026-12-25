@@ -605,6 +605,8 @@ class LanguageAnalyzeMixin:
             target_entry = self._find_importing_file(
                 repo_dir, ("import streamlit", "from streamlit"), ["streamlit_app.py", "app.py", "main.py", "Home.py"]
             ) or entry
+            from backend.services import streamlit_launcher
+            target_entry = streamlit_launcher.launched_app(repo_dir, target_entry)  # Fix #806
             if target_entry is None and _FIX119_NOTE not in found_markers:
                 found_markers.append(_FIX119_NOTE)
             return StackInfo(
