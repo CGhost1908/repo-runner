@@ -86,7 +86,7 @@ def test_wasm_ui_script_runs_before_cargo(tmp_path, monkeypatch):  # MateoCerque
     run = polyglot.analyze_polyglot(_rust(tmp_path), 8301, [], []).run_command
     pre, _, cargo = run.partition("cargo run")
     assert cargo and pre.index("mkdir -p crates/web/dist") < pre.index("bash scripts/build-web.sh")
-    assert "binaryen nodejs npm" in pre and "brotli" not in pre and "npm install -g bun" in pre
+    assert "binaryen" in pre and "&& n 24 &&" in pre and "brotli" not in pre and "npm install -g bun" in pre
     assert "wasm-bindgen-0.2.105-" in pre and command_risk.gate([run], None) is None
 
 

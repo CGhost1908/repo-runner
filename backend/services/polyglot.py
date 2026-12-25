@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from backend.services import (gradle_library, maven_build, maven_modules, module_env, php_package, rust_system_libs,
+from backend.services import (container_node, gradle_library, maven_build, maven_modules, module_env, php_package, rust_system_libs,
                               sibling_build)
 from backend.services.detector import StackInfo
 from backend.services.stack_info import REPO_SKIP_DIRS, dockerfile_serves, iter_repo_files, read_text_any
@@ -1735,15 +1735,14 @@ def _java_image(repo_dir: Path, tool: str) -> str:
 # JDK imajinda Node yoktur ("Cannot run program npm"). Sinyal kesin olmali: Gradle'da commandLine/executable/args
 # satirinda tirnakli npm|npx|node; Maven'da exec-maven-plugin <executable> ya da antrun <exec executable>.
 # Node'u kendi indiren eklentiler (node-gradle, frontend-maven-plugin) varsa sinyal sayilmaz. Yalniz Docker yolunda,
-# derlemeden once konteyner icinde apt ile nodejs+npm kurulur; ana makineye dokunulmaz.
+# derlemeden once konteyner icinde nodejs+npm kurulur; ana makineye dokunulmaz.
 # Fix #276: yazilmis gorev sinifi `new ProcessBuilder(['npm', ...])` ile calistirir (stapi NpmRunBuild; #250 yalniz Exec gorurdu).
 _GRADLE_NODE_CALL = re.compile(
     r"""\b(?:commandLine|executable|args|ProcessBuilder)\b[^\n]*['"](?:npm|npx|node)(?:\.cmd)?['"]""")
 _GRADLE_NODE_PLUGIN = re.compile(r"com\.github\.node-gradle|com\.moowork\.node|nodeVersion|nodeDownload")
 _MAVEN_NODE_CALL = re.compile(
     r"""<executable>\s*(?:npm|npx|node)(?:\.cmd)?\s*</executable>|<exec\s[^>]*executable\s*=\s*["'](?:npm|npx|node)(?:\.cmd)?["']""")
-JAVA_NODE_PRELUDE = ("(apt-get update && apt-get install -y --no-install-recommends curl ca-certificates nodejs npm"
-                     " || echo 'UYARI: nodejs/npm kurulamadi, derlemeye devam ediliyor')")
+JAVA_NODE_PRELUDE = container_node.prelude()
 JAVA_NODE_NOTE = "Fix #250: Java derlemesi npm/node çağırıyor; konteynerde nodejs ve npm kurulur"
 
 
@@ -1826,31 +1825,6 @@ def _java_npm_install_dirs(repo_dir: Path) -> list[tuple[str, str]]:
     return sorted(found.items())[:_JAVA_NPM_DIRS_MAX]
 
 
-# Fix #318: apt'in nodejs'i eski kalir (Ubuntu 22.22.1); Angular CLI 22 ^22.22.3/^24.15/>=26 ister ve desteklenmeyen
-# Node'da sessizce exit 3 ile cikar (stapi: `npm run build-prod` exit 3, log'da EBADENGINE). #306 ile kurulan npm
-# alt dizininin package.json'unda Angular CLI/devkit varsa npm ciden once Node 24'e `n` ile yukseltilir.
-JAVA_NODE_MODERN = ("(npm install -g n && n 24 && hash -r"
-                    " || echo 'UYARI: Node 24 kurulamadi, apt surumuyle devam ediliyor')")
-_MODERN_NODE_DEPS = ("@angular/cli", "@angular-devkit/build-angular", "@angular/build")
-
-
-def _java_npm_dirs_need_modern_node(repo_dir: Path, dirs: list[tuple[str, str]]) -> bool:
-    for rel, _cmd in dirs:
-        try:
-            pkg = json.loads(read_text_any(repo_dir / rel / "package.json")) or {}
-        except (OSError, ValueError):
-            continue
-        if not isinstance(pkg, dict):
-            continue
-        names: set[str] = set()
-        for key in ("dependencies", "devDependencies"):
-            if isinstance(pkg.get(key), dict):
-                names.update(pkg[key])
-        if names.intersection(_MODERN_NODE_DEPS):
-            return True
-    return False
-
-
 def _java_node_extras(repo_dir: Path) -> dict:
     """Fix #250: kesin npm/node sinyali varsa {docker_pre, note}; yoksa bos (plan eskisiyle birebir ayni)."""
     src = _java_build_calls_node(repo_dir)
@@ -1862,9 +1836,8 @@ def _java_node_extras(repo_dir: Path) -> dict:
         installs = "; ".join(
             f"(cd {shlex.quote(rel)} && {cmd} || echo 'UYARI: {cmd} basarisiz ({rel}), derlemeye devam ediliyor')"
             for rel, cmd in dirs)
-        if _java_npm_dirs_need_modern_node(repo_dir, dirs):  # Fix #318
-            pre = f"{pre}; {JAVA_NODE_MODERN}"
-            note += "; Fix #318: Angular CLI eski apt Node'unda exit 3 verir, Node 24 kurulur"
+        # Fix #318/#783: Angular CLI 22 apt'nin eski Node'unda sessizce exit 3 verir (stapi); surumu arayuz klasoru belirler
+        pre = container_node.prelude(container_node.major_for(repo_dir / dirs[0][0]))
         pre = f"{pre}; {installs}"
         note += "; Fix #306: derlemeden önce " + ", ".join(f"{rel}: {cmd}" for rel, cmd in dirs)
     return {"docker_pre": pre, "note": note}
@@ -2337,8 +2310,7 @@ def _ruby_docker_prelude(packages: list, webrick: bool) -> str:
         parts.append("(apt-get update && apt-get install -y --no-install-recommends " + " ".join(packages)
                      + " || echo 'UYARI: apt ile sistem kutuphaneleri kurulamadi, kuruluma devam ediliyor')")
     if "nodejs" in packages:  # Fix #446: eski Debian'da paket depodan kalkmis olabilir (bullseye nodejs 404, metaflop-www)
-        from backend.services.rails_js import node_install
-        parts.append(f"(command -v node > /dev/null || ({node_install(20)}) || echo 'UYARI: Node kurulamadi')")
+        parts.append(f"(command -v node > /dev/null || ({container_node.install(20)}) || echo 'UYARI: Node kurulamadi')")
     if webrick:
         parts.append(f"(gem install webrick -v {WEBRICK_VERSION} --no-document --install-dir {WEBRICK_DIR}"
                      " || echo 'UYARI: webrick kurulamadi, kuruluma devam ediliyor')")

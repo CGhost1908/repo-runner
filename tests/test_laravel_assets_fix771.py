@@ -52,7 +52,7 @@ def _manifest(root):
 def test_build_runs_after_migrate_and_before_seed_and_server(tmp_path):
     (_repo(tmp_path) / ".nvmrc").write_text("24\n", encoding="utf-8")
     cmd = _command(tmp_path)
-    order = [cmd.index(s) for s in ("composer install", "artisan migrate", "n 24;", "pnpm install", "pnpm run build",
+    order = [cmd.index(s) for s in ("composer install", "artisan migrate", "&& n 24 ", "pnpm install", "pnpm run build",
                                     "db:seed --force", "artisan serve --host")]
     assert order == sorted(order)
     assert "APP_URL=http://localhost:8301" in cmd
