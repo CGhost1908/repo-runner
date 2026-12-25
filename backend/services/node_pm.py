@@ -561,6 +561,34 @@ def _npm_swallows_options(run: str, pkg_json: Path) -> bool:
     return bool(_HOST_AWARE.fullmatch(str(body or "").strip()))
 
 
+_LOCAL_RUNNER = re.compile(r"(?:cross-env\s+)?(?:[A-Za-z_]\w*=\S+\s+)*node\s+(?:--[\w-]+(?:=\S+)?\s+)*(\S+\.(?:mjs|cjs|js|mts|ts))")
+_PM_DEV = re.compile(r"(?:npm|pnpm|yarn|bun)(?:\s+(?:-C|--dir|--prefix)\s+\"?([^\s\"]+)\"?)?\s+(?:run\s+)?(dev)\b")
+
+
+def host_flag_unsupported(run: str, pkg_dir: Path, depth: int = 3) -> bool:
+    """Fix #798: `dev` betigi deponun kendi `node <dosya>` kosucusuysa ve o dosya `host` kelimesini hic gecirmiyorsa
+    kosucu argumanlari uygulamanin komut satiri ayristiricisina oldugu gibi iletir; `--host` eklemek `unknown option`
+    ile sunucuyu dusurur (mx-space/core). Konteynerde HOST ortam degiskeni zaten 0.0.0.0'dir. Kok betik baska bir
+    paketin `dev` betigine yonleniyorsa (`pnpm -C <dizin> run dev`) en cok 3 adim izlenir. Yalniz bu kesin isaret
+    varken True; bilinen dev sunuculari ve okunamayan betikler icin False (davranis ayni kalir)."""
+    m = _PM_DEV.search(run)
+    if not m or depth <= 0 or (m.group(1) and ".." in Path(m.group(1)).parts):
+        return False
+    base = (pkg_dir / m.group(1)) if m.group(1) else pkg_dir
+    try:
+        body = str(json.loads((base / "package.json").read_text(encoding="utf-8", errors="ignore"))
+                   .get("scripts", {}).get(m.group(2)) or "").strip()
+        runner = _LOCAL_RUNNER.fullmatch(body)
+        if not runner:
+            return bool(body) and body != run and host_flag_unsupported(body, base, depth - 1)
+        if ".." in Path(runner.group(1)).parts:
+            return False
+        text = (base / runner.group(1)).read_text(encoding="utf-8", errors="ignore")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return "host" not in text.lower()
+
+
 def npm_peer_retry(install: str) -> str:
     """Fix #774: kapsayicidaki npm kurulumu yalniz ERESOLVE'de bir kez `--legacy-peer-deps` ile yinelenir (yerelde #162).
 
@@ -593,7 +621,8 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
     if build:
         run = f"{build} && {run}"
     # Fix #104: `{pm} dev` (Fix #87) and `{pm} run dev` both; start/serve untouched
-    if re.search(r"\b(?:run\s+)?dev\b", run) and "--host" not in run and " -H " not in run:
+    if (re.search(r"\b(?:run\s+)?dev\b", run) and "--host" not in run and " -H " not in run
+            and not host_flag_unsupported(run, repo_dir / wd)):  # Fix #798
         # dev servers bind localhost by default: unreachable through the container port mapping
         separator = " --" if _npm_swallows_options(run, repo_dir / wd / "package.json") else ""  # Fix #761
         run += separator + (" -H 0.0.0.0" if svc.get("framework") == "nextjs" else " --host 0.0.0.0")
