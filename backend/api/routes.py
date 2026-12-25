@@ -1221,6 +1221,28 @@ async def _try_ruby_ffi_retry(run_id: str, request: RunRequest, target_dir: Path
     return True
 
 
+async def _try_missing_command_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                     stack_info, log) -> bool:
+    """Fix #782: kapsayicida olmayan harici komut (f3d) acilisi dusurduyse ayni adli Debian paketi kurulup bir kez yeniden denenir."""
+    from backend.services import missing_command
+    run = active_runs[run_id]
+    svc = {"run_command": stack_info.run_command}
+    plan = await asyncio.to_thread(missing_command.plan_retry, run, run.get("logs", []), svc)
+    if plan is None or run.get("status") == StatusEnum.STOPPED or command_risk.gate([plan[0]["run_command"]], request.approved_risky):
+        return False
+    out, name = plan
+    source = await asyncio.to_thread(missing_command.repo_evidence, target_dir, name) or "apt paket içeriği"
+    log(f"[RETRY] `{name}` komutu kapsayıcıda yok (Fix #782, kanıt: {source}): Debian paketi kurulup aynı komut bir kez yeniden deneniyor.")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({stack_info.framework})",
+                                        framework=_running_framework(request, stack_info), working_dir=".", install_command=None,
+                                        run_command=out["run_command"], port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 async def _try_repo_env_file_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                  stack_info, log) -> bool:
     """Fix #441: uygulama eksik ortam degiskeni bildirip cikti; degeri repodaki env dosyasinda/compose'ta varsa o
@@ -1328,6 +1350,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_log_dir_retry,  # Fix #254
         _try_prepare_step_retry,  # Fix #577: uygulamanin istedigi kendi alt komutu
         _try_ruby_ffi_retry,  # Fix #255
+        _try_missing_command_retry,  # Fix #782
         _try_next_nudge_retry,  # Fix #256
         _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
     )
