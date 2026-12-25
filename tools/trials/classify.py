@@ -55,7 +55,8 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
                        r"|dial tcp [^\n]*:(5432|3306|27017|6379)[^\n]*connection refused|failed to connect to `user="
                        r"|LocalDB is not supported|unable to open database file|A network-related or instance-specific error occurred while establishing a connection to SQL Server"),
     ("companion_service_down", r"ECONNREFUSED (::1|127\.0\.0\.1|localhost):\d{2,5}"),
-    ("missing_env_or_secret", r"KeyError: '[A-Z][A-Z0-9_]+'|environment variable[^\n]*(not set|missing|required|undefined)"
+    # Fix #811: `st.secrets[...]` degeri yok (saccofrancesco/crosswords 38e81f0: OpenAI anahtari); Streamlit'in "running" satiri yaniltiyordu
+    ("missing_env_or_secret", r"StreamlitSecretNotFoundError|No secrets found\. Valid paths for a secrets\.toml|KeyError: '[A-Z][A-Z0-9_]+'|environment variable[^\n]*(not set|missing|required|undefined)"
                               r"|Missing (required )?(env|environment)|API[_ ]?KEY[^\n]*(not|missing|required|undefined)"
                               r"|ValidationError[^\n]*\n?[^\n]*Field required|must be (set|provided)|Invalid `?(supabase|firebase)"
                               r"|key must be \d+ bytes|secret_key_base|RAILS_MASTER_KEY|MissingKeyError"),
