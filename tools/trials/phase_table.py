@@ -616,6 +616,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#807", "57fb60d", ["andfanilo/streamlit-echarts"]),  # npm ERESOLVE yeniden denemesi npm ci'yi de kapsar
     # Madde 10bu: #808 (yonetici) 10bt'den sonra indi; repo commit govdesinin "Neden" satirindan
     ("#808", "bd3f2e5", ["cezarykluczynski/stapi"]),      # Spring Boot uygulamasi alt projedeyse o proje calistirilir ('Task run not found')
+    # Madde 10bu: #809 ve #810 (yonetici) 10bu sirasinda indi; commit govdelerinin "Neden" satirindan
+    ("#809", "50e8ad1", ["hononeko/miru"]),               # 'AUTH_SESSION_SECRET: must be at least 32 characters' kisa gizli deger cumlesi iki noktali/Zod bicimiyle de taninir
+    ("#810", "38e81f0", ["intelligentwolf/WolfStack"]),   # konteyner takasi 512 MB ile sinirli (#804 sinirina ragmen uc kez Docker donmasi)
 ]
 
 
