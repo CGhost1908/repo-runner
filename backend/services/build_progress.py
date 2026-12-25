@@ -48,7 +48,13 @@ def _service_lines(logs: list, port: int) -> list[str]:
             if x.strip() and (not _OWN_LINE.match(x) or _WATCH_START.match(x) or _WATCH_DONE.match(x))]
 
 
+# Fix #671: dx sayaci dolmadan derleme bitmez; tek parca BUILD_IDLE_S'den uzun surebilir (rust-ui/ui c8cf84f: 394/396'da kesildi)
+_COUNTER = re.compile(r"^\s*[\d.]+s\s+INFO Compiled \[\s*(\d+)/(\d+)\]")
+
+
 def _silent_step(line: str) -> bool:
+    if m := _COUNTER.match(line):
+        return int(m.group(1)) < int(m.group(2))
     return bool(_SILENT_BUILD.match(line) or _WATCH_START.match(line))
 
 

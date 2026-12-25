@@ -124,3 +124,17 @@ def test_dioxus_compile_counter_is_build_progress_fix670():
     assert bp._BUILD_LINE.match("862.16s  INFO Compiled [114/396]: utf_types")
     assert bp._BUILD_LINE.match("493.81s  INFO Compiled [  1/396]: unicode_ident")
     assert not bp._BUILD_LINE.match("870.02s  INFO Serving your app: ui!")
+
+
+def test_unfinished_dioxus_counter_keeps_waiting_through_a_long_crate_fix671():
+    """rust-ui/ui c8cf84f: 393 -> 394 arasi 339 sn surdu, bekleme 300 sn sessizlikte bitti."""
+    from backend.services import build_progress as bp
+    now, logs = [0.0], ["842.57s  INFO Compiled [393/396]: html_escape"]
+    progress = bp.BuildProgress(lambda: logs, 8301, lambda: now[0])
+    assert progress.active()
+    now[0] = 900.0
+    assert progress.active()
+    logs.append("1900.10s  INFO Compiled [396/396]: ui")
+    assert progress.active()
+    now[0] = 1300.0
+    assert not progress.active()
