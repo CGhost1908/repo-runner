@@ -1411,6 +1411,13 @@ class EnvManager:
                        f"{pkg_resources_dep.REQUIREMENT} kuruluyor.")
             self._run_pip_cmd([str(python_bin), "-m", "pip", "install", "--progress-bar", "off", pkg_resources_dep.REQUIREMENT],
                               repo_dir, log_cb, run_id=run_id)
+        from backend.services import psycopg_binary
+        if requirement := psycopg_binary.missing_implementation(repo_dir, python_bin):  # Fix #672
+            if log_cb:
+                log_cb(f"[RULE] psycopg 3 kurulu ama uygulamasi (binary/c) yok, sistemde libpq da yok (Fix #672): "
+                       f"deponun kendi gereksinimi kuruluyor: {requirement}")
+            self._run_pip_cmd([str(python_bin), "-m", "pip", "install", "--progress-bar", "off", requirement],
+                              repo_dir, log_cb, run_id=run_id)
         COMMON_IMPORT_TO_PIP = {
             "jwt": ["PyJWT", "cryptography"],
             "dotenv": ["python-dotenv"],

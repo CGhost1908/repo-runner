@@ -44,3 +44,23 @@ def test_compose_environment_and_remap_to_moved_port(tmp_path):
     out = nsp.sibling_port_env({"DATABASE_HOST": "127.0.0.1"}, sources, PG)
     assert out == {"DATABASE_PORT": "5432"}
     assert sidecars.remap_env(out, {5432: 63547}) == {"DATABASE_PORT": "63547"}
+
+
+def test_compose_host_mapping_gives_the_published_port_fix673(tmp_path):
+    """Monamoxie/metton-app (95366e3.log:620): compose `${DB_HOST_PORT:-5434}:5432`, .env DB_PORT=5432 -> app must dial :5434."""
+    (tmp_path / "docker-compose.yml").write_text(textwrap.dedent("""\
+        services:
+          postgres:
+            image: postgres:latest
+            ports:
+              - "${DB_HOST_PORT:-5434}:5432"
+        """), encoding="utf-8")
+    (tmp_path / ".env").write_text("DB_HOST=postgres\nDB_PORT=5432\nDB_HOST_PORT=5434\n", encoding="utf-8")
+    infra = sidecars.infra_services(tmp_path)
+    assert [s["port_pairs"] for s in infra] == [[(5434, 5432)]]
+    out = nsp.sibling_port_env({"DB_HOST": "127.0.0.1"}, sidecars.read_dotenv(tmp_path / ".env"), infra)
+    assert out == {"DB_PORT": "5434"}
+    assert sidecars.remap_env(out, {5434: 61000}) == {"DB_PORT": "61000"}  # busy host port still follows the move
+    same = [{"name": "db", "port_pairs": [(5432, 5432)]}]  # host == container: behaviour identical to before
+    assert nsp.sibling_port_env({"DB_HOST": "127.0.0.1"}, {"DB_PORT": "5432"}, same) == {"DB_PORT": "5432"}
+
