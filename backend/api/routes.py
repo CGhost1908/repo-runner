@@ -637,14 +637,20 @@ async def _try_container_retry(run_id: str, request: RunRequest, target_dir: Pat
     if plan is None:
         return False
     out, sig = plan
-    if command_risk.gate([out["run_command"]], request.approved_risky):
+    own_image = out["framework"] == "dockerfile"  # Fix #688: once `docker build`
+    install = out["install_command"] if own_image else None
+    if command_risk.gate([c for c in (install, out["run_command"]) if c], request.approved_risky):
         run.pop(windows_container.RETRY_KEY, None)
         return False
-    log(f"[RETRY] Windows imzasi ({sig.family}, Fix {sig.fix}): ayni komut resmi Linux imajinda bir kez yeniden deneniyor.")
+    if own_image:
+        log(f"[RETRY] Windows imzasi ({sig.family}, Fix {sig.fix}); betikler Node ve Rust istiyor: deponun kendi Dockerfile'i "
+            "bir kez deneniyor (Fix #688).")
+    else:
+        log(f"[RETRY] Windows imzasi ({sig.family}, Fix {sig.fix}): ayni komut resmi Linux imajinda bir kez yeniden deneniyor.")
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
-                                        framework=out["framework"], working_dir=".", install_command=None,
+                                        framework=out["framework"], working_dir=".", install_command=install,
                                         run_command=out["run_command"], port=request.port)]
     run["status"] = StatusEnum.CLONING
     await _execute_pipeline(run_id, retry_req)

@@ -16,7 +16,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from backend.services import case_safe_container, distro_requirements, node_engine_range, pkg_resources_dep, wasm_pack_step
+from backend.services import case_safe_container, distro_requirements, node_engine_range, node_rust_image, pkg_resources_dep, wasm_pack_step
 
 RETRY_KEY = "container_retry"
 TAIL_LINES = 150
@@ -290,7 +290,7 @@ def container_service(svc: dict, repo_dir: Path, sig: Signature, lines=()) -> di
     return None
 
 
-def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> tuple[dict, Signature] | None:
+def plan_retry(run: dict, lines, svc: dict, repo_dir: Path, own_image: bool = True) -> tuple[dict, Signature] | None:
     """Tek yeniden deneme karari. Kosullar: Windows + Docker + bu kosuda henuz denenmemis + taninan imza + uygulanabilir
     konteyner. Donerse `run[RETRY_KEY]` yazilir (ust sinir 1); donmezse hicbir sey degismez."""
     if run.get(RETRY_KEY) or not _is_windows() or not shutil.which("docker"):
@@ -300,7 +300,8 @@ def plan_retry(run: dict, lines, svc: dict, repo_dir: Path) -> tuple[dict, Signa
         sig = Signature("case_collision", "#530")
     if sig is None:
         return None
-    out = container_service(svc, repo_dir, sig, run.get("logs") or lines)
+    out = node_rust_image.plan(svc, repo_dir) if own_image and _is_node_service(svc) else None  # Fix #688
+    out = out or container_service(svc, repo_dir, sig, run.get("logs") or lines)
     if out is None:
         return None
     run[RETRY_KEY] = sig.family
@@ -323,7 +324,7 @@ def plan_service_retry(run: dict, lines, svc: dict, repo_dir: Path) -> tuple[dic
     done = run.get(SERVICE_RETRY_KEY, {})
     if svc["id"] in done:
         return None
-    plan = plan_retry({"logs": run.get("logs")}, lines, svc, repo_dir)  # Fix #662: kurulum satirlari servis oneki tasimaz
+    plan = plan_retry({"logs": run.get("logs")}, lines, svc, repo_dir, own_image=False)  # Fix #662: kurulum satirlari servis oneki tasimaz
     if plan is not None:
         run[SERVICE_RETRY_KEY] = {**done, svc["id"]: plan[1].family}
     return plan
