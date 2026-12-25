@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, early_verdict, env_placeholders, late_health, named_env_retry, placeholder_login, port_adoption, service_links, service_retry, shared_pod
+from backend.services import build_progress, documented_config, early_verdict, env_placeholders, go_copied_package, late_health, named_env_retry, placeholder_login, port_adoption, service_links, service_retry, shared_pod
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -1935,6 +1935,9 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             active_runs[run_id]["approval"] = {"risks": need["risks"], "fingerprint": need["fingerprint"]}
             _refuse_unsafe_command(run_id, need["message"], target_dir, request, log)
             return
+
+        for folder in [recipes.safe_service_dir(target_dir, s.working_dir) for s in enabled_services] or [target_dir]:
+            await asyncio.to_thread(go_copied_package.prepare, target_dir, folder or target_dir, log)  # Fix #690
 
         if build_services and not await _run_build_services(run_id, build_services, target_dir, request, log):
             return
