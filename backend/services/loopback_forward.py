@@ -15,7 +15,7 @@ FORWARD_IMAGE = "alpine/socat"
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 # "Listening on http://127.0.0.1:8308", "Agentum listening on 127.0.0.1:7100", "listening addr=127.0.0.1:8000"
 _LOOPBACK_LISTEN_RE = re.compile(
-    r"\b(?:listening|listen|serving|running|started|bound|bind)\b[^\n]{0,60}?"
+    r"\b(?:listening|listen|serving|running|started|bound|bind|starting(?=\s+(?:on|at)\s+https?://))\b[^\n]{0,60}?"
     r"(?:https?://)?(?:127\.0\.0\.1|localhost|\[::1\]):(\d{2,5})\b",
     re.IGNORECASE,
 )
