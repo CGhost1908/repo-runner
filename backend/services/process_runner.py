@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services.node_pm import posix_script_env, resolve_node_cmd, with_corepack_shims
-from backend.services import build_volumes, loopback_forward, native_loopback, native_tools, port_adoption, port_guard, sidecars, streamlit_health
+from backend.services import build_volumes, dotnet_culture, loopback_forward, native_loopback, native_tools, port_adoption, port_guard, sidecars, streamlit_health
 
 logger = logging.getLogger(__name__)
 
@@ -481,6 +481,7 @@ class ProcessRunner:
         env.setdefault("BROWSER", "none")
         env = with_corepack_shims(env)  # Fix #123: betik icindeki ic pnpm/yarn cagrilari
         env = native_tools.build_env(env)  # Fix #468: `cargo run`, `maturin develop`
+        env = dotnet_culture.with_neutral_culture(actual_cmd, env, log_cb)  # Fix #797: tr-TR'de "integer".ToUpper() -> İNTEGER
 
         # Fix #46 (BatBadBut): CreateProcess .cmd/.bat'i cmd.exe ile calistirir; kacirmak guvenilmez, reddet.
         bad = unsafe_shim_args(actual_cmd)

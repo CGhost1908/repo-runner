@@ -18,7 +18,7 @@ import threading
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
-from backend.services import step_stream
+from backend.services import dotnet_culture, step_stream
 from backend.services.dotnet_docker import _project_closure
 from backend.services.stack_info import iter_repo_files, read_text_any
 
@@ -224,7 +224,8 @@ def apply(steps: list[Step], work_dir: Path, env: dict[str, str], log: Callable[
                 log("[WARNING] dotnet-ef kurulamadı; EF Core göçleri uygulanmadan sunucu başlatılıyor.")
                 return
             log(f"[MIGRATE] Fix #780: `{step.label}` yerel veritabanında sunucudan önce bir kez çalışıyor.")
-            code = step_stream.run(step.command(tool), cwd=str(work_dir), env={**os.environ, **env, **step.env},
+            tool_env = dotnet_culture.with_neutral_culture(["dotnet"], {**os.environ, **env, **step.env})  # Fix #797
+            code = step_stream.run(step.command(tool), cwd=str(work_dir), env=tool_env,
                                    timeout=300, cap=900, log=log)
         except (OSError, subprocess.SubprocessError) as exc:  # metni baglanti dizesini tasir: yalniz turu yazilir
             log(f"[WARNING] EF Core göçü çalıştırılamadı: {type(exc).__name__}; sunucu yine de başlatılıyor.")
