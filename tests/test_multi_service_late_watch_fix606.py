@@ -55,6 +55,7 @@ class Slow(Runner):
 def fast(monkeypatch):
     monkeypatch.setattr(late_health, "POLL_S", 0.0)
     monkeypatch.setattr(late_health, "DISCOVER_EVERY_S", 0.0)
+    monkeypatch.setattr(late_health.port_adoption, "QUIET_S", 0)  # Fix #663
     monkeypatch.setattr(routes, "_health_timeout", lambda fw: 0)
     monkeypatch.setattr(routes, "_wait_port", lambda port, rid, t, log, err: routes.process_runner.check_health(port, run_id=rid))
 

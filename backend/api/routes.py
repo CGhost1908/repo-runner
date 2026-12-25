@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, early_verdict, env_placeholders, late_health, named_env_retry, placeholder_login, service_links, service_retry, shared_pod
+from backend.services import build_progress, documented_config, early_verdict, env_placeholders, late_health, named_env_retry, placeholder_login, port_adoption, service_links, service_retry, shared_pod
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -1333,7 +1333,8 @@ async def _service_late_watch(run_id: str, proc_key: str, svc: ServiceConfig, pr
     outcome = await late_health.watch(
         view, proc_key, proc, svc.port, process_runner.check_health, log, on_healthy=lambda: None, on_failed=log,
         budget_s=budget_s, on_port=found.append,
-        discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, proc_key))
+        discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, proc_key),
+        serves_page=getattr(process_runner, "serves_page", None))
     return outcome, found[-1]
 
 
@@ -1547,8 +1548,13 @@ async def _port_health_with_discovery(
             active_runs[base_id]["app_error"] = "http_500"
         return False, port
     found = await asyncio.to_thread(process_runner.discover_listening_ports, run_id)
-    for alt in (p for p in found if p != port):
-        if await process_runner.check_health(alt, timeout_seconds=4.0, run_id=run_id):
+    run = active_runs.get(run_id.split(":", 1)[0]) or {}
+    adoption = port_adoption.Adoption(port, lambda: run.get("logs") or [], getattr(process_runner, "serves_page", None))  # Fix #663
+    candidates = adoption.ordered(found)
+    if candidates and adoption.requested_announced():
+        return await process_runner.check_health(port, timeout_seconds=port_adoption.RECHECK_S, run_id=run_id), port
+    for alt in candidates:
+        if await process_runner.check_health(alt, timeout_seconds=4.0, run_id=run_id) and await adoption.settle(alt):
             log(f"[PORT] App ignored requested port :{port} and is listening on :{alt}; using it.")
             return True, alt
     return False, port
@@ -2313,7 +2319,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 outcome = await late_health.watch(
                     active_runs[run_id], run_id, proc, request.port, process_runner.check_health, log,
                     on_healthy=lambda: None, on_failed=log, on_port=_adopt_port,
-                    discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, run_id))
+                    discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, run_id),
+                    serves_page=getattr(process_runner, "serves_page", None))
                 if outcome == "healthy":
                     await _attach_frontend(run_id, request, target_dir, svc_work_dir, log)  # Fix #555
                     _record_success()

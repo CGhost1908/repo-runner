@@ -9,6 +9,7 @@ import asyncio
 import re
 from typing import Awaitable, Callable, Optional
 
+from backend.services import port_adoption
 from backend.services.early_verdict import workers_keep_dying
 
 LATE_HEALTH_S = 300.0  # ilk kontrolden sonra ek izleme suresi
@@ -62,17 +63,20 @@ async def watch(
     clock: Callable[[], float] = None,
     discover: Optional[Callable[[], Awaitable[list]]] = None,
     on_port: Optional[Callable[[int], None]] = None,
+    serves_page: Optional[Callable[[int], Awaitable[bool]]] = None,
 ) -> str:
     """Sonuc: 'healthy' | 'crashed' | 'exited' | 'exited0' | 'timeout' | 'stopped'.
 
     `discover` (istege bagli): surec agacinin dinledigi portlari doner. Verilirse istenen port yanit vermedikce
     DISCOVER_EVERY_S araliginda cagrilir; baska bir port saglikli yanit verirse benimsenir (uygulama istenen portu
     yok sayip kendi varsayilanini acti, ama gec: ilk arama o anda portu goremedi). Verilmezse davranis ayni.
-    `on_port` (Fix #556): benimsenen port cagirana bildirilir; yoksa kosu eski portla kaydedilir (qwen-tts-webui: 7860)."""
+    `on_port` (Fix #556): benimsenen port cagirana bildirilir; yoksa kosu eski portla kaydedilir (qwen-tts-webui: 7860).
+    Baska portun uygulama sayilma kosullari port_adoption modulunde (Fix #663)."""
     clock = clock or asyncio.get_running_loop().time
     deadline = clock() + budget_s
     next_discover = clock() + DISCOVER_EVERY_S
     exit0_deadline: Optional[float] = None
+    adoption = port_adoption.Adoption(port, lambda: run.get("logs") or [], serves_page, clock)  # Fix #663
     while clock() < deadline:
         status = run.get("status")
         if str(getattr(status, "value", status) or "").lower() in ("stopped", "failed"):
@@ -102,8 +106,8 @@ async def watch(
             return "healthy"
         if discover is not None and code is None and clock() >= next_discover:
             next_discover = clock() + DISCOVER_EVERY_S
-            for alt in (p for p in await discover() if p != port):
-                if await check_health(alt, timeout_seconds=4.0, run_id=run_id):
+            for alt in adoption.ordered(await discover()):
+                if await check_health(alt, timeout_seconds=4.0, run_id=run_id) and await adoption.allows(alt):
                     log(f"[PORT] App ignored requested port :{port} and is listening on :{alt}; using it.")
                     if on_port is not None:
                         on_port(alt)

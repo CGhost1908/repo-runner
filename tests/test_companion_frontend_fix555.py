@@ -107,6 +107,12 @@ def _pipeline(root, monkeypatch, port, health, ui_health=True, late=False):
     monkeypatch.setattr(runner, "free_port", lambda *a, **k: None)
     monkeypatch.setattr(runner, "check_health", health)
     monkeypatch.setattr(runner, "discover_listening_ports", lambda *_a: [port])
+
+    async def page(_port):  # Fix #663: sahte port HTML sunuyor
+        return True
+
+    monkeypatch.setattr(runner, "serves_page", page)
+    monkeypatch.setattr(late_health.port_adoption, "QUIET_S", 0)
     monkeypatch.setattr(routes.env_manager, "install_dependencies", lambda *a, **k: True)
     monkeypatch.setattr(routes.ProjectMetaManager, "record_run_result", lambda *a, **k: None)
     monkeypatch.setattr(late_health, "start", tasks.append)

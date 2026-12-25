@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services.node_pm import posix_script_env, resolve_node_cmd, with_corepack_shims
-from backend.services import loopback_forward, native_loopback, native_tools, port_guard, sidecars, streamlit_health
+from backend.services import loopback_forward, native_loopback, native_tools, port_adoption, port_guard, sidecars, streamlit_health
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +142,10 @@ class ProcessRunner:
             port for port, entries in self._scan_all_tcp_listeners().items()
             if port not in protected and any(e["pid"] in tree for e in entries)
         )
+
+    async def serves_page(self, port: int) -> bool:
+        """Fix #663: the port answers with an HTML page (not an HMR socket or a JSON side endpoint)."""
+        return await port_adoption.serves_page(port)
 
     def track_containers(self, run_id: str, names: list[str]) -> None:
         self._containers.setdefault(run_id, [])
