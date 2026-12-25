@@ -999,7 +999,8 @@ class EnvManager:
                            "yeniden deneniyor (repo dosyalarina yazilmaz). Uygulama sonradan o paketin Node surumu "
                            "yuzunden dusurse sorunun kaynagi budur.")
                 return list(tokens) + ["--ignore-engines"]
-        if head == "npm" and len(tokens) >= 2 and tokens[1].lower() in ("install", "i"):
+        # Fix #807: `npm ci` de ayni hatayi verir (andfanilo/streamlit-echarts 4310a12); kapsayicida #774 onu zaten kapsiyordu
+        if head == "npm" and len(tokens) >= 2 and tokens[1].lower() in ("install", "i", "ci"):
             if re.search(r"ERESOLVE|Could not resolve dependency|conflicting peer dependency", output):
                 if "--legacy-peer-deps" in tokens or "--force" in tokens or self._npmrc_has_legacy_peer_deps(repo_dir):
                     return None

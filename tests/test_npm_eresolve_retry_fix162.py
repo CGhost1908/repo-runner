@@ -96,8 +96,15 @@ def test_flag_already_in_command_no_retry(mgr, monkeypatch, tmp_path):
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize("cmd", ["npm ci", "pnpm install", "yarn install", "yarn"])
-def test_other_managers_and_npm_ci_unaffected(mgr, monkeypatch, tmp_path, cmd):
+@pytest.mark.parametrize("cmd", ["pnpm install", "yarn install", "yarn"])
+def test_other_managers_unaffected(mgr, monkeypatch, tmp_path, cmd):
     calls = _fake(mgr, monkeypatch, [(1, ERESOLVE)])
     assert mgr.install_dependencies(tmp_path, cmd, None) is False
     assert len(calls) == 1 and "--legacy-peer-deps" not in calls[0]
+
+
+def test_npm_ci_retries_once_fix807(mgr, monkeypatch, tmp_path):
+    """Fix #807: kilit dosyasi es bagimlilik uyusmazligiyla uretilmisse `npm ci` de ERESOLVE verir (streamlit-echarts)."""
+    calls = _fake(mgr, monkeypatch, [(1, ERESOLVE), (0, [])])
+    assert mgr.install_dependencies(tmp_path, "npm ci", None) is True
+    assert calls == [["npm", "ci"], ["npm", "ci", "--legacy-peer-deps"]]
