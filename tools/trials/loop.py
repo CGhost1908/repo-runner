@@ -181,6 +181,7 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
 # Fix #789: sayfayi yalniz tarayici gezinmesine veren uygulama (kromatv/kroma `accepts_html`) basliksiz istege 404 doner;
 # urunun arayuz karari da ayni baslikla sorar
 PAGE_HEADERS = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
+ROOT_TIMEOUT_S = 60  # Fix #789: real-estate (Laravel, bagli klasor) kok sayfayi 20-35 sn'de veriyor; 10 sn'de kod kaydedilemedi
 
 
 def root_statuses(st: dict, fallback_port: int) -> dict[str, Optional[int]]:
@@ -197,7 +198,7 @@ def root_statuses(st: dict, fallback_port: int) -> dict[str, Optional[int]]:
         for base in ("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost"):
             try:
                 # Yalniz yerel adres: kendinden imzali sertifika dogrulanmaz
-                out[port] = httpx.get(f"{base}:{address}", timeout=10, verify=False, headers=PAGE_HEADERS).status_code
+                out[port] = httpx.get(f"{base}:{address}", timeout=ROOT_TIMEOUT_S, verify=False, headers=PAGE_HEADERS).status_code
                 break
             except httpx.HTTPError:
                 continue
