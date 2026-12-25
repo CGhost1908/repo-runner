@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 import yaml
 
-from backend.services import compose_details, image_mirror
+from backend.services import compose_details, env_placeholders, image_mirror
 
 # Fix #291: `pgvector/pgvector:pg16` (a postgres image with the vector extension) matched no INFRA_KEYWORD, so the compose `db`
 # service was never started (Abolfazlrwm/docubot: only redis came up, Django: `failed to resolve host 'db'`). It is a postgres.
@@ -183,8 +183,15 @@ def compose_env_file_values(repo_dir: Path) -> dict[str, str]:
 def compose_variables(repo_dir: Path) -> dict[str, str]:
     """KEY=VALUE pairs from the repo's env templates and .env next to the compose file (.env wins)."""
     out: dict[str, str] = compose_env_file_values(repo_dir)  # Fix #352: lowest priority
+    declared = dict(out)
     for name in _VAR_FILES:
-        out.update({k: v for k, v in read_dotenv(repo_dir / name).items() if v != ""})
+        values = read_dotenv(repo_dir / name)
+        out.update({k: v for k, v in values.items() if v != ""})
+        declared.update({k: v for k, v in values.items() if v != "" or k not in declared})
+    # Fix #686: `.env`de bosaltilan OAUTH_ISSUER sablondan geri gelmesin; `.env`in kendi degeri kalir
+    kept = {k for k, v in read_dotenv(repo_dir / ".env").items() if v != ""}
+    unusable = env_placeholders.unusable_login_addresses(declared) - kept
+    out = {k: v for k, v in out.items() if k not in unusable}
     nested = _nested_compose(repo_dir)
     if nested:  # Fix #358: templates next to the compose file in deploy/; an empty *PASSWORD stays empty (sidecar is trust-auth)
         for name in _VAR_FILES:
