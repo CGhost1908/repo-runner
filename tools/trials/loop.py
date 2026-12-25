@@ -178,6 +178,11 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
             return st, statuses, False, None
 
 
+# Fix #789: sayfayi yalniz tarayici gezinmesine veren uygulama (kromatv/kroma `accepts_html`) basliksiz istege 404 doner;
+# urunun arayuz karari da ayni baslikla sorar
+PAGE_HEADERS = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
+
+
 def root_statuses(st: dict, fallback_port: int) -> dict[str, Optional[int]]:
     """Calisan uygulamanin kok adresinin HTTP kodu (port -> kod; yanit yoksa None). Urun 2xx-4xx'i ayakta sayar;
     kok 404 donen "basari" (or. giris dosyasi olmayan kutuphanede `php -S`) olcumde ayirt edilebilsin diye kaydedilir."""
@@ -192,7 +197,7 @@ def root_statuses(st: dict, fallback_port: int) -> dict[str, Optional[int]]:
         for base in ("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost"):
             try:
                 # Yalniz yerel adres: kendinden imzali sertifika dogrulanmaz
-                out[port] = httpx.get(f"{base}:{address}", timeout=10, verify=False).status_code
+                out[port] = httpx.get(f"{base}:{address}", timeout=10, verify=False, headers=PAGE_HEADERS).status_code
                 break
             except httpx.HTTPError:
                 continue
