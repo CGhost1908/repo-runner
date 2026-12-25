@@ -83,7 +83,8 @@ def _without_missing_files(env: list[str], provided: set[str]) -> list[str]:
 
 def _default_auth_env(image_base: str, env: list[str]) -> list[str]:
     """`KEY=VAL` lines to add so a password-less compose DB service starts (local pod only)."""
-    keys = {str(e).split("=", 1)[0].strip() for e in env}
+    # Fix #611: the images read `POSTGRES_PASSWORD=` (a template line left for the user to fill in) as "not specified" and exit
+    keys = {k.strip() for k, _, v in (str(e).partition("=") for e in env) if v.strip()}
     if "mariadb" in image_base:
         if not keys & set(_MARIADB_AUTH_KEYS + _MYSQL_AUTH_KEYS):
             return ["MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=yes"]

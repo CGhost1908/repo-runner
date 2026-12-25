@@ -58,10 +58,11 @@ def test_unresolved_password_counts_as_unset(tmp_path):
     assert not any("${" in e for e in svc["env"])
 
 
-def test_helper_compares_key_only():
+def test_helper_compares_key_and_ignores_empty_values():
     # a value that merely contains the key name must not count as setting it
     assert sidecars._default_auth_env("postgres", ["POSTGRES_USER=POSTGRES_PASSWORD"]) == ["POSTGRES_HOST_AUTH_METHOD=trust"]
-    assert sidecars._default_auth_env("postgres", ["POSTGRES_PASSWORD="]) == []
+    # Fix #611: the image itself refuses an empty password ("superuser password is not specified")
+    assert sidecars._default_auth_env("postgres", ["POSTGRES_PASSWORD="]) == ["POSTGRES_HOST_AUTH_METHOD=trust"]
 
 
 @pytest.fixture
