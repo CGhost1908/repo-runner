@@ -508,7 +508,8 @@ def _resolved_port(entry, variables: dict[str, str]):
 def infra_services(repo_dir: Path) -> list[dict]:
     """Infra services from the first compose file found: name, image, env, command, container ports."""
     out = []
-    for name, svc, image_base in _compose_services(repo_dir):
+    listed = _compose_services(repo_dir)
+    for name, svc, image_base in listed:
         if not _is_infra_image(image_base):
             continue
         env = svc.get("environment") or {}
@@ -532,6 +533,9 @@ def infra_services(repo_dir: Path) -> list[dict]:
             env = _follow_repo_dev_login(repo_dir, image_base, name, env, app_env)
         else:
             env = env_272
+        if not declared:
+            from backend.services import undeclared_db_login  # Fix #777
+            env = undeclared_db_login.follow(repo_dir, name, svc, _dev_kind(image_base), env, [_dev_kind(b) for _, _, b in listed])
         auth_defaults = _default_auth_env(image_base, env)  # after the ${ filter: a dropped ${PASS} counts as unset
         entry = {
             "name": name,
