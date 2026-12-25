@@ -12,7 +12,11 @@ ALIVE = SimpleNamespace(poll=lambda: None)
 
 
 async def _serve(delay, status=200):
-    """Yalniz ::1'de dinler (Nuxt dev `localhost`); HER istegi `delay` sn sonra yanitlar."""
+    """127.0.0.1'de, isletim sisteminin verdigi bos portta (port 0) dinler; HER istegi `delay` sn sonra yanitlar.
+
+    Onceki surum yalniz ::1'de dinliyordu: urun once 127.0.0.1'i dener ve Windows kapali yerel porta baglantiyi ~2.1 sn'de
+    reddeder; 503 testinin 3 sn'lik butcesinde pay ~0.9 sn kaliyor, tam kosudaki yukte asiliyordu. Test sayfanin YAVASLIGINI
+    olcer, adres ailesi reddini degil; bu yuzden ilk denenen adres hemen yanit verir."""
     cut = []
 
     async def handle(reader, writer):
@@ -25,7 +29,7 @@ async def _serve(delay, status=200):
             await writer.drain()
         writer.close()
 
-    server = await asyncio.start_server(handle, "::1", 0)
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
     return server, server.sockets[0].getsockname()[1], cut
 
 
