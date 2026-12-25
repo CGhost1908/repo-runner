@@ -8,14 +8,14 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from backend.services import command_risk
+from backend.services import command_risk, container_node
 from backend.services.stack_info import read_text_any
 
 _TARGET = "wasm32-unknown-unknown"
 _BINDGEN = re.compile(r'name = "wasm-bindgen"\s*\nversion = "([\d.]+)"')
 _RELEASE = ("https://github.com/rustwasm/wasm-bindgen/releases/download/{v}/"
             "wasm-bindgen-{v}-$(uname -m)-unknown-linux-musl.tar.gz")
-_APT_TOOLS = {"wasm-opt": "binaryen", "brotli": "brotli", "npm": "npm", "node": "nodejs"}
+_APT_TOOLS = {"wasm-opt": "binaryen", "brotli": "brotli"}
 _SAFE_PATH = re.compile(r"[\w./-]+")
 NOTE = "Fix #561: gömülü WebAssembly arayüzü deponun {script} betiğiyle konteynerde derlenir"
 
@@ -42,13 +42,15 @@ def prelude(repo_dir: Path, embed_dirs: list[str]) -> tuple[str, str]:
     if not script:
         return "", ""
     text = read_text_any(repo_dir / script)
-    packages = [pkg for tool, pkg in _APT_TOOLS.items() if re.search(rf"^[^#\n]*\b{tool}\b", text, re.M)]
+    packages = [pkg for tool, pkg in sorted(_APT_TOOLS.items()) if re.search(rf"^[^#\n]*\b{tool}\b", text, re.M)]
     bun = bool(re.search(r"^[^#\n]*\bbun\b", text, re.M))
-    packages = sorted({*packages, *(("nodejs", "npm") if bun else ())})
+    node = bun or bool(re.search(r"^[^#\n]*\b(?:npm|node)\b", text, re.M))
     v = version.group(1)
     steps = [f"rustup target add {_TARGET}"]
     if packages:
         steps.append(f"apt-get update && apt-get install -y --no-install-recommends {' '.join(packages)}")
+    if node:
+        steps.append(container_node.prelude(container_node.major_in(repo_dir)))  # Fix #783
     if bun:
         steps.append("npm install -g bun")
     steps.append(f"(curl -fsSL {_RELEASE.format(v=v)} | tar xz --strip-components=1 -C /usr/local/cargo/bin "

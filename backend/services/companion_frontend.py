@@ -54,6 +54,7 @@ class Tools(NamedTuple):
     wait: Callable[["Frontend"], Awaitable[tuple[bool, int]]]
     stopped: Callable[[], bool]
     log: Callable[[str], None]
+    analyze_root: Optional[Callable] = None  # Fix #790: yalniz kokteki package.json'u inceler
 
 
 def _package(path: Path) -> dict:
@@ -187,11 +188,16 @@ async def bridge(expected: Optional[int], port: int, stopped: Callable[[], bool]
 async def attach(run: dict, repo_dir: Path, backend_dir: Path, port: int, approved: Optional[str], tools: Tools) -> bool:
     """Gerekiyorsa arayuzu acar ve kosu kaydina ekler. Hicbir hata arka ucun basarisini bozmaz."""
     try:
-        if len(run.get("services") or []) > 1 or await asyncio.to_thread(find_dir, repo_dir, backend_dir) is None:
+        from backend.services import companion_root
+        own_folder = await asyncio.to_thread(find_dir, repo_dir, backend_dir) is not None
+        if len(run.get("services") or []) > 1 or not (own_folder or tools.analyze_root and companion_root.is_ui(repo_dir)):
             return False
         if not await root_is_missing(port):
             return False
-        ui = await asyncio.to_thread(plan, repo_dir, backend_dir, port, tools.analyze)
+        if own_folder:
+            ui = await asyncio.to_thread(plan, repo_dir, backend_dir, port, tools.analyze)
+        else:  # Fix #790
+            ui = await asyncio.to_thread(companion_root.plan, repo_dir, port, tools.analyze, tools.analyze_root)
         if ui is None:
             return False
         if command_risk.gate([ui.install, ui.run], approved):
@@ -204,7 +210,9 @@ async def attach(run: dict, repo_dir: Path, backend_dir: Path, port: int, approv
 
 
 async def _open(run: dict, ui: Frontend, port: int, tools: Tools) -> bool:
-    tools.log(f"[UI] Kök adres 404 veriyor; web arayüzü ayrı klasörde: '{ui.rel}'. Kuruluyor ve başlatılıyor (Fix #555).")
+    where = "depo kökünde (package.json)" if ui.rel == "." else f"ayrı klasörde: '{ui.rel}'"
+    tools.log(f"[UI] Kök adres 404 veriyor; web arayüzü {where}. Kuruluyor ve başlatılıyor "
+              f"(Fix {'#790' if ui.rel == '.' else '#555'}).")
     if ui.install and not await tools.install(ui.path, ui.install):
         tools.log(f"[UYARI] '{ui.rel}' arayüzünün bağımlılıkları kurulamadı; yalnız arka uç açık.")
         return False

@@ -346,6 +346,21 @@ def declared_node_major(pkg_dir: Path) -> int | None:
     return None
 
 
+def _pnpm_range_major(pkg_dir: Path, native: int) -> int | None:
+    """Fix #790 (Koimsurai/sora-to-ki `engines.node: ">=26"`, yerel 24): pnpm kendi projesinin araligina uymayan Node'da
+    ERR_PNPM_UNSUPPORTED_ENGINE ile durur (npm yalniz uyarir); araligin kabul ettigi ilk yeni ana surum."""
+    from backend.services import node_engine_range
+    try:
+        data = json.loads((pkg_dir / "package.json").read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return None
+    engines = data.get("engines") if isinstance(data, dict) else None
+    spec = engines.get("node") if isinstance(engines, dict) else None
+    if not isinstance(spec, str) or detect_package_manager(pkg_dir) != "pnpm" or node_engine_range.allows(spec, native):
+        return None
+    return next((m for m in range(native + 1, native + 7) if node_engine_range.allows(spec, m)), None)
+
+
 def newer_node_major(pkg_dir: Path, native: int | None) -> int | None:
     """Fix #224: bildirilen Node ana surumu yerel Node'dan YENIYSE o ana surum, aksi halde None.
 
@@ -355,7 +370,9 @@ def newer_node_major(pkg_dir: Path, native: int | None) -> int | None:
     if native is None:
         return None
     major = declared_node_major(pkg_dir)
-    if major is None or major <= native:
+    if major is None:
+        return _pnpm_range_major(pkg_dir, native)
+    if major <= native:
         return None
     if engines_range_allows_native(pkg_dir, native):
         return None  # Madde 10ab: engines araligi yerel Node'u karsiliyor; .nvmrc yalniz gelistirici tercihi

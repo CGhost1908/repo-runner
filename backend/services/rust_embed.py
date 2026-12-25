@@ -14,6 +14,8 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from backend.services import container_node
+
 _DERIVE = re.compile(r"derive\s*\([^)]*\b(?:Rust)?Embed\b[^)]*\)\s*\]((?:\s*#\s*\[[^\]]*\])*)")
 _FOLDER = re.compile(r'folder\s*=\s*"([^"\\]+)"')
 _SAFE = re.compile(r"^[A-Za-z0-9_./@+-]+$")
@@ -87,11 +89,9 @@ def embed_prelude(repo_dir: Path) -> str:
 # Fix #263: eksik klasorun ust dizini bir on yuz paketiyse (package.json + scripts.build) cargo'dan once o paket kurulup
 # derlenir (xichan96/dinotty: `frontend/dist` <- frontend/package.json `build`). Tek ve kesin aday gerekir: eksik
 # klasorlerin ust dizinlerinden tam bir tanesi paket ise; birden cok aday ya da paketsiz ust dizin -> yalniz #196
-# `mkdir -p` (eski davranis). Konteynerde Node apt ile kurulur (#250 kalibi); ana makineye dokunulmaz. Derleme
+# `mkdir -p` (eski davranis). Konteynerde Node container_node ile kurulur (#783); ana makineye dokunulmaz. Derleme
 # basarisiz olursa bos klasor kalir ve akis eskisi gibi surer.
 FRONTEND_NOTE = "Fix #263: rust-embed klasörünün ön yüz paketi cargo'dan önce konteynerde kurulup derlenir"
-_NODE_APT = ("(apt-get update && apt-get install -y --no-install-recommends curl ca-certificates nodejs npm"
-             " || echo 'UYARI: nodejs/npm kurulamadi, derlemeye devam ediliyor')")
 
 
 def _has_build_script(pkg: Path) -> bool:
@@ -101,20 +101,6 @@ def _has_build_script(pkg: Path) -> bool:
         return False
     scripts = data.get("scripts") if isinstance(data, dict) else None
     return isinstance(scripts, dict) and isinstance(scripts.get("build"), str) and bool(scripts["build"].strip())
-
-
-def _pm_install(repo_dir: Path, pkg_dir: Path) -> str:
-    d = pkg_dir
-    while True:
-        if (d / "pnpm-lock.yaml").is_file():
-            return "npm install -g pnpm && pnpm install && pnpm run build"
-        if (d / "yarn.lock").is_file():
-            return "npm install -g yarn && yarn install && yarn build"
-        if (d / "package-lock.json").is_file():
-            return "npm ci && npm run build"
-        if d == repo_dir or repo_dir not in d.parents:
-            return "npm install && npm run build"
-        d = d.parent
 
 
 def frontend_build_prelude(repo_dir: Path) -> str:
@@ -131,5 +117,6 @@ def frontend_build_prelude(repo_dir: Path) -> str:
     if len(pkgs) != 1:
         return ""
     rel, pkg_dir = next(iter(pkgs.items()))
-    build = _pm_install(root, pkg_dir)
-    return f"{_NODE_APT}; (cd {rel} && {build} || echo 'UYARI: on yuz derlemesi basarisiz, bos klasorle devam')"
+    major = container_node.major_for(pkg_dir)  # Fix #783
+    build = container_node.build_steps(pkg_dir, major)
+    return f"{container_node.prelude(major)}; (cd {rel} && {build} || echo 'UYARI: on yuz derlemesi basarisiz, bos klasorle devam')"

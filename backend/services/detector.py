@@ -189,6 +189,17 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
             return StackInfo(framework="unknown", is_standard=False, install_command=None, run_command=None,
                              has_dockerfile=False, detected_files=[note], services=[], env_vars=[])
 
+    def analyze_root_package(self, repo_dir: Path, port: int) -> StackInfo:
+        """Fix #790: baska yigin secilse de yalniz kokteki package.json'un servisi (Node surumu uymuyorsa kapsayicida)."""
+        pkg = self._inspect_package_json(repo_dir / "package.json", port)
+        service = {"id": "frontend", "role": "frontend", "name": pkg["name"], "framework": pkg["framework"], "working_dir": ".",
+                   "install_command": pkg["install_command"], "run_command": pkg["run_command"],
+                   "port": pkg.get("port") or port, "enabled": True}
+        info = StackInfo(framework="node", is_standard=True, install_command=service["install_command"],
+                         run_command=service["run_command"], has_dockerfile=False, detected_files=["package.json"],
+                         services=[service] if service["run_command"] else [], env_vars=[])
+        return self._apply_node_era(info, repo_dir)
+
     def _analyze_checked(self, repo_dir: Path, port: int) -> StackInfo:
         backstage = self._detect_backstage(repo_dir)
         if backstage:

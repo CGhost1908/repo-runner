@@ -25,6 +25,15 @@ DISCOVER_EVERY_S = 10.0  # istenen port yanit vermedikce surec agacinin baska po
 _TASKS: set = set()  # create_task referanslari (cop toplayici gorevi erken silmesin)
 
 
+# Fix #784: urunun sozunu verdigi bekleme; deneme dongusu ayni satirdan okur (OpenWeightlifting 286 sn erken kesildi)
+LATE_WAIT_LINE = re.compile(r"\[INFO\] \[[A-Z_]+\] .*en çok (\d+) sn daha bekleniyor \(Fix #606\)")
+
+
+def late_wait_line(role: str, port: int, budget_s: float) -> str:
+    return (f"[INFO] [{role.upper()}] Süreç çalışıyor, :{port} portu henüz açılmadı; en çok {int(budget_s)} sn daha "
+            "bekleniyor (Fix #606). / Still starting; waiting for the port.")
+
+
 def start(coro) -> None:
     task = asyncio.create_task(coro)
     _TASKS.add(task)

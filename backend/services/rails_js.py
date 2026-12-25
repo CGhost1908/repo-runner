@@ -13,18 +13,11 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from backend.services import container_node
 from backend.services.node_codegen import _dir_has_files, _gitignored, _read, _scripts
-from backend.services.node_pm import declared_node_major
 
-DEFAULT_NODE_MAJOR = 24
 BUILDS_DIR = "app/assets/builds"
-# Resmi ruby imajinda curl ve ca-certificates hazirdir; Debian'in nodejs/npm paketi gerekmez (tj/n README'sindeki yol).
-_N_URL = "https://raw.githubusercontent.com/tj/n/master/bin/n"
 _NODE_MODULES_ASSET = re.compile(r"assets\.paths\b[^\n]*node_modules|node_modules[^\n]*assets\.paths")
-
-
-def node_install(major: int) -> str:
-    return f"curl -fsSL -o /usr/local/bin/n {_N_URL} && chmod +x /usr/local/bin/n && n {major} && hash -r"
 
 
 def _package(repo_dir: Path) -> Optional[dict]:
@@ -80,6 +73,6 @@ def js_build_command(repo_dir: Path, has_gem) -> Optional[str]:
     else:
         # corepack Node 24 ile gelir ve packageManager surumunu (yoksa yarn 1 / guncel pnpm) indirir
         install = f"export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 && corepack enable && {pm} install"
-    steps = [node_install(declared_node_major(repo_dir) or DEFAULT_NODE_MAJOR),
+    steps = [container_node.install(container_node.major_for(repo_dir)),
              "export PUPPETEER_SKIP_DOWNLOAD=1", install, *(f"{pm} run {n}" for n in names)]
     return "(" + " && ".join(steps) + " || echo WARNING: JS build failed)"

@@ -1422,8 +1422,7 @@ async def _service_late_watch(run_id: str, proc_key: str, svc: ServiceConfig, pr
     run, found = active_runs[run_id], [svc.port]
     prefix = f"[{svc.role.upper()} :{svc.port}] "
     view = late_health.ServiceView(run, lambda: service_retry.own_lines(run["logs"][log_start:], prefix, with_sidecars=False))
-    log(f"[INFO] [{svc.role.upper()}] Süreç çalışıyor, :{svc.port} portu henüz açılmadı; en çok {int(budget_s)} sn daha "
-        "bekleniyor (Fix #606). / Still starting; waiting for the port.")
+    log(late_health.late_wait_line(svc.role, svc.port, budget_s))
     outcome = await late_health.watch(
         view, proc_key, proc, svc.port, process_runner.check_health, log, on_healthy=lambda: None, on_failed=log,
         budget_s=budget_s, on_port=found.append,
@@ -1566,7 +1565,7 @@ async def _attach_frontend(run_id: str, request: RunRequest, target_dir: Path, s
         return False
     opened = await companion_frontend.attach(
         active_runs[run_id], target_dir, svc_work_dir, request.port, request.approved_risky,
-        companion_frontend.Tools(detector.analyze, install, launch, wait, stopped, log))
+        companion_frontend.Tools(detector.analyze, install, launch, wait, stopped, log, detector.analyze_root_package))
     if not opened:
         opened = await _build_spa_in_project(run_id, request, target_dir, log, stopped)  # Fix #560
     if not opened and (page := await documented_entry.open_path(target_dir, request.port)):  # Fix #558

@@ -13,6 +13,8 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Callable, Optional
 
+from backend.services import container_node
+
 _EMBED_LINE = re.compile(r"^[ \t]*//go:embed[ \t]+(.+?)[ \t]*$", re.M)
 _EMBED_TOKEN = re.compile(r'"([^"\\]*)"|`([^`]*)`|(\S+)')
 _GLOB_CHARS = re.compile(r"[*?\[]")
@@ -25,8 +27,6 @@ _MAX_BYTES = 300_000
 _MAX_TARGETS = 8
 _MAX_FE_DEPTH = 3
 _PLACEHOLDER_TEXT = "Repo Runner yer tutucu: arayuz derlenmedi, //go:embed hedefi eksikti"
-_APT_NODE = ("(apt-get update && apt-get install -y --no-install-recommends curl ca-certificates nodejs npm"
-             " || echo 'UYARI: Node kurulamadi, arayuz derlenemeyebilir')")
 
 
 def _embed_patterns(text: str) -> list[tuple[str, bool]]:
@@ -265,17 +265,12 @@ def _frontends(repo_dir: Path) -> list[dict]:
 
 
 def _frontend_cmd(repo_dir: Path, fe_dir: str) -> Optional[str]:
-    from backend.services.node_pm import detect_package_manager
     if not _safe_rel(repo_dir, fe_dir) and fe_dir != ".":
         return None
     pkg_dir = repo_dir if fe_dir == "." else repo_dir.joinpath(*fe_dir.split("/"))
-    pm = detect_package_manager(pkg_dir)
-    if pm == "npm":
-        prep, install = "", ("npm ci" if (pkg_dir / "package-lock.json").is_file() else "npm install")
-    else:
-        prep, install = f"npm install -g {pm} && ", f"{pm} install"
+    steps = container_node.build_steps(pkg_dir, container_node.major_for(pkg_dir))  # Fix #783
     cd = "" if fe_dir == "." else f"cd {_q(fe_dir)} && "
-    return f"({cd}{prep}{install} && {pm} run build) || echo 'UYARI: arayuz derlenemedi, yer tutucu kullanilacak'"
+    return f"({cd}{steps}) || echo 'UYARI: arayuz derlenemedi, yer tutucu kullanilacak'"
 
 
 def go_embed_plan(repo_dir: Path) -> dict:
@@ -315,13 +310,13 @@ def go_embed_plan(repo_dir: Path) -> dict:
                 used.append(fe["dir"])
     pre = []
     if fes:
-        pre.append(_APT_NODE)
+        pre.append(container_node.prelude(container_node.major_for(repo_dir / used[0])))
         pre.extend(fes)
     pre.extend(cmds)
     names = ", ".join(label)
     if used:
         note = (f"Fix #157: //go:embed hedefi eksik ({names}) → önce arayüz derlenecek ({', '.join(used)}; konteynerde "
-                "apt ile Node kurulur); derleme başarısız olursa yer tutucu dosya konur ve arayüz eksik kalır, tam başarı değildir")
+                "Node kurulur); derleme başarısız olursa yer tutucu dosya konur ve arayüz eksik kalır, tam başarı değildir")
     else:
         note = (f"Fix #157: //go:embed hedefi eksik ({names}) ve repoda derlenecek arayüz yok → yer tutucu dosya "
                 "konulacak; arayüz eksik, tam başarı değil")

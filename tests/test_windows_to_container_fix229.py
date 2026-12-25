@@ -49,7 +49,7 @@ def test_same_pip_install_and_run_in_python_image_with_npm_installed_inside(win,
     cmd = out["run_command"]
     assert out["framework"] == "django_docker" and out["install_command"] is None and sig.tool == "npm"
     assert " python:3 sh -c " in cmd and "-p 8308:8308" in cmd
-    assert "apt-get install -y --no-install-recommends nodejs npm" in cmd
+    assert cmd.index("&& n 24 &&") < cmd.index("pip install .")
     assert f"pip install . && {container_step()} && python src/manage.py runserver 0.0.0.0:8308" in cmd
     assert cmd.index("apt-get") < cmd.index("pip install")
 

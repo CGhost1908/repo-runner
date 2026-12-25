@@ -51,4 +51,4 @@ def test_fragment_survives_the_docker_shell(tmp_path):
     repo = _repo(tmp_path, ["jsbundling-rails"], {"scripts": {"build": "x"}})
     cmd = analyze_polyglot(repo, 8308, [], []).run_command
     script = cmd.split(' sh -c "', 1)[1]
-    assert "$" not in script and script.count('"') == 1 and "tj/n/master/bin/n" in script
+    assert "$" not in script and script.count('"') == 1 and "tj/n/v10.2.0/bin/n" in script

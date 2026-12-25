@@ -16,7 +16,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from backend.services import case_safe_container, distro_requirements, node_engine_range, node_rust_image, pkg_resources_dep, wasm_pack_step
+from backend.services import case_safe_container, container_node, distro_requirements, node_engine_range, node_rust_image, pkg_resources_dep, wasm_pack_step
 
 RETRY_KEY = "container_retry"
 TAIL_LINES = 150
@@ -27,6 +27,7 @@ APT_PACKAGES = {
     "zip": "zip", "unzip": "unzip", "make": "make", "msgfmt": "gettext", "npm": "nodejs npm", "npx": "nodejs npm",
     "node": "nodejs",
 }
+_NODE_TOOLS = ("npm", "npx", "node")  # Fix #783: apt surumu yalniz yedek
 _PM = ("pnpm", "npm", "yarn", "npx", "bun")
 # Fix #227: Windows'ta bulunmayan POSIX araclari (izin listesi; Linux imajinda zaten var ya da apt ile kurulur).
 POSIX_TOOLS = frozenset({"lsof", "fuser", "netstat", "ss", "kill", "pkill", "pgrep", "ps", "grep", "sed", "awk", "rm",
@@ -267,6 +268,12 @@ def _is_python_service(svc: dict) -> bool:
         _first(svc.get("run_command")) in ("python", "python3")
 
 
+def _tool_prelude(tool: str, extra: tuple, repo_dir: Path) -> str:
+    node = container_node.prelude(container_node.major_in(repo_dir)) if tool in _NODE_TOOLS else ""
+    apt = _apt_prefix("" if node else tool, extra).rstrip("; ")
+    return "; ".join(part for part in (node, apt) if part)
+
+
 def _python_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
     """Resmi `python:3` imaji; ayni pip kurulumu ve calistirma komutu, eksik arac yalniz konteynerde apt ile.
     Fix #341 (`system_header`): paketler deponun packages.txt'sinden, imaj requires-python'a uyan surumden."""
@@ -301,7 +308,7 @@ def _python_container(svc: dict, repo_dir: Path, sig: Signature) -> dict | None:
         install = f"{install} && {pkg_resources_dep.container_step()}"  # Fix #666
     cmd = polyglot._containerize(repo_dir, svc["port"], image, f"{cd}{install}" if install else None,
                                  f"{cd}{run}" if not install else run, app_port=svc["port"],
-                                 pre="; ".join(p for p in (_apt_prefix(sig.tool, extra).rstrip("; "), RUSTUP if rust else "") if p))
+                                 pre="; ".join(p for p in (_tool_prelude(sig.tool, extra, repo_dir), RUSTUP if rust else "") if p))
     return {**svc, "framework": f"{svc.get('framework', 'python')}_docker", "install_command": None, "run_command": cmd}
 
 

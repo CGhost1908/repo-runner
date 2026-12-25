@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Optional
 
-from backend.services import path_guard
+from backend.services import docker_rust_profile, path_guard
 from backend.services import native_tools
 from backend.services.distro_requirements import has_distro_version
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
@@ -890,6 +890,8 @@ class EnvManager:
                     if log_cb:
                         if is_dotnet:
                             log_cb(f"[WAIT] Restoring NuGet packages & compiling .NET project{pkg_hint}... ({elapsed}s elapsed)")
+                        elif venv_cmd[:2] == ["docker", "build"]:  # Fix #785: imaj derlemesi "paket kurulumu" gorunuyordu
+                            log_cb(f"[WAIT] Building Docker image... ({elapsed}s elapsed)")
                         else:
                             log_cb(f"[WAIT] Downloading / installing packages{pkg_hint}... ({elapsed}s elapsed)")
                     state["last_log"] = time.time()
@@ -1151,8 +1153,10 @@ class EnvManager:
                 return rc_retry == 0
             return False
 
-        if tokens[0].lower() == "docker" and not self.ensure_docker_daemon(log_cb):
-            return False
+        if tokens[0].lower() == "docker":
+            if not self.ensure_docker_daemon(log_cb):
+                return False
+            tokens = docker_rust_profile.lighten(repo_dir, tokens, log_cb or (lambda _line: None))  # Fix #785
 
         # Handle other non-Python native CLI tools (cargo, go, mvn, gradle, composer)
         if tokens[0].lower() not in ("pip", "pip3", "python", "python3", "py", "poetry", "pipenv", "uv"):
