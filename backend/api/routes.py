@@ -943,12 +943,12 @@ async def _live_sidecar_env(run_id: str) -> Optional[dict[str, str]]:
     return await asyncio.to_thread(process_runner.process_env, run_id)
 
 
-async def _run_migrate(cmd: list[str], cwd: Path, env: dict[str, str], log) -> bool:
+async def _run_migrate(cmd: list[str], cwd: Path, env: dict[str, str], log, timeout_s: float = 300) -> bool:
     """`migrate --noinput` bir kez; son satirlari gunluge yazilir. Basarisizsa False."""
     try:
         done = await asyncio.to_thread(
             subprocess.run, cmd, cwd=str(cwd), env={**os.environ, **env}, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=timeout_s)
     except (OSError, subprocess.SubprocessError) as exc:
         log(f"[WARNING] migrate çalıştırılamadı: {exc}")
         return False
@@ -960,14 +960,15 @@ async def _run_migrate(cmd: list[str], cwd: Path, env: dict[str, str], log) -> b
 
 
 async def _django_migrate_in_place(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
-                                   stack_info, log, cmd: list[str], env: dict[str, str]) -> bool:
+                                   stack_info, log, cmd: list[str], env: dict[str, str],
+                                   timeout_s: float = 300, note: Optional[str] = None) -> bool:
     """Fix #359: yan servis (PostgreSQL) VARKEN `migrate --noinput` sunucunun kendi ortamiyla (tasinan port/ad dahil)
     calisir. Sunucu ve yan servis durdurulmaz (eskiden `stop` pod'u siliyor, migrate olmayan veritabanina baglaniyordu,
     yeniden deneme bos bir pod kuruyordu); Django yeniden baslamadan yeni semayi gorur, saglik kontrolu yinelenir."""
     run = active_runs[run_id]
     run.pop("app_error", None)  # deneme dongusu bu isareti gorunce kosuyu bitirip /stop cagiriyor
     run["status"] = StatusEnum.INSTALLING
-    log("[RETRY] Veritabanı şeması yok (Fix #290/#315/#359): sunucu ve yan servis AYAKTA bırakıldı, `migrate --noinput` "
+    log(note or "[RETRY] Veritabanı şeması yok (Fix #290/#315/#359): sunucu ve yan servis AYAKTA bırakıldı, `migrate --noinput` "
         "yan servis veritabanında bir kez çalıştırılıyor.")
 
     def _give_up() -> bool:
@@ -975,7 +976,7 @@ async def _django_migrate_in_place(run_id: str, request: RunRequest, target_dir:
         run["status"] = StatusEnum.RUNNING
         return False
 
-    if not await _run_migrate(cmd, svc_work_dir, env, log):
+    if not await _run_migrate(cmd, svc_work_dir, env, log, timeout_s):
         return _give_up()
     run["status"] = StatusEnum.RUNNING
     healthy, live_port = await _health_with_port_discovery(
@@ -993,6 +994,31 @@ async def _django_migrate_in_place(run_id: str, request: RunRequest, target_dir:
     return True
 
 
+async def _boxed_django_target(run_id: str, target_dir: Path, svc_work_dir: Path,
+                               run_command: Optional[str]) -> tuple[Optional[list[str]], bool]:
+    """Fix #687: (ayaktaki kapsayicida kosacak migrate komutu, veritabani bu kosunun mu); kapsayici sorulamazsa (None, False)."""
+    from backend.services import django_migrate_retry as retry
+    container = getattr(process_runner, "container_name", lambda key: None)(run_id)
+    manage = retry.boxed_manage(run_command)
+    if not container or not manage:
+        return None, False
+    shell = ["docker", "exec", container, "sh", "-c"]
+    try:
+        probe = await asyncio.to_thread(
+            subprocess.run, [*shell, f"{manage} shell -c {shlex.quote(retry.TARGET_PROBE)}"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None, False
+    target = retry.parse_target(probe.stdout or "")
+    if target is None:
+        return None, False
+    names: list[str] = []
+    if process_runner.has_sidecar(run_id):
+        infra = await asyncio.to_thread(sidecars.infra_for, svc_work_dir, target_dir)
+        names = [sidecars.LOOPBACK, "localhost", *sidecars._host_names(infra)]
+    return [*shell, f"{manage} migrate --noinput"], retry.is_own_boxed_database(target, names)
+
+
 async def _try_django_container_migrate(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                         stack_info, log) -> bool:
     """Fix #609: kapsayicidaki Django semasiz (HTTP 500): ayni komut, sunucudan once `migrate --noinput` ile bir kez."""
@@ -1008,6 +1034,15 @@ async def _try_django_container_migrate(run_id: str, request: RunRequest, target
     if command_risk.gate([cmd], request.approved_risky):
         run.pop(django_migrate_retry.RETRY_KEY, None)
         return False
+    inside, own = await _boxed_django_target(run_id, target_dir, svc_work_dir, stack_info.run_command)
+    if inside and not own:
+        log("[WARNING] Veritabanı şeması yok ama veritabanının bu koşuya ait olduğu doğrulanamadı; göç çalıştırılmadı (Fix #687).")
+        return False
+    if inside:
+        return await _django_migrate_in_place(
+            run_id, request, target_dir, svc_work_dir, stack_info, log, inside, {}, django_migrate_retry.EXEC_MIGRATE_S,
+            "[RETRY] Kapsayıcıdaki Django'nun veritabanı şeması yok (Fix #609/#687): `migrate --noinput` aynı kapsayıcının "
+            "içinde bir kez çalıştırılıyor; kurulum yinelenmiyor.")
     run.pop("app_error", None)  # Fix #480
     log("[RETRY] Kapsayıcıdaki Django'nun veritabanı şeması yok (Fix #609): aynı komut, önce `migrate --noinput` ile bir kez yeniden deneniyor.")
     await asyncio.to_thread(process_runner.stop, run_id)

@@ -55,6 +55,36 @@ def container_plan(run: dict, lines, run_command: Optional[str]) -> Optional[str
     return _BOXED_RUNSERVER.sub(lambda m: f"{m.group(1)} migrate --noinput && {m.group(0)}", cmd)
 
 
+# Fix #687 (pretalx/pretalx c0d6ac7): #609 kapsayiciyi silip `pip install .`i (1900 sn) bastan kosturuyordu; ikinci kosu goce hic
+# varamadi. Goc ayaktaki kapsayicinin icinde (`docker exec`) kosar; Django yeniden baslamadan yeni semayi gorur.
+EXEC_MIGRATE_S = 900.0  # baglama noktasindaki SQLite'a yazmak yavas
+_CD = re.compile(r"(?:^|[;&]\s*)cd\s+([\w./-]+)\s*&&")
+
+
+def boxed_manage(run_command: Optional[str]) -> Optional[str]:
+    """Kapsayici betigindeki `[cd X &&] [A=1] python <manage.py>`; calisma klasoru belirsizse None."""
+    script = (run_command or "").partition(" sh -c ")[2].strip().strip('"')
+    found = list(_BOXED_RUNSERVER.finditer(script))
+    if len(found) != 1:
+        return None
+    before = script[:found[0].start()]
+    folders = _CD.findall(before)
+    if len(re.findall(r"\bcd\s", before)) != len(folders) or len(folders) > 1:
+        return None
+    return "".join(f"cd {d} && " for d in folders) + found[0].group(1)
+
+
+def is_own_boxed_database(target: dict, sidecar_names) -> bool:
+    """Kapsayici icinden okunan hedef bu kosunun mu: SQLite (depo kopyasi) ya da pod'daki yan servis (`sidecar_names`)."""
+    if str(target.get("engine")).endswith(("sqlite3", "spatialite")):
+        return True
+    names = set(sidecar_names)
+    host = "127.0.0.1" if target.get("host") in names else target.get("host")
+    default = next((p for name, p in _ENGINE_PORTS if name in str(target.get("engine"))), "")
+    return bool(names) and is_own_database({**target, "host": host, "port": target.get("port") or default},
+                                           {p: p for _, p in _ENGINE_PORTS})
+
+
 def plan(run: dict, lines, run_command: Optional[str]) -> Optional[str]:
     """Calistirilacak migrate komutu (ve `run[RETRY_KEY]` isaretlenir) ya da None."""
     if run.get(RETRY_KEY):
