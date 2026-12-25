@@ -1376,6 +1376,22 @@ def _dead_compose_host(value: str, names: set[str]) -> bool:
     return bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", text)) and text != "localhost" and text not in names
 
 
+_NOT_A_HOST = re.compile(r"(?:^|_|PG|DB)(?:USER(?:NAME)?|PASS(?:WORD|WD)?|NAME|DB|DATABASE|SCHEMA|CONNECTION|DRIVER|ENGINE|DIALECT|TYPE)$",
+                         re.IGNORECASE)
+
+
+def loopback_value(key: str, value: str, names: set[str]) -> Optional[str]:
+    """`value` with the sidecar service name as host turned into 127.0.0.1; None when it names no sidecar host.
+
+    Fix #746 (ardinbig/storm-api 4866749): POSTGRES_USER=postgres was taken for the host `postgres` -> `password authentication
+    failed for user "127.0.0.1"`. A bare name in a user, password, database-name or driver key is never a host."""
+    text = str(value).strip().strip("\"'")
+    if text in names:
+        return None if _NOT_A_HOST.search(key) else LOOPBACK
+    m = re.fullmatch(r"([A-Za-z][\w+.-]*://(?:[^@/]*@)?)([^:/?#@]+)(.*)", text)
+    return f"{m.group(1)}{LOOPBACK}{m.group(3)}" if m and m.group(2) in names else None
+
+
 def native_host_env(app_dir: Path, services: list[dict]) -> dict[str, str]:
     """{KEY: value with the sidecar service name replaced by 127.0.0.1} from the app's .env (template when absent)."""
     names = set(_host_names(services))
@@ -1387,13 +1403,9 @@ def native_host_env(app_dir: Path, services: list[dict]) -> dict[str, str]:
     for key, val in env.items():
         if not _CONN_KEY.search(key):
             continue
-        text = str(val).strip().strip("\"'")
-        if text in names:
-            out[key] = LOOPBACK
-            continue
-        m = re.fullmatch(r"([A-Za-z][\w+.-]*://(?:[^@/]*@)?)([^:/?#@]+)(.*)", text)
-        if m and m.group(2) in names:
-            out[key] = f"{m.group(1)}{LOOPBACK}{m.group(3)}"
+        local = loopback_value(key, val, names)
+        if local is not None:
+            out[key] = local
     return out
 
 
@@ -1408,9 +1420,7 @@ def compose_env_file_env(repo_dir: Path, services: list[dict], own_envs: list[Pa
     for key, val in compose_env_file_values(repo_dir).items():
         if key in own or not _CONN_KEY.search(key):
             continue
-        text = str(val).strip().strip("\"'")
-        m = re.fullmatch(r"([A-Za-z][\w+.-]*://(?:[^@/]*@)?)([^:/?#@]+)(.*)", text)
-        out[key] = LOOPBACK if text in names else f"{m.group(1)}{LOOPBACK}{m.group(3)}" if m and m.group(2) in names else text
+        out[key] = loopback_value(key, val, names) or str(val).strip().strip("\"'")
     return out
 
 
@@ -1430,12 +1440,9 @@ def compose_app_host_env(repo_dir: Path, services: list[dict], own_envs: list[Pa
         # env_file) says redirect_db_dev, the container name; `db` exists nowhere.
         if key in own and not (key.upper().endswith("HOST") and _dead_compose_host(own[key], names)):
             continue
-        text = str(val).strip().strip("\"'")
-        m = re.fullmatch(r"([A-Za-z][\w+.-]*://(?:[^@/]*@)?)([^:/?#@]+)(.*)", text)
-        if text in names:
-            out[key] = LOOPBACK
-        elif m and m.group(2) in names:
-            out[key] = f"{m.group(1)}{LOOPBACK}{m.group(3)}"
+        local = loopback_value(key, val, names)
+        if local is not None:
+            out[key] = local
     return out
 
 

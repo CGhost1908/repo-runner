@@ -14,16 +14,6 @@ from typing import Iterable, Optional
 from backend.services import compose_full_env, local_secret, sidecars
 
 _THIRD_PARTY = re.compile(r"API_?KEY|CLIENT_?SECRET|ACCESS_?KEY|PRIVATE_?KEY|AWS_|STRIPE|OPENAI|ANTHROPIC", re.I)
-_URL_HOST = re.compile(r"([A-Za-z][\w+.-]*://(?:[^@/]*@)?)([^:/?#@]+)(.*)")
-
-
-def _to_loopback(value: str, names: set[str]) -> str:
-    """Yan servis adi konak olan degerde konak 127.0.0.1 olur (pod portu orada yayimlanir); digerleri aynen."""
-    text = value.strip().strip("\"'")
-    if text in names:
-        return sidecars.LOOPBACK
-    m = _URL_HOST.fullmatch(text)
-    return f"{m.group(1)}{sidecars.LOOPBACK}{m.group(3)}" if m and m.group(2) in names else value
 
 
 def compose_path(repo_dir: Path) -> Optional[Path]:
@@ -57,7 +47,7 @@ def app_environment(repo_dir: Path, services: list[dict], own_envs: Iterable[Pat
                 continue
             resolved = sidecars.resolve_vars(raw, variables)
             if resolved:  # bos / cozulemeyen deger verilmez
-                out[key] = _to_loopback(resolved, names)
+                out[key] = sidecars.loopback_value(key, resolved, names) or resolved
         for key, value in _command_secrets(svc).items():  # Fix #602
             if key not in taken:
                 out.setdefault(key, value)
