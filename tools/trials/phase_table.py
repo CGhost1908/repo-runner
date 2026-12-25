@@ -576,6 +576,27 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#790", "3eef837", ["Koimsurai/sora-to-ki"]),        # arka uc kosarken depo kokundeki web arayuzu de acilir
     ("#791", "44af575", ["safe-global/safe-client-gateway"]),  # node imajinda yarn yoksa corepack ile kurulur; yarida kalan yan servis indirmesi yinelenir
     ("#792", "f229c8f", ["liberusoftware/project-real-estate-laravel-php-filament"]),  # PHP kapsayicisinin hazirligi surerken kosu kesilmez
+    # Madde 10bp: #793-#797 (#796 numarali commit yok) ve RULES disinda kalmis #611-#614, #621-#627, #663-#665, #763; repolar commit govdelerinin "Neden" satirindan.
+    # #600 (#592/#621/#624'un cok servisli yeniden denemesi) ve #776 (pip/cargo onbellek hizi) belirli repo bildirmez
+    ("#793", "c9759cb", ["golevelup/nestjs"]),            # kitaplik deposunun integration/ test uygulamasi depo uygulamasi sayilmaz
+    ("#794", "ce522e0", ["mx-space/core"]),               # uygulamanin kisa buldugu kendi gizli degeri yerelde rastgele uretilir
+    ("#795", "ac3d4ac", ["mx-space/core"]),               # deponun kosucusu cokmus sunucuda dosya degisikligi bekliyorsa bekleme erken biter
+    ("#797", "cd17cc3", ["Deali-Axy/StarBlog"]),          # tr-TR Windows'ta yerel .NET sureci en-US kulturuyle calisir
+    ("#611", "21731ef", ["rim-platform/rim-server"]),     # sablonda bos veritabani parolasi tanimsiz sayilir
+    ("#612", "2680d81", ["rim-platform/rim-server"]),     # SeaORM goc kasasi pod veritabaninda sunucudan once calisir
+    ("#613", "201bd4c", ["iloveitaly/python-starter-template", "rim-platform/rim-server"]),  # uygulamanin kendi adresi yerel adresle verilir
+    ("#614", "d813bfb", ["manyfold3d/manyfold"]),         # uygulama katilmadan kaybolan pod motor kopmasi sayilir
+    ("#621", "9e3ca48", ["gnacho/netpulse"]),             # reddedilen yer tutucu yerine yerelde rastgele deger
+    ("#622", "db922d8", ["bitmakerla/estela"]),           # sabitlerin uretildigi Python surumu secilir
+    ("#623", "025e35d", ["bitmakerla/estela"]),           # derlenemeyen paketin sabiti gevser, oteki sabitler kalir
+    ("#624", "e94c21b", ["ikp4success/shopasource"]),     # compose yoksa veritabani CI services tanimindan kurulur
+    ("#625", "ebabdae", ["opendatacube/datacube-ows"]),   # README'nin kok .env kopyasi sablon adindan bagimsiz
+    ("#626", "608b1e8", ["opendatacube/datacube-ows"]),   # README'nin ana compose ile actigi dosyadaki veritabani da kurulur
+    ("#627", "b0885d4", ["opendatacube/datacube-ows"]),   # compose'un bagladigi ayar klasoru Dockerfile uygulamasina salt okunur verilir
+    ("#663", "5dff6a5", ["activist-org/activist", "nuxt-hub/core", "una-ui/una-ui", "exa-studio/ApiVault"]),  # duyurulmayan yan port uygulama diye benimsenmez
+    ("#664", "683dd3f", ["davidefiocco/streamlit-fastapi-model-serving"]),  # uv'nin yazdigi ABI etiketlerine gore Python surumu
+    ("#665", "dc61572", ["Crossmint/crossmint-sdk"]),     # yerel calistirma adimindaki derleme de beklemeyi uzatir
+    ("#763", "555d809", ["pretalx/pretalx"]),             # Java/.NET/ara npm ciktilari adli birimde (#764 ile ayni commit)
 ]
 
 
