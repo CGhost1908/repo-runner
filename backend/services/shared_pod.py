@@ -47,7 +47,9 @@ class SharedPod:
 
     def plan(self, repo_dir: Path, folder: Path, others: list[Member]) -> list[dict]:
         """Sahibin yan servisleri + oteki servislerin KENDI klasorunde bildirilip pod'da karsiligi (ad, port) olmayanlar."""
-        out = self._tagged(folder, repo_dir) or sidecars.infra_services(repo_dir)
+        own = self._tagged(folder, repo_dir)
+        out = [next((o for o in own if o["name"] == s["name"] and o["image"] == s["image"]), s)  # Fix #617
+               for s in sidecars.infra_for(folder, repo_dir)]
         if not out:  # bu servis yan servis istemiyor; isteyen sonraki servis pod'un sahibi olur
             return []
         for other in others:

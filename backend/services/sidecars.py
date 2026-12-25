@@ -581,6 +581,19 @@ def infra_services(repo_dir: Path) -> list[dict]:
     return out
 
 
+def infra_for(svc_dir: Path, repo_dir: Path) -> list[dict]:
+    """Services for the app in `svc_dir`: its own folder's, else the repo root's.
+
+    Fix #617 (vulnwatch/sentinel): `backend/.env` alone yielded a guessed redis (#363), so the root compose with the real
+    postgres was never read. A guess from an .env gives way to the root's declared services; what the root lacks is kept."""
+    own = infra_services(svc_dir)
+    if svc_dir.resolve() == repo_dir.resolve() or not all(s.get("env_loopback") for s in own):
+        return own
+    root = infra_services(repo_dir)
+    taken = {cont for s in root for _, cont in _pairs(s)}
+    return root + [s for s in own if not {cont for _, cont in _pairs(s)} & taken]
+
+
 _DB_SCHEMES = {"postgres": ("postgres", "postgresql"), "mysql": ("mysql", "mysql2"), "mariadb": ("mysql", "mysql2")}
 _DB_USER_KEYS = {"postgres": ("POSTGRES_USER", "POSTGRES_PASSWORD"), "mysql": ("MYSQL_USER", "MYSQL_PASSWORD"),
                  "mariadb": ("MARIADB_USER", "MARIADB_PASSWORD")}

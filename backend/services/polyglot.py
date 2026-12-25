@@ -1128,7 +1128,9 @@ def _php_missing_exts(repo_dir: Path) -> list[str]:
     missing = _php_required_exts(repo_dir) - _PHP_BUILTIN_EXTS
     implicit = laravel_db_sidecar.implicit_driver(repo_dir)
     if implicit:  # Fix #493: composer:2 imajinda pdo_mysql/redis yok, `package:discover` "could not find driver" ile duser
-        missing |= {_PHP_DB_DRIVER_EXT[implicit]} | ({"redis"} if laravel_db_sidecar.needs_phpredis(repo_dir) else set())
+        missing |= {_PHP_DB_DRIVER_EXT[implicit]}
+    if laravel_db_sidecar.needs_phpredis(repo_dir):  # Fix #493, #616
+        missing |= {"redis"}
     if not missing:
         return []
     driver = _php_db_driver_ext(repo_dir)  # Fix #305
@@ -2049,6 +2051,8 @@ def _laravel_prepare(repo_dir: Path) -> list[str]:
         # Fix #297: the step exists only because the key is empty in the file read above, so no runtime grep guard
         # (trial 913c86b: statamic/reviactyl kept `APP_KEY=` and MissingAppKeyException, no "key set" line in any log).
         steps.append("(php artisan key:generate --force || echo 'UYARI: key:generate basarisiz, sunucu yine de baslatiliyor')")
+        # Fix #615: composer betigi `config:cache` kosmussa onbellekte bos APP_KEY kalir ve .env okunmaz (eusonlito/GPS-Tracker)
+        steps.append("(php artisan config:clear || echo 'UYARI: config:clear basarisiz, sunucu yine de baslatiliyor')")
     from backend.services import laravel_db_sidecar
     server_db = _LARAVEL_SERVER_DB.search(text) or laravel_db_sidecar.implicit_driver(repo_dir)  # Fix #493
     if server_db and sidecars.infra_services(repo_dir):

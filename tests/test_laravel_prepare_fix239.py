@@ -21,7 +21,8 @@ def test_empty_app_key_and_mariadb_sidecar(tmp_path):
     steps = run.split(" && ")
     assert steps[0] == "([ -f .env ] || cp .env.example .env)"
     assert steps[1].startswith("(php artisan key:generate --force")  # Fix #297: no runtime grep guard
-    assert steps[2].startswith("(php artisan migrate --force || echo") and steps[3] == SERVE
+    assert steps[2].startswith("(php artisan config:clear")  # Fix #615
+    assert steps[3].startswith("(php artisan migrate --force || echo") and steps[4] == SERVE
 
 
 def test_existing_key_is_never_regenerated(tmp_path):
