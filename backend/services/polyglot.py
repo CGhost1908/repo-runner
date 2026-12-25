@@ -3397,6 +3397,11 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
             found_markers = list(found_markers) + [sibling_note]
         docker_run = plan.get("docker_run") or plan["run"]
         if plan["framework"] == "php" and "artisan serve" in docker_run:  # Fix #296
+            from backend.services import laravel_assets
+            with_assets = laravel_assets.with_build(repo_dir, docker_run, port)  # Fix #771
+            if with_assets != docker_run:
+                docker_run = with_assets
+                found_markers = list(found_markers) + [laravel_assets.NOTE]
             docker_run = laravel_serve_keep_env(docker_run)
         # Fix #353: `cargo build && cargo run` compiled every crate twice on the bind mount (fluidbox: `Finished in 6m 59s`, then
         # 246 crates again until the 973 s cap; rim-server 7m14s + 5m45s). `cargo run` builds what it runs, so Rust containers
