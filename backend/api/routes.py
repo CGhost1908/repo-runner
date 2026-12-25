@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, early_verdict, env_placeholders, go_copied_package, late_health, named_env_retry, placeholder_login, port_adoption, service_links, service_retry, shared_pod
+from backend.services import build_progress, documented_config, early_verdict, env_placeholders, go_copied_package, late_health, named_env_retry, placeholder_login, step_stream, port_adoption, service_links, service_retry, shared_pod
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -512,16 +512,12 @@ async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, targ
     env = with_corepack_shims({**os.environ, **extra_env, **step_env, **pinned})
     log(f"[MIGRATE] Fix #488: `{step.command}` yan servis veritabanında sunucudan önce bir kez çalışıyor.")
     try:
-        done = await asyncio.to_thread(
-            subprocess.run, cmd, cwd=str(svc_dir), env=env, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=600)
+        code = await asyncio.to_thread(step_stream.run, cmd, cwd=str(svc_dir), env=env, timeout=600, cap=900, log=log)  # Fix #769
     except (OSError, subprocess.SubprocessError) as exc:
         log(f"[WARNING] şema göçü çalıştırılamadı: {type(exc).__name__}")
         return
-    for line in ((done.stdout or "") + (done.stderr or "")).splitlines()[-8:]:
-        log(f"[migrate] {line}")
-    if done.returncode != 0:
-        log(f"[WARNING] şema göçü başarısız (çıkış {done.returncode}); sunucu yine de başlatılıyor.")
+    if code != 0:
+        log(f"[WARNING] şema göçü başarısız (çıkış {code}); sunucu yine de başlatılıyor.")
 
 
 async def _start_sidecars_if_needed(
@@ -950,19 +946,17 @@ async def _live_sidecar_env(run_id: str) -> Optional[dict[str, str]]:
 
 
 async def _run_migrate(cmd: list[str], cwd: Path, env: dict[str, str], log, timeout_s: float = 300) -> bool:
-    """`migrate --noinput` bir kez; son satirlari gunluge yazilir. Basarisizsa False."""
+    """`migrate --noinput` bir kez; ciktisi gunluge akar (Fix #769). Basarisizsa False."""
+    from backend.services.django_migrate_retry import EXEC_MIGRATE_S
     try:
-        done = await asyncio.to_thread(
-            subprocess.run, cmd, cwd=str(cwd), env={**os.environ, **env}, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=timeout_s)
+        code = await asyncio.to_thread(step_stream.run, cmd, cwd=str(cwd), env={**os.environ, **env}, timeout=timeout_s,
+                                       cap=EXEC_MIGRATE_S, log=log)
     except (OSError, subprocess.SubprocessError) as exc:
         log(f"[WARNING] migrate çalıştırılamadı: {exc}")
         return False
-    for line in ((done.stdout or "") + (done.stderr or "")).splitlines()[-15:]:
-        log(f"[migrate] {line}")
-    if done.returncode != 0:
-        log(f"[WARNING] migrate başarısız (çıkış {done.returncode}); yeniden denenmiyor.")
-    return done.returncode == 0
+    if code != 0:
+        log(f"[WARNING] migrate başarısız (çıkış {code}); yeniden denenmiyor.")
+    return code == 0
 
 
 async def _django_migrate_in_place(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,

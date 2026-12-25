@@ -74,6 +74,7 @@ def _run(tmp_path, monkeypatch, *, multi, target=OWN, sidecar=True, code=0, stop
 
     monkeypatch.setattr(routes, "process_runner", runner)
     monkeypatch.setattr(routes.subprocess, "run", run)
+    monkeypatch.setattr(routes.step_stream, "run", lambda cmd, **kw: run(cmd, **kw).returncode)  # Fix #769
     monkeypatch.setattr(sidecars, "pod_host_ports", lambda pod: {5432: 56615})
     monkeypatch.setattr(sidecars, "infra_services", lambda d: [])
     monkeypatch.setattr(routes.repo_manager, "prepare_repo", lambda req, rid: tmp_path)

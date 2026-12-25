@@ -36,6 +36,7 @@ def _run(tmp_path, monkeypatch, target, *, log=LOG, cmd=CMD, code=0, sidecar=Fal
 
     monkeypatch.setitem(routes.active_runs, "r687", {"logs": list(log), "app_error": "http_500", "status": "running"})
     monkeypatch.setattr(routes.subprocess, "run", run)
+    monkeypatch.setattr(routes.step_stream, "run", lambda cmd, **kw: run(cmd, **kw).returncode)  # Fix #769
     monkeypatch.setattr(routes, "_execute_pipeline", pipeline)
     monkeypatch.setattr(routes, "_health_with_port_discovery", healthy)
     monkeypatch.setattr(routes.ProjectMetaManager, "record_run_result", lambda **k: None)

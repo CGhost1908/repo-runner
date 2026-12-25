@@ -172,6 +172,7 @@ def test_missing_django_schema_is_migrated_without_stopping_anything(tmp_path, m
         return SimpleNamespace(returncode=0, stdout="OK", stderr="")
 
     monkeypatch.setattr(routes.subprocess, "run", migrate)
+    monkeypatch.setattr(routes.step_stream, "run", lambda cmd, **kw: migrate(cmd, **kw).returncode)  # Fix #769
     run, _ = _run(tmp_path, monkeypatch, runner)
     assert calls == [(["manage.py", "migrate", "--noinput"], "127.0.0.1")]
     assert len(runner.started) == 2 and runner.stopped == [] and run["is_healthy"] is True and "app_error" not in run
