@@ -597,6 +597,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#664", "683dd3f", ["davidefiocco/streamlit-fastapi-model-serving"]),  # uv'nin yazdigi ABI etiketlerine gore Python surumu
     ("#665", "dc61572", ["Crossmint/crossmint-sdk"]),     # yerel calistirma adimindaki derleme de beklemeyi uzatir
     ("#763", "555d809", ["pretalx/pretalx"]),             # Java/.NET/ara npm ciktilari adli birimde (#764 ile ayni commit)
+    # Madde 10bq: #798/#799 (8a606a8, 9912bec) 10bp'den sonra indi; repolar commit govdelerinin "Neden" satirindan.
+    ("#798", "8a606a8", ["OpenReservation/OpenReservation"]),  # argumansiz CreateSlimBuilder: adres ASPNETCORE_URLS ile, launch profili kapali
+    ("#799", "9912bec", ["mx-space/core"]),               # uygulamanin tanimadigi --host secenegi olmadan bir kez yeniden denenir
 ]
 
 
