@@ -2,7 +2,7 @@
 import pytest
 
 from backend.services.detector import StackDetector
-from backend.services.documented_entry import page_path
+from backend.services.documented_entry import page_paths
 
 README = "```bash\nset -a; . ./.env; set +a\n.venv/bin/python strumenti/avvia.py\n```\nScout: `http://localhost:8710/scout`.\n"
 SCRIPT = '''import uvicorn
@@ -37,13 +37,13 @@ def test_other_scripts_do_not_replace_uvicorn(tmp_path, script):
     assert "uvicorn app.web:app" in _analyze(tmp_path, **{"strumenti/avvia.py": script}).run_command
 
 
-@pytest.mark.parametrize("text,path", [
-    ("Open http://localhost:8710/scout.", "/scout"),
-    ("http://localhost:8000/admin/ and http://localhost:8000/docs", "/admin"),
-    ("http://localhost:8000/ or http://localhost:8000/admin", None),
-    ("http://localhost:8000/a and http://localhost:8000/b", None),
-    ("http://localhost:8000/api/v1/items http://localhost:8000/health", None),
+@pytest.mark.parametrize("text,paths", [
+    ("Open http://localhost:8710/scout.", ["/scout"]),
+    ("http://localhost:8000/admin/ and http://localhost:8000/docs", ["/admin"]),
+    ("http://localhost:8000/ or http://localhost:8000/admin", []),
+    ("http://localhost:8000/a and http://localhost:8000/b", ["/a", "/b"]),
+    ("http://localhost:8000/api/v1/items http://localhost:8000/health", []),
 ])
-def test_single_documented_page(tmp_path, text, path):
+def test_documented_pages(tmp_path, text, paths):
     (tmp_path / "README.md").write_text(text, encoding="utf-8")
-    assert page_path(tmp_path) == path
+    assert page_paths(tmp_path) == paths

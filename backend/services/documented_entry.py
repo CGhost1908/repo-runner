@@ -15,8 +15,9 @@ from backend.services.stack_info import StackInfo, read_text_any
 _ASGI_COMMAND = re.compile(r"^(?:python\s+-m\s+)?uvicorn\s+([\w.]+):(\w+)(?=\s|$)")
 _LOCAL_PAGE = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d{2,5})?(/[\w\-./]*)")
 # Arayuz degil: API kokleri, belgeler, saglik uclari ve dosyalar
-_NOT_A_PAGE = re.compile(r"^/(?:api|v\d+|docs|redoc|swagger|openapi|graphql|graphiql|health\w*|status|metrics|ping|ready\w*|live\w*"
-                         r"|mcp|sse|ws|webhook\w*|callback|auth/callback|oauth\w*|rpc|\.well-known)(?:/|$)|\.\w{2,5}$", re.I)
+_NOT_A_PAGE = re.compile(r"^/(?:api|v\d+|docs|redoc|swagger(?:-ui)?|openapi|graphql|graphiql|health\w*|status|metrics|ping|ready\w*|live\w*"
+                         r"|mcp|sse|ws|webhook\w*|callback|auth/callback|oauth\w*|rpc|\.well-known)(?:/|$)|\.(?!html?$)\w{2,5}$", re.I)
+MAX_PAGES = 6
 
 
 def wrapped_asgi(repo_dir: Path, port: int, info: StackInfo) -> StackInfo:
@@ -43,30 +44,38 @@ def wrapped_asgi(repo_dir: Path, port: int, info: StackInfo) -> StackInfo:
     return info
 
 
-def page_path(repo_dir: Path) -> Optional[str]:
-    """README'deki yerel adreslerin TEK arayuz yolu (`/scout`); kok adres de yaziyorsa ya da birden coksa None."""
+def page_paths(repo_dir: Path) -> list[str]:
+    """README'deki yerel adreslerin arayuz yollari (`/scout`); kok adres de yaziyorsa ya da cok fazlaysa bos."""
     readme = next((repo_dir / n for n in ("README.md", "readme.md", "Readme.md", "README.rst", "README")
                    if (repo_dir / n).is_file()), None)
     if readme is None:
-        return None
+        return []
     paths = {p.rstrip("./") or "/" for p in _LOCAL_PAGE.findall(read_text_any(readme))}
-    pages = {p for p in paths if not _NOT_A_PAGE.search(p)}
-    return pages.pop() if len(pages) == 1 and pages != {"/"} else None
+    pages = sorted(p for p in paths if not _NOT_A_PAGE.search(p))
+    return pages if "/" not in pages and len(pages) <= MAX_PAGES else []
+
+
+async def _serves_page(client: httpx.AsyncClient, port: int, path: str) -> bool:
+    for host in ("127.0.0.1", "localhost"):
+        try:
+            answer = await client.get(f"http://{host}:{port}{path}", headers={"Accept": "text/html"})
+        except httpx.HTTPError:
+            continue
+        return answer.status_code < 400 and "html" in answer.headers.get("content-type", "")
+    return False
 
 
 async def open_path(repo_dir: Path, port: int) -> Optional[str]:
-    """Fix #558: kok 404 veriyorsa belgedeki yol; yalniz o yol gercekten HTML sayfa donduruyorsa."""
-    path = page_path(repo_dir)
-    if path is None:
+    """Fix #558: kok 404 veriyorsa belgedeki yol; yalniz o yol gercekten HTML sayfa donduruyorsa.
+
+    Fix #775: README baska hizmetlerin adresini de yazabilir (RustyRAG: `/static/chat.html`, `/ui`); bu uygulamanin sundugu
+    TEK sayfa secilir, birden coksa hicbiri."""
+    pages = page_paths(repo_dir)
+    if not pages:
         return None
     from backend.services.companion_frontend import root_is_missing
     if not await root_is_missing(port):
         return None
     async with httpx.AsyncClient(timeout=10, follow_redirects=True) as client:
-        for host in ("127.0.0.1", "localhost"):
-            try:
-                answer = await client.get(f"http://{host}:{port}{path}", headers={"Accept": "text/html"})
-            except httpx.HTTPError:
-                continue
-            return path if answer.status_code < 400 and "html" in answer.headers.get("content-type", "") else None
-    return None
+        served = [p for p in pages if await _serves_page(client, port, p)]
+    return served[0] if len(served) == 1 else None
