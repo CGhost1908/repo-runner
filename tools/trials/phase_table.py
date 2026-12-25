@@ -610,6 +610,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#803", "5e2dbac", ["DFE-Digital/early-years-foundation-recovery"]),  # kok 3xx yerel yonlendirmesi 5xx'e variyorsa basari yazilmaz (yanlis basari)
     # Madde 10bt: #804 (yonetici) WolfStack derlemesi Docker motorunu dondurdu; ayni anda kosan stapi de dustu
     ("#804", "fb4b9ee", ["intelligentwolf/WolfStack", "cezarykluczynski/stapi"]),  # uygulama konteynerine bellek siniri (motor bellegi - 768 MB, takasla 1,6 kati)
+    # Madde 10bt: #805-#807 (yonetici, mola sonrasi) streamlit-echarts'in ve StatementSensei'nin yanlis basarisi/dususu
+    ("#805", "1b59dbb", ["andfanilo/streamlit-echarts"]),  # asset_dir bildiren ama derlenmemis bilesen arayuzu uygulamadan once derlenir
+    ("#806", "4310a12", ["benjamin-awd/StatementSensei"]),  # baslatici betik yerine acilan uygulama calistirilir (Streamlit CLI cift cagrisi)
+    ("#807", "57fb60d", ["andfanilo/streamlit-echarts"]),  # npm ERESOLVE yeniden denemesi npm ci'yi de kapsar
 ]
 
 
