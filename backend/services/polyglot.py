@@ -633,9 +633,11 @@ def _has_local_server_import(text: str, module_path: str) -> bool:
 
 
 def _go_pkg_score(pkg_dir: Path, module_path: str = "") -> int:
-    """Go main paketinin sunucu olasiligi: kod/yerel import isaretleri (+4, tek kez), sunucu adi (+2), CLI/arac adi (-3)."""
+    """Go main paketinin sunucu olasiligi: kod/yerel import isaretleri (+4, tek kez; yalniz HTTP istemcisi +1,
+    Fix #695), sunucu adi (+2), CLI/arac adi (-3)."""
+    from backend.services import go_server_signal
     score = 0
-    has_server_signal = False
+    has_server_signal = has_client = False
     read = 0
     for f in sorted(pkg_dir.glob("*.go")):
         if f.name.endswith("_test.go") or read >= 20:
@@ -646,11 +648,17 @@ def _go_pkg_score(pkg_dir: Path, module_path: str = "") -> int:
                 text = fh.read(100_000)
         except OSError:
             continue
-        if _GO_SERVER_CODE.search(text) or _has_local_server_import(text, module_path):
+        code = bool(_GO_SERVER_CODE.search(text))
+        client = code and go_server_signal.client_only(text) and not _GO_SERVER_CODE.search(text.replace("net/http", ""))
+        has_client = has_client or client
+        if (code and not client) or _has_local_server_import(text, module_path) \
+                or go_server_signal.delegates_to_listener(text, module_path, pkg_dir):
             has_server_signal = True
             break
     if has_server_signal:
         score += 4
+    elif has_client:
+        score += 1
     low = pkg_dir.name.lower()
     if _GO_NAME_SERVER.search(low):
         score += 2
