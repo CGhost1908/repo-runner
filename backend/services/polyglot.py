@@ -2661,7 +2661,9 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             else f"{gradle} run"
         return dict(framework="java_gradle", tool="gradle" if gradle == "gradle" else "java",
                     image=_java_image(repo_dir, "gradle" if gradle == "gradle" else "gradlew"),
-                    install=f"{gradle} build -x test", run=run, **_java_node_extras(repo_dir))
+                    # Fix #802: `build` kapsam/stil denetimlerini de kosar; testsiz kosuda kover %0 der ve dusurur (hononeko/miru
+                    # 04feaa6). `assemble` degil: arayuz derlemesini `build`e baglayan projeler var.
+                    install=f"{gradle} build -x test -x check", run=run, **_java_node_extras(repo_dir))
     if has("Gemfile"):
         gemfile = read("Gemfile")
         if _has_gem(gemfile, "jekyll", "github-pages") or _jekyll_theme(repo_dir, gemfile):
