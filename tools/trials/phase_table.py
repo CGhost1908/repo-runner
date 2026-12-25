@@ -627,6 +627,8 @@ RULES: list[tuple[str, str, list[str]]] = [
 
     # Madde 10bv: #814 (yonetici) commit govdesinin "Neden" satirindan
     ("#814", "7a4d7de", ["mateaix/mateclaw"]),            # Docker deposundan kaybolan katman (content digest not found) kalici sayilmaz, yeniden indirilir
+    # Madde 10bv: #815 (bu is) docker_pull_retry
+    ("#815", "3961d92", ["cezarykluczynski/stapi"]),      # Docker deposunun kaybettigi katman (failed commit on ref layer-sha256) uygulama imaji indirilirken de bir kez yeniden denenir
 ]
 
 
