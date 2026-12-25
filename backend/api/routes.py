@@ -1360,6 +1360,35 @@ async def _service_migrate(run_id: str, proc_key: str, request: RunRequest, targ
     return False
 
 
+async def _quiet_django_migrate(run_id: str, proc_key: str, request: RunRequest, target_dir: Path, svc_dir: Path,
+                                run_command: Optional[str], state: dict, lines: list[str], entrypoint: Optional[str], log) -> None:
+    """Fix #680: sunucu saglikli ama `unapplied migration(s)` diyor; veritabani bu kosunun pod'uysa `migrate --noinput` sunucunun
+    kendi ortamiyla bir kez calisir. Sunucu durmaz; basarisizlik yalniz uyari yazar."""
+    from backend.services import django_migrate_retry as retry
+    has_sidecar = getattr(process_runner, "has_sidecar", None)
+    if not has_sidecar or not has_sidecar(proc_key):
+        return
+    raw = retry.quiet_plan(state, lines, run_command)
+    if raw is None or command_risk.gate([raw], request.approved_risky):
+        return
+    cmd, extra_env = _prepare_python_cmd_and_env(raw, svc_dir, target_dir, entrypoint, {})
+    env = {**os.environ, **extra_env, **(await asyncio.to_thread(process_runner.process_env, proc_key) or {})}
+    try:
+        probe = await asyncio.to_thread(
+            subprocess.run, [*cmd[:-2], "shell", "-c", retry.TARGET_PROBE], cwd=str(svc_dir), env=env, capture_output=True,
+            text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"[WARNING] Uygulanmamış göç var, veritabanı adresi okunamadı ({type(exc).__name__}); göç çalıştırılmadı (Fix #680).")
+        return
+    published = await asyncio.to_thread(sidecars.pod_host_ports, sidecars.pod_name(target_dir))
+    if not retry.is_own_database(retry.parse_target(probe.stdout or ""), published):
+        log("[WARNING] Uygulanmamış göç var ama veritabanının bu koşunun yan servisi olduğu doğrulanamadı; göç çalıştırılmadı (Fix #680).")
+        return
+    log("[MIGRATE] Sunucu açık ama veritabanı şeması eksik (Fix #680): `migrate --noinput` yan servis veritabanında bir kez "
+        "çalıştırılıyor; sunucu durmuyor.")
+    await _run_migrate(cmd, svc_dir, env, log)
+
+
 def _with_retry_env(run: dict, cmd: list[str], extra_env: dict[str, str], svc_dir: Path, target_dir: Path,
                     port: int) -> tuple[list[str], dict[str, str]]:
     """Yeniden deneme kurallarinin buldugu ortam degerleri (#441, #466) komuta/ortama eklenir; degerler gunluge yazilmaz."""
@@ -2071,6 +2100,13 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                             spawned_procs[later] = await _launch_service(later, enabled_services[later])
                     h, live_port = await _health_with_port_discovery(
                         svc.port, proc_key, _health_timeout(svc.framework), log)
+                if h:  # Fix #680
+                    prefix = f"[{svc.role.upper()} :{svc.port}] "
+                    await _quiet_django_migrate(
+                        run_id, proc_key, request, target_dir, recipes.safe_service_dir(target_dir, svc.working_dir) or target_dir,
+                        svc.run_command, retry_state.setdefault(svc.id, {}),
+                        service_retry.own_lines(active_runs[run_id]["logs"][launched_at[svc.id]:], prefix, with_sidecars=False),
+                        stack_info.entrypoint, log)
                 svc_health.append((svc, h))
                 if h:
                     svc.port = live_port
@@ -2266,6 +2302,14 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         if healthy and live_port != request.port:
             _adopt_port(live_port)
 
+        async def _finish_healthy() -> None:
+            await _quiet_django_migrate(run_id, run_id, request, target_dir, svc_work_dir, stack_info.run_command,
+                                        active_runs[run_id], active_runs[run_id]["logs"], stack_info.entrypoint, log)  # Fix #680
+            if active_runs[run_id].get("status") == StatusEnum.STOPPED:
+                return
+            await _attach_frontend(run_id, request, target_dir, svc_work_dir, log)  # Fix #555
+            _record_success()
+
         def _record_success() -> None:
             active_runs[run_id]["is_healthy"] = True
             log(f"[SUCCESS] Application is live at http://localhost:{request.port}")
@@ -2288,8 +2332,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 log("[INFO] Execution instructions automatically saved to 'My Repos' profile.")
 
         if healthy:
-            await _attach_frontend(run_id, request, target_dir, svc_work_dir, log)  # Fix #555
-            _record_success()
+            await _finish_healthy()
         elif proc.poll() is not None and proc.returncode != 0:
             log(f"[ERROR] Application process exited unexpectedly (Exit code: {proc.returncode}).")
             # Precedence disk (Fix #84) -> OOM (Fix #53) -> usage (Fix #34): exactly one hint is logged.
@@ -2325,8 +2368,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, run_id),
                     serves_page=getattr(process_runner, "serves_page", None))
                 if outcome == "healthy":
-                    await _attach_frontend(run_id, request, target_dir, svc_work_dir, log)  # Fix #555
-                    _record_success()
+                    await _finish_healthy()
                 if outcome not in ("exited", "exited0", "crashed"):
                     return
                 # Fix #408: uzun derleme zinciri ilk beklemeden sonra da dusebilir; yeniden denemeler burada da gecerli

@@ -9,6 +9,7 @@ uretmez, o projelerde hicbir sey degismez. Komut `<manage.py> migrate --noinput`
 tavan); kimlik dogrulama, ayarlar ve ortam degiskenleri degistirilmez, superuser olusturulmaz. Ust sinir 1 deneme
 (`run[RETRY_KEY]`); migrate basarisiz olursa yeniden baslatilmaz.
 """
+import json
 import re
 from typing import Optional
 
@@ -63,3 +64,43 @@ def plan(run: dict, lines, run_command: Optional[str]) -> Optional[str]:
         return None
     run[RETRY_KEY] = cmd
     return cmd
+
+
+# Fix #680 (TruePPM/trueppm): kok 404 donuyor, 500 imzasi hic olusmuyor; arayuz acik ama her API cagrisi tablosuz. 500 beklenmez,
+# buna karsilik hedef veritabani Django'nun KENDI ayarindan okunur ve bu kosunun pod'u oldugu kanitlanmadan goc calismaz.
+TARGET_MARK = "RR_DB_TARGET="
+# Tek satir ve cift tirnaksiz: `manage.py shell -c <kod>`. Parola/kullanici adi yazilmaz.
+TARGET_PROBE = (
+    "import json; from django.conf import settings; d = settings.DATABASES.get('default', {}); "
+    f"print('{TARGET_MARK}' + json.dumps({{'engine': str(d.get('ENGINE', '')), 'host': str(d.get('HOST') or ''), "
+    "'port': str(d.get('PORT') or ''), 'redirected': any(k in (d.get('OPTIONS') or {}) for k in "
+    "('host', 'hostaddr', 'port', 'service', 'dsn', 'unix_socket', 'read_default_file'))}))")
+_ENGINE_PORTS = (("postg", 5432), ("mysql", 3306))
+_LOCAL = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def quiet_plan(run: dict, lines, run_command: Optional[str]) -> Optional[str]:
+    """Saglikli sunucunun gunlugunde `unapplied migration` varsa migrate komutu (bir kez) ya da None."""
+    cmd = migrate_command(run_command)
+    if run.get(RETRY_KEY) or cmd is None or not any(_UNAPPLIED.search(str(l)) for l in lines):
+        return None
+    run[RETRY_KEY] = cmd
+    return cmd
+
+
+def parse_target(output: str) -> Optional[dict]:
+    """TARGET_PROBE ciktisindaki veritabani hedefi; okunamadiysa None."""
+    line = next((l for l in output.splitlines() if l.startswith(TARGET_MARK)), None)
+    try:
+        found = json.loads(line[len(TARGET_MARK):]) if line else None
+    except ValueError:
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def is_own_database(target: Optional[dict], published: dict[int, int]) -> bool:
+    """Hedef, pod'un docker'in bildirdigi ana makine portu mu? Adres ya da port belirsizse False."""
+    if not target or target.get("redirected") or target.get("host") not in _LOCAL:
+        return False
+    port = next((p for name, p in _ENGINE_PORTS if name in str(target.get("engine"))), None)
+    return port in published and str(published[port]) == str(target.get("port"))
