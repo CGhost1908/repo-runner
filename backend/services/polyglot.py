@@ -2896,6 +2896,20 @@ def _needs_system_libpq(lock_text: str) -> bool:
     return not (shutil.which("pg_config") or os.environ.get("PQ_LIB_DIR"))
 
 
+# Fix #817 (davefx/clipboardwire 22c0bd1): argumansiz `cargo run` masaustu istemcisini Windows'ta acti; program kullanicinin gercek
+# panosunu okuyup yapilandirilan sunucuya gondermeye calisti, port hic acilmadi. Sunucu hali kokteki Dockerfile'da (`serve`).
+INPUT_CRATES = ("arboard", "clipboard-win", "copypasta", "cli-clipboard", "rdev", "device_query", "enigo")
+_FIX817_NOTE = ("Fix #817: uygulama panoyu ya da klavyeyi okuyan bir masaüstü istemcisi de içeriyor; kullanıcının oturumunda değil, "
+                "depodaki Dockerfile'ın sunucusuyla kapsayıcıda çalıştırılıyor")
+
+
+def reads_user_input(repo_dir: Path) -> bool:
+    """Bagimlilik agaci panoya, klavyeye ya da fareye erisen bir crate iceriyor."""
+    lock = repo_dir / "Cargo.lock"
+    text = lock.read_text(encoding="utf-8", errors="ignore") if lock.is_file() else ""
+    return any(f'name = "{c}"' in text for c in INPUT_CRATES)
+
+
 def _needs_linux(repo_dir: Path, plan: dict) -> bool:
     """Native Windows build is doomed when the dependency tree has Unix-only native crates: use the container."""
     if os.name != "nt" or plan["framework"] != "rust":
@@ -3297,6 +3311,10 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
                 has_dockerfile=has_dockerfile, detected_files=list(found_markers) + [cli_reason],
                 services=[], env_vars=env_vars,
             )
+
+    if plan and plan["framework"] == "rust" and reads_user_input(repo_dir):  # Fix #817
+        if stack := dockerfile_stack(repo_dir, port, list(found_markers), _FIX817_NOTE):
+            return stack
 
     # Fix #151: docker_only plan (--themesDir /tmp/themes + sembolik bag yalniz konteynerde var) yerel hugo'ya verilmez
     if (plan and not force_container and not plan.get("docker_only") and shutil.which(plan["tool"])
