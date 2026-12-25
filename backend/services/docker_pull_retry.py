@@ -28,7 +28,8 @@ _TRANSIENT = re.compile(r"context deadline exceeded|TLS handshake timeout|i/o ti
 _ENGINE_LOST = re.compile(r"error waiting for container: unexpected EOF"
                           # Fix #614: motor yeniden acilirken yan servis pod'u da kaybolur (manyfold3d/manyfold 4dde2e7.log:967)
                           r"|joining network namespace of container: No such container: rr_pod_")
-_STORE_LOST = re.compile(r'failed commit on ref "layer-sha256:[0-9a-f]{64}": commit failed: rename .+: no such file or directory')
+_STORE_LOST = re.compile(r'failed commit on ref "layer-sha256:[0-9a-f]{64}": commit failed: rename .+: no such file or directory'
+                         r'|content digest sha256:[0-9a-f]{64}: not found')  # #814'teki yan servis hatasinin uygulama imajindaki hali
 _PERMANENT = re.compile(r"toomanyrequests|\b40[134]\b|unauthorized|not found|denied", re.IGNORECASE)
 
 

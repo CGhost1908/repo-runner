@@ -25,6 +25,7 @@ import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -509,6 +510,27 @@ def prune_trial_images() -> None:
 
 ROOMY_DISK_GB = 14  # bunun ustunde taban imajlari onbellekte kalir (yeniden indirme pahali)
 DOCKER_CLEAN_TIMEOUT_S = 60
+# Fix #816 (shipkeepdev/shipkeep cbbe641): oteki deneme biterken yapilan temizlik, bu denemenin az once indirdigi ama henuz
+# baslatmadigi uc imaji sildi ("Pulled" -> "No such image"). Yeni indirilen imaj bu sure boyunca silinmez.
+FRESH_IMAGE_MIN = 15
+
+
+CLEAN_ANYWAY_GB = 10  # yer bunun altindaysa suren indirmeye ragmen temizlenir
+
+
+def another_is_pulling(others: list[str], containers: list[str]) -> bool:
+    """Suren denemelerden biri uygulama kapsayicisini henuz acmadi: imaj indiriyor olabilir. `docker image prune` o sirada
+    calisinca inen katman kaybolur (stapi 22c0bd1: `failed commit on ref`, temizlikten 10 sn sonra)."""
+    def started(name: str) -> bool:
+        prefix = f"rr_{re.sub(r'[^a-z0-9]', '', name.split('/')[-1].lower())[:30]}_"
+        return any(c.startswith(prefix) for c in containers)
+    return any(not started(n) for n in others)
+
+
+def without_fresh_images(rows: list[str], now: datetime) -> list[str]:
+    """Son FRESH_IMAGE_MIN dakikada indirilen imajlarin satirlari cikarilir (LastTagTime UTC'dir)."""
+    limit = (now.astimezone(timezone.utc) - timedelta(minutes=FRESH_IMAGE_MIN)).strftime("%Y-%m-%d %H:%M")
+    return [r for r in rows if r.partition(" ")[2][:16] < limit]
 
 
 def finished_trial_images(rows: list[str], in_use: set[str], repo_dir_name: str, roomy: bool) -> list[str]:
@@ -519,7 +541,7 @@ def finished_trial_images(rows: list[str], in_use: set[str], repo_dir_name: str,
     return [i for i in stale if (i.startswith(own) if i.startswith("rr_") else not roomy)]
 
 
-def release_docker_space(repo_dir_name: str) -> None:
+def release_docker_space(repo_dir_name: str, others: tuple[str, ...] = ()) -> None:
     """Silinen imajin yeri Docker diskinin icinde yeniden kullanilir: disk her 10-15 dakikada bir dolup sifirlanmasin
     (2026-12-24: 1,5 saatte dort sifirlama, her birinde donguyu durduran bekleme)."""
     def docker(*args: str) -> str:
@@ -528,6 +550,8 @@ def release_docker_space(repo_dir_name: str) -> None:
                                   encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, check=False).stdout
         except (OSError, subprocess.SubprocessError):
             return ""
+    if others and free_disk_gb() >= CLEAN_ANYWAY_GB and another_is_pulling(list(others), docker("ps", "--format", "{{.Names}}").split()):
+        return
     ids = docker("images", "-q").split()
     if not ids:
         return
@@ -535,7 +559,8 @@ def release_docker_space(repo_dir_name: str) -> None:
                   *sorted(set(ids))).splitlines()
     in_use = set(docker("ps", "-a", "--format", "{{.Image}}").split())
     in_use |= {f"{i}:latest" for i in in_use if ":" not in i}
-    if stale := finished_trial_images([r for r in rows if r.strip()], in_use, repo_dir_name, free_disk_gb() >= ROOMY_DISK_GB):
+    settled = without_fresh_images([r for r in rows if r.strip()], datetime.now(timezone.utc))
+    if stale := finished_trial_images(settled, in_use, repo_dir_name, free_disk_gb() >= ROOMY_DISK_GB):
         docker("rmi", *stale)
     docker("image", "prune", "-f")
     docker("builder", "prune", "-f", "--filter", "until=15m")  # suren derlemenin katmanlari yeni oldugu icin kalir
@@ -764,7 +789,7 @@ class Loop:
                 return item, "sample"
         return None
 
-    def record(self, rec: dict) -> None:
+    def record(self, rec: dict, others: tuple[str, ...] = ()) -> None:
         with self.lock:
             with self.results.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -777,7 +802,7 @@ class Loop:
         elif path:
             self._remove(path)
         if path and rec.get("run_s"):
-            release_docker_space(path.name)
+            release_docker_space(path.name, others)
         log(f"{rec['repo']}: {rec.get('verdict')} {rec.get('stage') or ''} {rec.get('class') or ''} "
             f"fw={rec.get('framework')} {rec.get('run_s', rec.get('detect_s'))}s")
 
@@ -883,7 +908,7 @@ class Loop:
             name, port = running.pop(fut)
             free_ports.append(port)
             try:
-                self.record(fut.result())
+                self.record(fut.result(), tuple(n for n, _ in running.values()))
             except Exception as exc:  # noqa: BLE001 - tek repo hatasi donguyu durdurmaz
                 log(f"{name}: deneme istisnasi {exc!r}")
 
