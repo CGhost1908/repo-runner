@@ -1147,10 +1147,15 @@ class EnvManager:
         if np_result is not None:
             return np_result
 
-        if self._try_temporal_install(repo_dir, python_bin, install_command, log_cb, run_id):
+        dated_output: list[str] = []
+        if self._try_temporal_install(repo_dir, python_bin, install_command, log_cb, run_id, dated_output.append):
             self._install_undeclared_imports(repo_dir, python_bin, log_cb, run_id)
             self.ensure_ollama_service(repo_dir, log_cb)
             return True
+        switch = self._python_switch(repo_dir, install_command, log_cb, run_id, allow_python_switch)
+        switched = switch.retry("\n".join(dated_output))  # Fix #664: uv ipucu once burada gorunur
+        if switched is not None:
+            return switched
 
         if log_cb:
             log_cb(f"Running installation: {' '.join(venv_cmd)}")
@@ -1172,7 +1177,6 @@ class EnvManager:
         if returncode < 0 or (run_id and run_id not in self._active_procs and returncode == 15):
             return False
 
-        switch = self._python_switch(repo_dir, install_command, log_cb, run_id, allow_python_switch)
         switched = switch.retry("\n".join(pip_output))  # Fix #655: sabit gevsetmeden once
         if switched is not None:
             return switched
@@ -1358,7 +1362,8 @@ class EnvManager:
         python_bin: Path,
         install_command: str,
         log_cb: Optional[Callable[[str], None]],
-        run_id: str
+        run_id: str,
+        seen: Callable[[str], None] = lambda _line: None
     ) -> bool:
         """Unpinned requirements resolve to versions published before the repo's last commit,
         so code written against an older API (e.g. starlette<1.0) keeps working."""
@@ -1375,7 +1380,13 @@ class EnvManager:
         if log_cb:
             log_cb(f"[ENV] Unpinned requirements: resolving versions as of last commit ({date})")
         cmd = ["uv", "pip", "install", "--python", str(python_bin), "-r", req_match.group(1), "--exclude-newer", cutoff]
-        if self._run_pip_cmd(cmd, repo_dir, log_cb, run_id=run_id) == 0:
+
+        def tee(line: str) -> None:
+            seen(line)
+            if log_cb:
+                log_cb(line)
+
+        if self._run_pip_cmd(cmd, repo_dir, tee, run_id=run_id) == 0:
             return True
         if log_cb:
             log_cb("[RETRY] Time-pinned resolution failed; falling back to latest versions.")

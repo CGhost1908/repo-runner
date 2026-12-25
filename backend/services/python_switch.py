@@ -5,7 +5,9 @@ maximum supported version (3.12)`. pydantic-core==2.18.4 hicbir 3.14 ortaminda d
 kurulamayinca paketi atladi. Oysa ayni sabitlerin 3.12 icin hazir tekerlegi vardir.
 
 Gunluk en yuksek desteklenen surumu acikca yazdiginda sanal ortam o surumle bir kez yeniden kurulur ve AYNI kurulum komutu
-degismeden calisir. `uv venv --clear` yorumlayiciyi bulamazsa eski ortama dokunmaz; o zaman eski yol surer.
+degismeden calisir. Fix #664: uv ayni bilgiyi `we only found wheels for ... Python ABI tags: cp38, cp39, cp310` diye yazar
+(davidefiocco/streamlit-fastapi-model-serving 95366e3.log:21, torch==1.11.0); sabit gevseyince cok yeni torch kuruldu ve uygulama
+coktu. Butun paketlere uyan en yuksek surum secilir; ortak surum yoksa eski yol surer. `uv venv --clear` yorumlayiciyi bulamazsa eski ortama dokunmaz; o zaman eski yol surer.
 """
 import re
 import shutil
@@ -15,16 +17,20 @@ from typing import Callable, Optional
 MIN_MINOR = 8
 _TOO_NEW = re.compile(r"configured Python interpreter version \(3\.(\d+)\) is newer than "
                       r"PyO3's maximum supported version \(3\.(\d+)\)")
+_WHEEL_TAGS = re.compile(r"You\s+require\s+CPython\s+3\.(\d+)\s+\(`cp\d+`\),\s+but\s+we\s+only\s+found\s+wheels\s+for\s+`[^`]+`\s+"
+                         r"(?:\([^)]*\)\s+)?with\s+the\s+following\s+Python\s+ABI\s+tags?:\s+(`[^`]+`(?:,\s+`[^`]+`)*)")
+_CPYTHON_TAG = re.compile(r"`cp3(\d+)m?`")  # abi3/none ve serbest is parcacikli (`cp313t`) etiketler surum soylemez
 
 
 def supported_version(output: str, in_range: Callable[[str], bool]) -> Optional[str]:
-    """Ciktida yazan en yuksek desteklenen surum; birden cok paket yaziyorsa hepsine uyan en dusugu."""
-    found = [(int(now), int(top)) for now, top in _TOO_NEW.findall(output)]
+    """Ciktida adi gecen butun paketlerin destekledigi, deponun araligina uyan en yuksek surum."""
+    found = [(int(now), set(range(MIN_MINOR, int(top) + 1))) for now, top in _TOO_NEW.findall(output)]
+    found += [(int(now), {int(minor) for minor in _CPYTHON_TAG.findall(tags)}) for now, tags in _WHEEL_TAGS.findall(output)]
     if not found:
         return None
-    minor = min(top for _now, top in found)
-    version = f"3.{minor}"
-    return version if MIN_MINOR <= minor < min(now for now, _top in found) and in_range(version) else None
+    common = set.intersection(*(minors for _now, minors in found)) - {now for now, _minors in found}
+    fitting = [minor for minor in common if minor >= MIN_MINOR and in_range(f"3.{minor}")]
+    return f"3.{max(fitting)}" if fitting else None
 
 
 class PythonSwitch:
@@ -45,7 +51,7 @@ class PythonSwitch:
             return None
         self._enabled = False
         self._log(f"[RETRY] Bir paket kurulu Python'u desteklemiyor, en yüksek desteklediği sürüm {version}: sanal ortam "
-                  "bu sürümle yeniden kuruluyor, sabit sürümler değişmiyor (Fix #655).")
+                  "bu sürümle yeniden kuruluyor, sabit sürümler değişmiyor (Fix #655, #664).")
         try:
             self._rebuild(version)
         except (RuntimeError, OSError) as exc:

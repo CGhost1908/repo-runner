@@ -9,6 +9,7 @@ import asyncio
 import re
 from typing import Awaitable, Callable, Optional
 
+from backend.services import build_progress, port_adoption
 from backend.services.early_verdict import workers_keep_dying
 
 LATE_HEALTH_S = 300.0  # ilk kontrolden sonra ek izleme suresi
@@ -62,17 +63,25 @@ async def watch(
     clock: Callable[[], float] = None,
     discover: Optional[Callable[[], Awaitable[list]]] = None,
     on_port: Optional[Callable[[int], None]] = None,
+    serves_page: Optional[Callable[[int], Awaitable[bool]]] = None,
 ) -> str:
     """Sonuc: 'healthy' | 'crashed' | 'exited' | 'exited0' | 'timeout' | 'stopped'.
 
     `discover` (istege bagli): surec agacinin dinledigi portlari doner. Verilirse istenen port yanit vermedikce
     DISCOVER_EVERY_S araliginda cagrilir; baska bir port saglikli yanit verirse benimsenir (uygulama istenen portu
     yok sayip kendi varsayilanini acti, ama gec: ilk arama o anda portu goremedi). Verilmezse davranis ayni.
-    `on_port` (Fix #556): benimsenen port cagirana bildirilir; yoksa kosu eski portla kaydedilir (qwen-tts-webui: 7860)."""
+    `on_port` (Fix #556): benimsenen port cagirana bildirilir; yoksa kosu eski portla kaydedilir (qwen-tts-webui: 7860).
+    Fix #665: yerel calistirma komutu da once derleyebilir (crossmint-sdk: on paketlik `pnpm run build && ...` zinciri). Derleme
+    ilerledikce sure, kapsayicidaki olcut ve ust sinirla (build_progress) STEP_S'lik dilimlerle uzar; satir sureden
+    STEP_S once yazilir ki deneme dongusu da kendi sinirini zamaninda uzatsin.
+    Baska portun uygulama sayilma kosullari port_adoption modulunde (Fix #663)."""
     clock = clock or asyncio.get_running_loop().time
-    deadline = clock() + budget_s
+    started = clock()
+    deadline = started + budget_s
     next_discover = clock() + DISCOVER_EVERY_S
     exit0_deadline: Optional[float] = None
+    adoption = port_adoption.Adoption(port, lambda: run.get("logs") or [], serves_page, clock)  # Fix #663
+    progress = build_progress.BuildProgress(lambda: port_adoption.clean_lines(run.get("logs"), port), port, clock)
     while clock() < deadline:
         status = run.get("status")
         if str(getattr(status, "value", status) or "").lower() in ("stopped", "failed"):
@@ -96,22 +105,29 @@ async def watch(
             on_failed("[ERROR] Sunucu ayakta ama işçi süreçleri açılışta sürekli hata ile kapanıyor; yukarıdaki hataya bakın. / "
                       "The server's worker processes keep exiting at start-up.")
             return "crashed"
+        progress.observe()
+        if (code is None and deadline - clock() <= build_progress.STEP_S and progress.active()
+                and deadline - started + build_progress.STEP_S <= build_progress.BUILD_CAP_S):
+            deadline += build_progress.STEP_S
+            log(f"{build_progress.EXTEND_MARKER}: {int(clock() - started)} sn geçti, bekleme uzatılıyor (en çok "
+                f"{int(build_progress.BUILD_CAP_S)} sn). / Still building; waiting longer.")
         # 0 ile cikan baslaticida surec yok: run_id verilirse check_health hemen False doner
         if await check_health(port, timeout_seconds=window_s, run_id=None if code == 0 else run_id):
             on_healthy()
             return "healthy"
         if discover is not None and code is None and clock() >= next_discover:
             next_discover = clock() + DISCOVER_EVERY_S
-            for alt in (p for p in await discover() if p != port):
-                if await check_health(alt, timeout_seconds=4.0, run_id=run_id):
+            for alt in adoption.ordered(await discover()):
+                if await check_health(alt, timeout_seconds=4.0, run_id=run_id) and await adoption.allows(alt):
                     log(f"[PORT] App ignored requested port :{port} and is listening on :{alt}; using it.")
                     if on_port is not None:
                         on_port(alt)
                     on_healthy()
                     return "healthy"
         await asyncio.sleep(POLL_S)
-    log(f"[ERROR] {int(budget_s)} sn ek beklemeye rağmen :{port} portu yanıt vermedi. / No response on :{port} "
-        f"after {int(budget_s)} more seconds.")
+    waited = int(deadline - started)
+    log(f"[ERROR] {waited} sn ek beklemeye rağmen :{port} portu yanıt vermedi. / No response on :{port} "
+        f"after {waited} more seconds.")
     run["health_timeout"] = True
     return "timeout"
 

@@ -37,6 +37,8 @@ _BUILD_LINE = re.compile(
     r"[0-9a-f]{12}: (?:Pulling|Download|Verifying|Extracting|Pull complete)|ℹ .*(?:Build start|entry: |\d (?:[kM]?B)\b)|"
     # Fix #670: dx (Dioxus) `862.16s  INFO Compiled [114/396]: utf_types`; rust-ui/ui 980 sn'de derlenirken kesildi
     r"[\d.]+s\s+INFO Compiled \[\s*\d+/\d+\]|"
+    # Fix #665: tsup (`ESM Build start`, `CJS ⚡️ Build success in 1380ms`), monorepo paketleri sirayla derlenirken
+    r"(?:\S+\s+){0,2}(?:ESM|CJS|IIFE|DTS) (?:\S+ )?Build (?:start|success)\b|"
     r"✔ Build complete in|✓ \d+ modules transformed|✓ built in|Creating an optimized production build)")
 
 
@@ -50,6 +52,11 @@ def _service_lines(logs: list, port: int) -> list[str]:
 
 # Fix #671: dx sayaci dolmadan derleme bitmez; tek parca BUILD_IDLE_S'den uzun surebilir (rust-ui/ui c8cf84f: 394/396'da kesildi)
 _COUNTER = re.compile(r"^\s*[\d.]+s\s+INFO Compiled \[\s*(\d+)/(\d+)\]")
+
+
+# Fix #665: tsup tip dosyalarini ayri iscide sessizce uretir; araya ESM/CJS satirlari girdigi icin son satira bakmak yetmez
+_DTS_START = re.compile(r"^\s*(?:\S+\s+){0,2}DTS Build start\s*$")
+_DTS_END = re.compile(r"\bDTS (?:\S+ )?Build (?:success|error)\b|error occurred in dts build", re.IGNORECASE)
 
 
 def _silent_step(line: str) -> bool:
@@ -69,6 +76,7 @@ class BuildProgress:
         self._read, self._port, self._clock = read_logs, port, clock
         self._seen = 0
         self._silent = False
+        self._open_dts = 0
         self._last_build: Optional[float] = None
 
     def observe(self) -> None:
@@ -79,10 +87,15 @@ class BuildProgress:
         if self._silent or any(_build_trace(x) for x in fresh):
             self._last_build = self._clock()  # sessiz adim simdi bitti ya da yeni derleme satiri geldi
         self._silent = _silent_step(fresh[-1])
+        for line in fresh:
+            if _DTS_START.match(line):
+                self._open_dts += 1
+            elif _DTS_END.search(line):
+                self._open_dts = max(0, self._open_dts - 1)
 
     def active(self) -> bool:
         self.observe()
-        return self._silent or (self._last_build is not None and self._clock() - self._last_build <= BUILD_IDLE_S)
+        return self._silent or self._open_dts > 0 or (self._last_build is not None and self._clock() - self._last_build <= BUILD_IDLE_S)
 
 
 async def wait_healthy(check: Callable[[float], Awaitable[bool]], progress: BuildProgress, base_s: float,
