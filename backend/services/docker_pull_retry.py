@@ -20,7 +20,9 @@ _PULL = re.compile(r"failed to copy: httpReadSeeker|failed to do request: (?:Get
                    r"|failed to resolve reference \"")
 _TRANSIENT = re.compile(r"context deadline exceeded|TLS handshake timeout|i/o timeout|connection reset by peer|unexpected EOF"
                         r"|Client\.Timeout exceeded|forcibly closed by the remote host")
-_ENGINE_LOST = re.compile(r"error waiting for container: unexpected EOF")
+_ENGINE_LOST = re.compile(r"error waiting for container: unexpected EOF"
+                          # Fix #614: motor yeniden acilirken yan servis pod'u da kaybolur (manyfold3d/manyfold 4dde2e7.log:967)
+                          r"|joining network namespace of container: No such container: rr_pod_")
 _PERMANENT = re.compile(r"toomanyrequests|\b40[134]\b|unauthorized|not found|denied", re.IGNORECASE)
 
 

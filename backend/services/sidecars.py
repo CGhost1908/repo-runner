@@ -83,7 +83,8 @@ def _without_missing_files(env: list[str], provided: set[str]) -> list[str]:
 
 def _default_auth_env(image_base: str, env: list[str]) -> list[str]:
     """`KEY=VAL` lines to add so a password-less compose DB service starts (local pod only)."""
-    keys = {str(e).split("=", 1)[0].strip() for e in env}
+    # Fix #611: the images read `POSTGRES_PASSWORD=` (a template line left for the user to fill in) as "not specified" and exit
+    keys = {k.strip() for k, _, v in (str(e).partition("=") for e in env) if v.strip()}
     if "mariadb" in image_base:
         if not keys & set(_MARIADB_AUTH_KEYS + _MYSQL_AUTH_KEYS):
             return ["MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=yes"]
@@ -1440,7 +1441,10 @@ def join_pod(cmd: list[str], repo_dir: Path, services: list[dict]) -> list[str]:
                  for a in ("-e", f"{k}={v}")]
     from backend.services import compose_config_mount  # Fix #627: the config folder that environment points into (read-only)
     env_args += compose_config_mount.args(cmd, repo_dir)
-    return out[:2] + ["--network", f"container:{pod_name(repo_dir)}"] + env_args + out[2:]
+    from backend.services import seaorm_migrate  # Fix #612: the schema crate runs before the server, on this pod's database only
+    names = {n for s in services for n in (s["name"], *s.get("aliases", []))}
+    joined = out[:2] + ["--network", f"container:{pod_name(repo_dir)}"] + env_args + out[2:]
+    return seaorm_migrate.with_migration(joined, repo_dir, names)
 
 
 def pod_host_ports(pod: str) -> dict[int, int]:
