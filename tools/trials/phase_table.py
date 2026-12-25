@@ -619,6 +619,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10bu: #809 ve #810 (yonetici) 10bu sirasinda indi; commit govdelerinin "Neden" satirindan
     ("#809", "50e8ad1", ["hononeko/miru"]),               # 'AUTH_SESSION_SECRET: must be at least 32 characters' kisa gizli deger cumlesi iki noktali/Zod bicimiyle de taninir
     ("#810", "38e81f0", ["intelligentwolf/WolfStack"]),   # konteyner takasi 512 MB ile sinirli (#804 sinirina ragmen uc kez Docker donmasi)
+    # Madde 10bu: #811 (yonetici) crosswords 38e81f0'in 'Neden' satirindan
+    ("#811", "c3865cf", ["saccofrancesco/crosswords"]),   # eksik Streamlit gizli degeri (StreamlitSecretNotFoundError) missing_env_or_secret olarak siniflanir
+    # Madde 10bu: #812 ve #813 (yonetici) commit govdelerinin "Neden" satirindan
+    ("#812", "b9fa563", ["cezarykluczynski/stapi"]),      # ayar dosyasindaki yerel veritabani (jdbc:postgresql://localhost) yan servis olarak acilir
+    ("#813", "22c0bd1", ["hononeko/miru"]),               # bellekten oldurulen Gradle derlemesi (daemon disappeared) paralelsiz bir kez surdurulur
 ]
 
 
