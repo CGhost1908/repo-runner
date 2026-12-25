@@ -1443,6 +1443,9 @@ async def _attach_frontend(run_id: str, request: RunRequest, target_dir: Path, s
     key = f"{run_id}:frontend"
     launched: list[int] = []
 
+    def announce() -> None:  # Fix #740
+        log(f"{companion_frontend.UI_WAIT_MARKER} (en çok {int(companion_frontend.UI_HEALTH_S)} sn).")
+
     async def install(ui_dir: Path, command: str) -> bool:
         log(f"[FRONTEND] $ {command}")
         return await asyncio.to_thread(env_manager.install_dependencies, ui_dir, command, log, run_id)
@@ -1455,6 +1458,7 @@ async def _attach_frontend(run_id: str, request: RunRequest, target_dir: Path, s
         process_runner.start(key, cmd, ui.path, log_cb=lambda line: log(f"[FRONTEND :{ui.port}] {line}"), extra_env=env)
 
     async def wait(ui) -> tuple[bool, int]:
+        announce()
         return await _health_with_port_discovery(ui.port, key, companion_frontend.UI_HEALTH_S, log)
 
     def stopped() -> bool:
@@ -1462,6 +1466,7 @@ async def _attach_frontend(run_id: str, request: RunRequest, target_dir: Path, s
 
     published = next((p for s in active_runs[run_id].get("services") or [] if (p := (s.get("extra_ports") or {}).get("ui"))), None)
     if published:  # Fix #559: arayuz ayni kapsayicida, kendi portunda
+        announce()
         if await _wait_port(published, run_id, companion_frontend.UI_HEALTH_S, log, None):
             active_runs[run_id].update(open_port=published, ports=[request.port, published])
             log(f"[UI] Web arayüzü hazır: http://localhost:{published}")

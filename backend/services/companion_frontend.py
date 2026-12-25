@@ -31,6 +31,8 @@ _PORT_SOURCES = (("vite.config.*", "next.config.*", "nuxt.config.*", "vue.config
                   "src/setupProxy.*", "svelte.config.*"), (".env.development", ".env.example", ".env.local.example", ".env"))
 _API_KEY = re.compile(r"^\s*(?:export\s+)?(?:\w+_)?(?:API|BACKEND|SERVER)(?:_\w+)?\s*=\s*[\"']?(\S+)", re.M)
 UI_HEALTH_S = 180.0
+# Fix #740: arka uc acildi, sira arayuzde; deneme dongusu bu satiri gorunce arayuz suresi boyunca kosuyu kesmez
+UI_WAIT_MARKER = "[UI] Arka uç açık; arayüz bekleniyor"
 _COMMENT = re.compile(r"^\s*(?://|#|\*).*$", re.M)
 
 

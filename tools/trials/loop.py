@@ -36,6 +36,7 @@ if str(ROOT) not in sys.path:
 
 from backend.api.routes import CONTAINER_HEALTH_TIMEOUT_S  # noqa: E402
 from backend.services.build_progress import EXTEND_MARKER, STEP_S as EXTEND_STEP_S  # noqa: E402
+from backend.services.companion_frontend import UI_HEALTH_S, UI_WAIT_MARKER  # noqa: E402
 from backend.services import companion_frontend  # noqa: E402
 from backend.services.detector import StackDetector  # noqa: E402
 from backend.services.scope import OUT_OF_SCOPE_REASONS  # noqa: E402
@@ -146,6 +147,12 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
                 if extend_cap > deadline:
                     deadline, extended = extend_cap, True
                 cap = max(cap, extend_cap)
+            if any(isinstance(x, str) and x.lstrip().startswith(UI_WAIT_MARKER) for x in logs[last_len:]):
+                # Fix #740: arka uc zaten saglikli; kuroshiro d97ca43 arayuz beklenirken kesilip basarisiz yazildi
+                ui_cap = now + UI_HEALTH_S + window
+                if ui_cap > deadline:
+                    deadline, extended = ui_cap, True
+                cap = max(cap, ui_cap)
             last_len, last_progress = n, now
         if st.get("is_healthy") or s in ("failed", "stopped") or st.get("app_error") or st.get("health_timeout"):  # Fix #131, #138
             return st, statuses, False, None
