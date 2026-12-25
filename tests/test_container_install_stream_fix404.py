@@ -27,7 +27,7 @@ def _run_install(tmp_path: Path, pnpm_body: str) -> subprocess.CompletedProcess:
     sh = shutil.which("sh")
     if not sh:
         pytest.skip("sh yok")
-    part = re.search(r"rm -rf node_modules && (.*) && touch node_modules/\.rr_linux\)", _script(tmp_path)).group(1)
+    part = re.search(r"\.rr_linux \] \|\| \((.*) && touch node_modules/\.rr_linux\)", _script(tmp_path)).group(1)
     work = tmp_path.as_posix()
     code = f"pnpm() {{ {pnpm_body}; }}\n{part.replace('/tmp/', work + '/')} && echo STARTED"
     return subprocess.run([sh, "-c", code], capture_output=True, text=True, timeout=30)

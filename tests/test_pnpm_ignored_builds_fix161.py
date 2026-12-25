@@ -120,4 +120,4 @@ def test_container_pnpm_install_has_guarded_retry(tmp_path):
 def test_container_npm_and_yarn_unchanged(tmp_path):
     for inst in ("npm install", "yarn install"):
         cmd = containerize_node_service({**_svc(inst), "run_command": "npm run dev"}, tmp_path, 20)["run_command"]
-        assert FLAG not in cmd and f"rm -rf node_modules && {inst} && touch" in cmd
+        assert FLAG not in cmd and f"({inst} && touch" in cmd

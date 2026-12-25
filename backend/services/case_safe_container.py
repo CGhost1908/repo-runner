@@ -55,6 +55,7 @@ def clone_inside(run_command: str, repo_dir: Path) -> Optional[str]:
         return None
     copies = "".join(f"cp {SOURCE}/{f} /app/{f} && " for f in _env_files(repo_dir, wd))
     clone = f"git config --global --add safe.directory '*' && git clone -q {SOURCE} /app && {copies}cd {m.group(2)} && "
-    out = run_command[:m.start()] + f'-v "{m.group(1)}:{SOURCE}:ro" -w / ' + run_command[m.end():]
+    before = re.sub(r"-v /app\S*/node_modules ", "", run_command[:m.start()])  # Fix #760: bos olmayan /app'e klonlanamaz
+    out = before + f'-v "{m.group(1)}:{SOURCE}:ro" -w / ' + run_command[m.end():]
     head, sep, script = out.partition('sh -c "')
     return f'{head}{sep}{clone}{{ {script[:-1]}; }}"' if script.endswith('"') else None

@@ -495,8 +495,40 @@ def pnpm_engine_pin(pkg_dir: Path) -> str:
     return m.group(1) if m else ""
 
 
+def _modules_volume(repo_dir: Path, wd: str, install: str) -> str:
+    """Fix #760: node_modules, baglama noktasi yerine anonim Docker biriminde durur (`docker run` secenekleri).
+
+    Olcum (2026-12-25, node:24-alpine, 341 paket klasoru, soguk onbellek): Windows klasorune 165 ve 181 sn, birime 23 ve 24 sn.
+    Birim kapsayiciyla birlikte silinir; kullanicinin Windows'taki node_modules'una dokunulmaz. pnpm deposunu proje klasorunun
+    diskinde (yine baglama noktasinda) acar; depo birime alinir ki dosyalar baglansin, kopyalanmasin."""
+    modules = "/app" + (f"/{wd}" if wd else "") + "/node_modules"
+    options = f"-v {modules} "
+    folder = repo_dir / wd
+    if install.startswith("pnpm") and ((folder / "pnpm-workspace.yaml").is_file() or
+                                       not any((p / "pnpm-workspace.yaml").is_file() for p in (repo_dir, *folder.parents)
+                                               if p.is_relative_to(repo_dir))):
+        options += "".join(f"-e {name}={modules}/.rr-pnpm-store " for name in ("npm_config_store_dir", "pnpm_config_store_dir"))
+    return options
+
+
+_HOST_AWARE = re.compile(r"(?:vite|astro dev|nuxi? dev|ng serve|webpack serve|webpack-dev-server|vue-cli-service serve|next dev)(?:\s[^&|;]*)?")
+
+
+def _npm_swallows_options(run: str, pkg_json: Path) -> bool:
+    """Fix #761: `npm run dev --host 0.0.0.0` secenegi npm'in kendisine verir, betige yalniz `0.0.0.0` ulasir; `--` gerekir.
+    Yalniz `--host` taniyan bir gelistirme sunucusunu dogrudan baslatan betikte; otekilerde komut ayni kalir."""
+    m = re.fullmatch(r"npm run ([\w:.-]+)", run)
+    if not m:
+        return False
+    try:
+        body = json.loads(pkg_json.read_text(encoding="utf-8", errors="ignore")).get("scripts", {}).get(m.group(1))
+    except (OSError, ValueError, AttributeError):
+        return False
+    return bool(_HOST_AWARE.fullmatch(str(body or "").strip()))
+
+
 def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = "") -> dict:
-    """Run install + dev server inside node:<major>; node_modules is rebuilt once for Linux (marker file).
+    """Run install + dev server inside node:<major>; node_modules lives in a volume of the container (Fix #760).
 
     Fix #225+: `pre` is an optional, caller-built shell prefix (`...; ` style, tool installs inside the container).
     """
@@ -507,6 +539,7 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
     wd = _container_workdir(svc.get("working_dir"))
     run = re.sub(r"^(?:[A-Z_]+=\S+\s+)+", "", svc["run_command"])
     install = svc.get("install_command") or "npm install"
+    volume = _modules_volume(repo_dir, wd, install)
     build, sep, tail = run.partition(" && ")  # Fix #159: "<pm> run build && <baslat>" -- derleme adimi korunur
     if not (sep and re.fullmatch(r"(?:npm|pnpm|yarn|bun) run build", build)):
         build, tail = "", run
@@ -518,7 +551,8 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
     # Fix #104: `{pm} dev` (Fix #87) and `{pm} run dev` both; start/serve untouched
     if re.search(r"\b(?:run\s+)?dev\b", run) and "--host" not in run and " -H " not in run:
         # dev servers bind localhost by default: unreachable through the container port mapping
-        run += " -H 0.0.0.0" if svc.get("framework") == "nextjs" else " --host 0.0.0.0"
+        separator = " --" if _npm_swallows_options(run, repo_dir / wd / "package.json") else ""  # Fix #761
+        run += separator + (" -H 0.0.0.0" if svc.get("framework") == "nextjs" else " --host 0.0.0.0")
     prep = _pnpm_prep(major) if install.startswith("pnpm") or run.startswith("pnpm") else ""
     if prep.startswith(("corepack enable", "npm i -g corepack")) and (pin := pnpm_engine_pin(repo_dir / wd)):
         prep += f"corepack prepare pnpm@{pin} --activate && "  # Fix #331
@@ -541,7 +575,7 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
     install = node_engine_range.container_install(install, repo_dir / wd)  # Fix #662
     if sql:
         install = f"({sql['command']} || {sql['fallback']}) && {install}"
-    script = (f"{pre}{prep}[ -f node_modules/.rr_linux ] || (rm -rf node_modules && {install} && touch node_modules/.rr_linux)"
+    script = (f"{pre}{prep}[ -f node_modules/.rr_linux ] || ({install} && touch node_modules/.rr_linux)"
               f" && {launch}")
     name = "rr_" + re.sub(r"[^a-z0-9]", "", f"{repo_dir.name}{wd}".lower())[:30] + f"_{port}"
     mount = repo_dir.resolve().as_posix()
@@ -549,7 +583,7 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
     pv = app_port_var(repo_dir / wd, run)  # Fix #307: uygulamaya ozgu `${X_PORT:-N}` degiskeni de konteynere verilir
     pv_env = f"-e {pv}={port} " if pv else ""
     ui_publish = f"-p {ui.host}:{ui.inner} " if ui else ""
-    cmd = (f'docker run --rm --name {name} -p {port}:{port} {ui_publish}-e PORT={port} -e HOST=0.0.0.0 {pv_env}'
+    cmd = (f'docker run --rm --name {name} -p {port}:{port} {ui_publish}-e PORT={port} -e HOST=0.0.0.0 {pv_env}{volume}'
            f'-v "{mount}:/app" -w /app/{wd} node:{node_image_tag(repo_dir / wd, major)} sh -c "{script}"')
     extra = {"extra_ports": {**(svc.get("extra_ports") or {}), "ui": ui.host}} if ui else {}
     return {**svc, "framework": f"{svc.get('framework', 'node')}_docker", "install_command": None, "run_command": cmd, **extra}

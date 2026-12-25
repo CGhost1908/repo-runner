@@ -62,12 +62,12 @@ def test_npm_script_unchanged_regression(tmp_path):
     (tmp_path / "frontend").mkdir()
     out = node_pm.containerize_node_service(_svc("npm install", "PORT=3000 npm run dev", wd="frontend",
                                                  port=3000), tmp_path, 12)
-    expected_script = ("[ -f node_modules/.rr_linux ] || (rm -rf node_modules && npm install && "
+    expected_script = ("[ -f node_modules/.rr_linux ] || (npm install && "
                        "touch node_modules/.rr_linux) && npm run dev --host 0.0.0.0")
     name = "rr_" + re.sub(r"[^a-z0-9]", "", f"{tmp_path.name}frontend".lower())[:30] + "_3000"
     mount = tmp_path.resolve().as_posix()
     assert out["run_command"] == (
-        f'docker run --rm --name {name} -p 3000:3000 -e PORT=3000 -e HOST=0.0.0.0 '
+        f'docker run --rm --name {name} -p 3000:3000 -e PORT=3000 -e HOST=0.0.0.0 -v /app/frontend/node_modules '
         f'-v "{mount}:/app" -w /app/frontend node:12 sh -c "{expected_script}"')
     assert out["framework"] == "vite_docker" and out["install_command"] is None
 

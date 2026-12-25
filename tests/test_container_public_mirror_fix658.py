@@ -30,7 +30,7 @@ def _run(root: Path, log: str, retry_code: int = 0, install: str = "pnpm install
     sh = shutil.which("sh")
     if not sh:
         pytest.skip("sh yok")
-    part = re.search(r"rm -rf node_modules && (.*) && touch node_modules/\.rr_linux\)", _script(root, install=install)).group(1)
+    part = re.search(r"\.rr_linux \] \|\| \((.*) && touch node_modules/\.rr_linux\)", _script(root, install=install)).group(1)
     (root / "out.txt").write_text(log + "\n", encoding="utf-8")
     code = (f"pnpm() {{ echo CALL $*; case $* in *--registry*) return {retry_code};; esac; cat out.txt; return 1; }}\n"
             f"{part.replace('/tmp/', './')} && echo STARTED")
