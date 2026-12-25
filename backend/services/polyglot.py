@@ -2234,7 +2234,10 @@ def _ruby_apt_packages(repo_dir: Path, gemfile: str) -> list:
 def _rails_js_build_cmd(repo_dir: Path, gemfile: str) -> Optional[str]:
     """Fix #219, Fix #444: JS/CSS kurulum ve derlemesi (rails_js); Node'u kendisi kurar, apt paketi gerekmez."""
     from backend.services import rails_js
-    return rails_js.js_build_command(repo_dir, lambda *names: _gem_declared(repo_dir, gemfile, *names))
+    def has_gem(*names: str) -> bool:
+        return _gem_declared(repo_dir, gemfile, *names)
+    steps = (rails_js.js_build_command(repo_dir, has_gem), rails_js.tailwind_command(repo_dir, has_gem))  # Fix #773
+    return " && ".join(s for s in steps if s) or None
 
 
 def _jekyll_needs_webrick(repo_dir: Path, gemfile: str, image: str) -> bool:

@@ -52,6 +52,17 @@ def _needs_modules_only(repo_dir: Path, has_gem) -> bool:
         "\n".join(ln for ln in _read(init).splitlines() if not ln.lstrip().startswith("#"))))
 
 
+def tailwind_command(repo_dir: Path, has_gem) -> Optional[str]:
+    """Fix #773: `tailwindcss-rails` CSS'i kendi derleyicisiyle uretir, Node gerekmez; `bin/dev` disinda kimse calistirmaz.
+
+    vol1ura/Sat_9am_5km (4dde2e7): `The asset "tailwind.css" is not present in the asset pipeline.` -> her istek 500."""
+    if not has_gem("tailwindcss-rails") or (repo_dir / BUILDS_DIR / "tailwind.css").is_file():
+        return None
+    if not _gitignored(BUILDS_DIR, _read(repo_dir / ".gitignore")):
+        return None
+    return "(bundle exec rails tailwindcss:build || echo WARNING: tailwind build failed)"
+
+
 def js_build_command(repo_dir: Path, has_gem) -> Optional[str]:
     """Sunucudan once kosacak kabuk parcasi ya da None. `has_gem(*adlar)`: Gemfile ya da kilitte bildirilmis mi."""
     package = _package(repo_dir) if (repo_dir / "package.json").is_file() else None
