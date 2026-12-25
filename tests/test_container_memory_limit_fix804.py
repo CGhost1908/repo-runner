@@ -11,7 +11,7 @@ RUN = ["docker", "run", "--rm", "--name", "rr_x_8301", "rust:1", "sh", "-c", "ca
 
 def test_docker_run_gets_a_limit_below_engine_memory():
     out = container_memory.limited(RUN, ENGINE)
-    assert out == ["docker", "run", "--memory", "4147m", "--memory-swap", "6635m", *RUN[2:]]
+    assert out == ["docker", "run", "--memory", "4147m", "--memory-swap", "4659m", *RUN[2:]]
 
 
 @pytest.mark.parametrize("cmd, total", [

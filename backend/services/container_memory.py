@@ -11,7 +11,9 @@ from typing import Optional
 _MB = 1024 * 1024
 RESERVED_MB = 768  # motor, veritabani yan konteynerleri ve ag surecleri
 MIN_LIMIT_MB = 1024  # daha kucuk motorda sinir yarardan cok zarar verir
-SWAP_FACTOR = 1.6  # `--memory-swap` toplamdir (bellek + takas)
+# Fix #810: genis takas motoru yine dondurdu (WolfStack 00:43, sinir 4147 MB + 2488 MB takas): sayfalama diski bogar, cekirdek
+# konteyneri sonlandirmaya sira getiremez. Kisa takas ani artisi karsilar, surekli tasan derleme exit 137 ile biter.
+SWAP_MB = 512
 _LIMIT_FLAGS = ("--memory", "-m", "--memory-swap")
 
 
@@ -37,4 +39,4 @@ def limited(cmd: list[str], total: Optional[int]) -> list[str]:
     limit = total // _MB - RESERVED_MB
     if limit < MIN_LIMIT_MB:
         return list(cmd)
-    return [*cmd[:2], "--memory", f"{limit}m", "--memory-swap", f"{int(limit * SWAP_FACTOR)}m", *cmd[2:]]
+    return [*cmd[:2], "--memory", f"{limit}m", "--memory-swap", f"{limit + SWAP_MB}m", *cmd[2:]]
