@@ -8,6 +8,7 @@ Yol (b), ust sinir 1. Surec/Docker/ag yok.
 import pytest
 
 from backend.services import windows_container as wc
+from backend.services.pkg_resources_dep import container_step
 
 PRETALX = [
     "      File \"C:\\ws\\pretalx\\src\\pretalx\\_build.py\", line 74, in build_assets",
@@ -49,7 +50,7 @@ def test_same_pip_install_and_run_in_python_image_with_npm_installed_inside(win,
     assert out["framework"] == "django_docker" and out["install_command"] is None and sig.tool == "npm"
     assert " python:3 sh -c " in cmd and "-p 8308:8308" in cmd
     assert "apt-get install -y --no-install-recommends nodejs npm" in cmd
-    assert "pip install . && python src/manage.py runserver 0.0.0.0:8308" in cmd
+    assert f"pip install . && {container_step()} && python src/manage.py runserver 0.0.0.0:8308" in cmd
     assert cmd.index("apt-get") < cmd.index("pip install")
 
 

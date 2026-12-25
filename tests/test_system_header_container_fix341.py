@@ -8,6 +8,7 @@ Surec/Docker/ag yok (shutil.which ve _is_windows sahte).
 import pytest
 
 from backend.services import windows_container as wc
+from backend.services.pkg_resources_dep import container_step
 
 LOG = [
     "      pdftotext.cpp(3): fatal error C1083: Cannot open include file: 'poppler/cpp/poppler-document.h': No such file or directory",
@@ -49,7 +50,7 @@ def test_same_command_in_python_image_with_repo_declared_apt_packages(win, tmp_p
     assert sig.family == "system_header" and out["framework"] == "streamlit_docker" and out["install_command"] is None
     assert " python:3.13 sh -c " in cmd                       # requires-python <3.14 -> en yuksek uyan surum
     assert "apt-get install -y --no-install-recommends build-essential libpoppler-cpp-dev pkg-config" in cmd
-    assert "pip install . && python -m streamlit run app.py --server.port 8301" in cmd
+    assert f"pip install . && {container_step()} && python -m streamlit run app.py --server.port 8301" in cmd
     assert cmd.index("apt-get") < cmd.index("pip install") and "-p 8301:8301" in cmd
 
 

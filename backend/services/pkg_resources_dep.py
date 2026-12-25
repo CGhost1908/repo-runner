@@ -4,6 +4,8 @@ Kanit (bitmakerla/estela d3c9b48): `drf_yasg/__init__.py`, line 2 -> `ModuleNotF
 Python 3.12+ ve uv ortamlari setuptools icermez; yeni setuptools surumleri de `pkg_resources`'i artik tasimaz. Paketler bu
 bagimliligi bildirmedigi icin gereksinim dosyasinda gorunmez.
 Yalniz ust duzey `__init__.py` ve tek dosyali moduller okunur; `try` icindeki (girintili) import istege bagli sayilir.
+Fix #666: resmi Python imajindaki kurulumda ayni denetim kabuk adimi olarak calisir (exa-studio/ApiVault 95366e3.log:3393,
+`rest_framework_simplejwt/__init__.py`; gunicorn setuptools 84'u getirmisti, o surumde modul yok).
 """
 import re
 from pathlib import Path
@@ -12,6 +14,16 @@ from typing import Optional
 REQUIREMENT = "setuptools<81"
 _IMPORT = re.compile(r"^(?:import pkg_resources\b|from pkg_resources\b[\w.]* import )", re.MULTILINE)
 _OWN = {"setuptools", "pkg_resources", "pip", "_distutils_hack"}
+
+
+def container_step(lib: str = "/usr/local/lib") -> str:
+    """Kapsayicida `pip install`dan sonra calisan adim: modul varsa ya da isteyen yoksa hicbir sey yapmaz, kosuyu hic durdurmaz.
+    Komut `sh -c "..."` icinde tasinir; cift tirnak icermez."""
+    own = "|".join(sorted(_OWN))
+    return (f"(for d in {lib}/python3*/site-packages; do [ -d $d/pkg_resources ] || "
+            f"! grep -lwE '^(import|from) pkg_resources' $d/*.py $d/*/__init__.py 2>/dev/null | grep -qvE '/({own})/' || "
+            f"(echo 'Kurulu bir paket pkg_resources istiyor, modul yok (Fix #666): {REQUIREMENT} kuruluyor'; "
+            f"pip install '{REQUIREMENT}') || echo 'UYARI: {REQUIREMENT} kurulamadi'; done; true)")
 
 
 def site_packages(python_bin: Path) -> Optional[Path]:
@@ -35,32 +47,3 @@ def user_of_missing_module(python_bin: Path) -> Optional[str]:
         except OSError:
             continue
     return None
-
-
-# Fix #674: kapsayicida `pip install -r` sonrasi kurulu paketler okunamaz (komut kosmadan once uretilir); #643'un yerel sinyali
-# (kurulu paket `pkg_resources` istiyor) yerine gereksinim dosyasindaki ADLAR kullanilir. Yalniz gunlukle kanitlanmis, bagimliligi
-# bildirmeyen paketler: drf-yasg (`drf_yasg/__init__.py` line 2, estela d3c9b48) ve djangorestframework-simplejwt
-# (`rest_framework_simplejwt/__init__.py` line 1, exa-studio/ApiVault 95366e3.log:3393-3394, python:3.12 imaji).
-UNDECLARED_USERS = frozenset({"drf-yasg", "djangorestframework-simplejwt"})
-_COMMAND = re.compile(r"(pip3?|python3? -m pip) install -r ([\w./-]+)(?: [A-Za-z0-9][\w.-]*)*")
-_NAME = re.compile(r"([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
-
-
-def container_install(install: Optional[str], original: Optional[str], folder: Path) -> Optional[str]:
-    """`install` kapsayici kurulum komutu, `original` degismemis hali. Gereksinim dosyasi UNDECLARED_USERS'tan birini
-    istiyorsa komutun sonuna uyumlu setuptools eklenir; dosya yoksa/okunmuyorsa/sinyal yoksa `install` aynen doner."""
-    m = _COMMAND.fullmatch(original or "")
-    if not install or m is None:
-        return install
-    path = (folder / m.group(2)).resolve()
-    if not path.is_relative_to(folder.resolve()) or not path.is_file():
-        return install
-    from backend.services.stack_info import read_text_any
-    names = set()
-    for raw in read_text_any(path).splitlines():
-        found = _NAME.match(raw.strip())
-        if found and not raw.lstrip().startswith(("-", "#")):
-            names.add(re.sub(r"[-_.]+", "-", found.group(1)).lower())
-    if not names & UNDECLARED_USERS:
-        return install
-    return f"{install} && {m.group(1)} install -q '{REQUIREMENT}'"
