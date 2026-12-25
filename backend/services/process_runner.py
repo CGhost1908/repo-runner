@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services.node_pm import posix_script_env, resolve_node_cmd, with_corepack_shims
-from backend.services import loopback_forward, native_loopback, native_tools, port_adoption, port_guard, sidecars, streamlit_health
+from backend.services import build_volumes, loopback_forward, native_loopback, native_tools, port_adoption, port_guard, sidecars, streamlit_health
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +109,7 @@ class ProcessRunner:
         self._last_statuses: dict[str, int] = {}  # Fix #683: run key -> portun son HTTP yanit kodu
         self._server_errors: dict[str, int] = {}  # Fix #131: run key -> sunucunun israrla dondurdugu HTTP 5xx
         self._app_containers: dict[str, Optional[str]] = {}  # Fix #682: run key -> uygulama kapsayicisinin adi
+        self.cache_volumes: dict[str, set[str]] = {}  # Fix #762: run id -> derleme birimleri
         self._started: dict[str, tuple[Path, float]] = {}  # Fix #139: run key -> (cwd, baslangic zamani)
 
     def _descendant_pids(self, root_pid: int) -> set[int]:
@@ -497,6 +498,8 @@ class ProcessRunner:
         actual_cmd = loopback_forward.loopback_publish(actual_cmd)  # Fix #233: yayimlanan port yalniz 127.0.0.1'e
         name = self._docker_container_name(actual_cmd)
         self._app_containers[run_id] = name
+        if volumes := build_volumes.names_in(actual_cmd):  # Fix #762: durdurunca silinecek derleme birimleri
+            self.cache_volumes.setdefault(run_id.split(":", 1)[0], set()).update(volumes)
         forwarder = None
         if name:
             cports = loopback_forward.container_ports(actual_cmd)

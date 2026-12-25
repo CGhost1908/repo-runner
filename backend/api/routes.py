@@ -2471,6 +2471,12 @@ def stop_run(run_id: str):
             ProjectMetaManager.record_run_result(t_dir, status="STOPPED")
     env_stopped = env_manager.stop(run_id)
     proc_stopped = process_runner.stop(run_id)
+    used = getattr(process_runner, "cache_volumes", {})
+    if used.pop(run_id, None):  # Fix #762: suren oteki kosularin birimleri kalir
+        from backend.services import build_volumes
+        ended = (StatusEnum.STOPPED, StatusEnum.FAILED)
+        build_volumes.discard({name for key, names in used.items() for name in names
+                               if active_runs.get(key, {}).get("status") not in ended})
     return {"stopped": env_stopped or proc_stopped}
 
 @router.get("/status/{run_id}")

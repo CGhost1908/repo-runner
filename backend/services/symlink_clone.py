@@ -64,21 +64,23 @@ def rewrite(cmd: list[str], repo_dir: Path) -> list[str]:
     """`docker run -v <repo_dir>:/app -w /app... sh -c <betik>` komutunu konteynerde klonlayan hale cevirir; sinyal yoksa cmd."""
     if len(cmd) < 6 or cmd[0] != "docker" or cmd[-3:-1] != ["sh", "-c"] or "-v" not in cmd or "-w" not in cmd:
         return cmd
+    from backend.services.build_volumes import without_app_volumes
+    original, cmd = cmd, without_app_volumes(cmd)  # Fix #762: /app icindeki birim klonu engeller, bagin sirasini degistirir
     try:
         vi, wi = cmd.index("-v"), cmd.index("-w")
         host, _, dest = cmd[vi + 1].rpartition(":")
         workdir = cmd[wi + 1]
         if dest != "/app" or not (workdir == "/app" or workdir.startswith("/app/")) or not _SAFE.match(workdir):
-            return cmd
+            return original
         if Path(host).resolve() != Path(repo_dir).resolve():
-            return cmd
+            return original
     except (IndexError, OSError, ValueError):
-        return cmd
+        return original
     if not (repo_dir / ".git").exists() or (repo_dir / ".gitmodules").is_file():
-        return cmd
+        return original
     links = flattened_links(repo_dir)
     if not links:
-        return cmd
+        return original
     copies = "".join(f"cp --parents {p} /app/ && " for p in _copies(repo_dir, set(links)))
     clone = (f"(command -v git > /dev/null || (apt-get update && apt-get install -y --no-install-recommends git)) && "
              f"git config --global --add safe.directory '*' && git clone -q {SOURCE} /app && "

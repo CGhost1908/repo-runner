@@ -3399,9 +3399,11 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         # 246 crates again until the 973 s cap; rim-server 7m14s + 5m45s). `cargo run` builds what it runs, so Rust containers
         # run it alone (the -p/--bin selection of #314 stays in the run command).
         docker_install = None if plan["framework"] == "rust" else plan["install"]
+        from backend.services import build_volumes
+        cache = build_volumes.cargo_target(repo_dir) if plan["framework"] == "rust" else ()  # Fix #762
         run = _containerize(repo_dir, port, plan["image"], docker_install, docker_run, extra_env,
                             app_port=plan.get("health_port"), pre=docker_pre,
-                            volumes=tuple(plan.get("volumes") or ()),  # Fix #150
+                            volumes=(*(plan.get("volumes") or ()), *cache),  # Fix #150
                             loopback_publish=bool(bind_env))
         if plan.get("health_note"):  # Fix #66: container port from README curl example, health check on host port
             found_markers = list(found_markers) + [plan["health_note"]]
