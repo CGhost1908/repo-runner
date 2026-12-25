@@ -46,6 +46,53 @@ def lasting_error(port: int, known: int) -> Optional[int]:
     return status
 
 
+REDIRECT_HOPS = 5
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0"}
+
+
+def follow(port: int) -> Optional[tuple[int, str]]:
+    """Fix #803: kokten baslayip YEREL yonlendirmeleri (en cok REDIRECT_HOPS sicrama) izler; (son HTTP kodu, icerik turu).
+    Yanit yoksa, yonlendirme baska bir konaga (giris saglayicisi vb.) gidiyorsa ya da dongu varsa None: karar verilemez."""
+    from urllib.parse import urljoin, urlsplit
+
+    for base in _BASES:
+        url = f"{base}:{port}/"
+        try:
+            for _ in range(REDIRECT_HOPS + 1):
+                res = httpx.get(url, timeout=ASK_TIMEOUT_S, verify=False, follow_redirects=False,
+                                headers={"Accept": "text/html,*/*;q=0.8"})
+                if not 300 <= res.status_code < 400 or not res.headers.get("location"):
+                    return res.status_code, res.headers.get("content-type", "").split(";")[0].strip().lower()
+                url = urljoin(url, res.headers["location"])
+                if (urlsplit(url).hostname or "") not in _LOCAL_HOSTS:
+                    return None
+            return None
+        except httpx.ReadTimeout:
+            return None
+        except httpx.HTTPError:
+            continue
+    return None
+
+
+def redirect_error(port: int, known: int) -> Optional[int]:
+    """Fix #803: kok 3xx ise yonlendirmenin vardigi sayfa hala 5xx mi (kod), yoksa None. Yalniz SIKILASTIRIR: kok 3xx degilse,
+    yonlendirme yerel degilse, varilan sayfa acilirsa (2xx-4xx) ya da JSON 5xx ise (bilerek hata veren API) karar degismez.
+    Kanit: early-years-foundation-recovery cbbe641 `/` 302 -> `/maintenance` -> 500; saglik denetimi 302'yi ayakta saymisti."""
+    if not 300 <= known < 400:
+        return None
+    status = None
+    for attempt in range(RECHECKS):
+        if attempt:
+            time.sleep(RECHECK_S)
+        answer = follow(port)
+        if answer is None:
+            continue
+        status, kind = answer
+        if status < 500 or kind.endswith("json"):
+            return None
+    return status if status is not None and status >= 500 else None
+
+
 def suspects(outcomes: Iterable[tuple], last_status: Callable[[str], Optional[int]]) -> list[tuple]:
     """`outcomes`: (servis, saglikli, surec anahtari). Sagliksiz, arka uc olmayan ve son yaniti 5xx olanlar: (servis, kod)."""
     seen = [(svc, last_status(key)) for svc, healthy, key in outcomes if not healthy and svc.role != "backend"]

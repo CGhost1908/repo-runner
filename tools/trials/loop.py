@@ -217,6 +217,17 @@ def failing_roots(st: dict, roots: dict[str, Optional[int]]) -> dict[int, int]:
             if "/" not in p and p not in backends | pages and code is not None and code >= 500}
 
 
+def failing_redirects(st: dict, roots: dict[str, Optional[int]]) -> dict[int, int]:
+    """Fix #803: koku 3xx olculen web servisleri (port -> kod); #779 yalniz 5xx koku ve cok servisli kosuyu kapsiyordu
+    (early-years cbbe641: tek servis, `/` 302 -> `/maintenance` -> 500, basari yazilmisti). Arka uc rolu (Fix #323) ve belgedeki
+    sayfasi (`open_path`) acilan port sayilmaz. Yalniz SIKILASTIRIR: yonlendirmenin vardigi sayfa 5xx degilse karar degismez."""
+    services = st.get("services") or []
+    backends = {str(s.get("port")) for s in services if s.get("role") == "backend"} if len(services) > 1 else set()
+    pages = {k.split("/", 1)[0] for k, code in roots.items() if "/" in k and code is not None and code < 500}
+    return {int(p): code for p, code in roots.items()
+            if "/" not in p and p not in backends | pages and code is not None and 300 <= code < 400}
+
+
 _FAILED_SERVICE = re.compile(r"\[ERROR\] (.+?) failed to respond on port :(\d+)")
 
 
@@ -696,6 +707,8 @@ class Trial:
                 rec["failed_services"] = failed
             broken = [root_verdict.error_line(p, code) for p, known in failing_roots(st, rec["root_status"]).items()
                       if (code := root_verdict.lasting_error(p, known))]
+            broken += [root_verdict.error_line(p, code) for p, known in failing_redirects(st, rec["root_status"]).items()
+                       if (code := root_verdict.redirect_error(p, known))]  # Fix #803
             logs = logs + broken
         try:
             self.c.post(f"/stop/{rid}", timeout=60)
