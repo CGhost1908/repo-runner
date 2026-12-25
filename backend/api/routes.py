@@ -444,7 +444,10 @@ def _prepare_python_cmd_and_env(
     if existing_py_path:
         py_paths.append(existing_py_path)
 
-    svc_extra_env = dict(injected_env)
+    from backend.services import django_allowed_hosts  # Fix #618
+    hosts = django_allowed_hosts.values(cmd, svc_dir, target_dir)
+    hosts = {k: v for k, v in hosts.items() if not injected_env.get(k) and k not in os.environ and not any(t.startswith(f"{k}=") for t in cmd)}
+    svc_extra_env = {**injected_env, **hosts}
     svc_extra_env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(py_paths))
     return cmd, svc_extra_env
 
