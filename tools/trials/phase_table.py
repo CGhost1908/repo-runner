@@ -624,6 +624,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10bu: #812 ve #813 (yonetici) commit govdelerinin "Neden" satirindan
     ("#812", "b9fa563", ["cezarykluczynski/stapi"]),      # ayar dosyasindaki yerel veritabani (jdbc:postgresql://localhost) yan servis olarak acilir
     ("#813", "22c0bd1", ["hononeko/miru"]),               # bellekten oldurulen Gradle derlemesi (daemon disappeared) paralelsiz bir kez surdurulur
+
+    # Madde 10bv: #814 (yonetici) commit govdesinin "Neden" satirindan
+    ("#814", "7a4d7de", ["mateaix/mateclaw"]),            # Docker deposundan kaybolan katman (content digest not found) kalici sayilmaz, yeniden indirilir
 ]
 
 
