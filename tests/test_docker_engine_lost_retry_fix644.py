@@ -52,3 +52,11 @@ def test_fix409_pull_form_and_permanent_errors_are_unchanged():
     assert has_signature(PULL)
     assert not has_signature(['failed to copy: httpReadSeeker: toomanyrequests: rate limit'])
     assert not has_signature(['Get "https://api.example.com/": context deadline exceeded'])
+
+
+def test_fix614_pod_lost_before_the_app_joined_is_the_same_engine_loss():
+    # manyfold3d/manyfold 4dde2e7.log:958-970 (motor yeniden acildi, pod kayboldu)
+    lines = ["docker: Error response from daemon: joining network namespace of container: No such container: rr_pod_manyfold",
+             "[ERROR] Application process exited unexpectedly (Exit code: 125)."]
+    assert has_signature(lines)
+    assert not has_signature(["docker: Error response from daemon: joining network namespace of container: No such container: other"])
