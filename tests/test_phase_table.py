@@ -435,3 +435,11 @@ def test_madde_10bl_rules_map_to_their_repos():
     assert rules["#743"] == ("ae5abc0", ["bitmakerla/estela"])
     assert rules["#740"][0] == "751ecea" and rules["#680"][0] == "76652ac"
     assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_madde_10bs_rules_include_788_for_terrakube_and_789_for_kroma():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#788"] == ("cbbe641", ["terrakube-io/terrakube"])
+    assert rules["#789"] == ("a5a1be1", ["kromatv/kroma"])
+    assert {"#798", "#799"} <= set(rules)
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
