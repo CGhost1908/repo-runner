@@ -11,7 +11,9 @@ import logging
 import re
 import subprocess
 from pathlib import Path
-from typing import Collection
+from typing import Collection, Iterable, Optional
+
+from backend.services.stack_info import iter_repo_files, read_text_any
 
 logger = logging.getLogger(__name__)
 
@@ -70,3 +72,82 @@ def discard(keep: Collection[str]) -> None:
     unused = [name for name in listed if name.startswith(PREFIX) and name not in keep]
     if unused:
         _docker(["volume", "rm", *unused])
+
+
+# --- Fix #763/#764 ---------------------------------------------------------------------------------------------------------
+# Go (/go/pkg, /root/.cache), pip (site-packages), Bundler (/usr/local/bundle), Maven (/root/.m2) ve NuGet zaten kapsayicinin
+# kendi diskine yazar; Composer vendor'i #150'de. Baglama noktasinda kalanlar asagida.
+MAX_VOLUMES = 40
+_NODE_TOOL = re.compile(r"\b(?:npm|pnpm|yarn|bun)\b")
+_NODE_INSTALL = re.compile(r"\b(?:npm|pnpm|yarn|bun) (?:ci|install|i)\b(?! -g)|\bnodejs npm\b")
+_CD = re.compile(r"\bcd '?([\w./-]+)'? &&")
+_LOCKS = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "npm-shrinkwrap.json")
+_SAFE_REL = re.compile(r"^[A-Za-z0-9_.@+-]+(?:/[A-Za-z0-9_.@+-]+)*$")
+_MAX_NODE_DIRS = 8
+
+
+_GRADLE_DELETES = re.compile(r"dependsOn\W[^\n]*\bclean\b|\bdelete\W[^\n]*\bbuild(?:Dir|Directory)\b")
+
+
+def _replaceable(repo_dir: Path, rel: str) -> bool:
+    """Birim /app/<rel>'i gizleyebilir: klasor yok, bos ya da git'in izledigi hicbir dosyasi yok."""
+    folder = repo_dir / rel
+    try:
+        if not folder.exists() or (folder.is_dir() and not any(folder.iterdir())):
+            return True
+        listed = subprocess.run(["git", "-C", str(repo_dir), "ls-files", "--", rel], capture_output=True, text=True,
+                                stdin=subprocess.DEVNULL, timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    known = listed.returncode == 0 or folder.name == "node_modules"  # git'siz klasorde yalniz node_modules kesin uretilmistir
+    return folder.is_dir() and known and not listed.stdout.strip()
+
+
+def _outputs(repo_dir: Path, rels: list[str]) -> tuple:
+    """Cok modullu depoda sinir asilirsa hic birim yok: komut satiri sismesin, davranis tek bicim kalsin."""
+    rels = sorted({r for r in rels if _SAFE_REL.match(r)})
+    if len(rels) > MAX_VOLUMES:
+        return ()
+    return tuple(named(repo_dir, r) for r in rels if _replaceable(repo_dir, r))
+
+
+def _module_dirs(repo_dir: Path, exts: tuple[str, ...], name: str, deletes_output: re.Pattern) -> Optional[list[str]]:
+    """Derleme dosyasi tasiyan klasorler ('' kok); derleme kendi cikti klasorunu siliyorsa None (bagli birim silinemez)."""
+    files = [f for f in iter_repo_files(repo_dir, exts) if f.name.startswith(name)]
+    if any(deletes_output.search(read_text_any(f)) for f in files):
+        return None
+    return sorted({"" if f.parent == repo_dir else f.parent.relative_to(repo_dir).as_posix() + "/" for f in files})
+
+
+def maven(repo_dir: Path) -> tuple:
+    dirs = _module_dirs(repo_dir, (".xml",), "pom.xml", re.compile(r"maven-clean-plugin"))
+    return _outputs(repo_dir, [f"{d}target" for d in dirs or []])
+
+
+def gradle(repo_dir: Path) -> tuple:
+    dirs = _module_dirs(repo_dir, (".gradle", ".gradle.kts"), "", _GRADLE_DELETES)
+    return _outputs(repo_dir, [".gradle", *(f"{d}build" for d in dirs or [])])
+
+
+def dotnet(repo_dir: Path, projects: Iterable[Path]) -> tuple:
+    """Projenin ve referanslarinin bin/obj'si; Windows'taki derlemenin obj/project.assets.json'i da kapsayiciya karismaz."""
+    root = repo_dir.resolve()
+    parents = [p.parent.relative_to(root).as_posix() for p in projects]
+    return _outputs(repo_dir, [f"{'' if d == '.' else d + '/'}{out}" for d in parents for out in ("bin", "obj")])
+
+
+def node_modules(repo_dir: Path, script: str) -> tuple[tuple, tuple]:
+    """Node disi kapsayicinin ara npm adimi: (birimler, ortam). Betik npm'i hic anmiyorsa bos."""
+    if not _NODE_TOOL.search(script):
+        return (), ()
+    locks = {f.parent for f in iter_repo_files(repo_dir, (".json", ".yaml", ".lock")) if f.name in _LOCKS}
+    named_dirs = {repo_dir / m for m in _CD.findall(script) if _SAFE_REL.match(m) and ".." not in m.split("/")}
+    dirs = sorted((d.relative_to(repo_dir).as_posix() for d in locks | named_dirs if (d / "package.json").is_file()),
+                  key=lambda d: (d.count("/"), d))[:_MAX_NODE_DIRS]
+    rels = ["node_modules" if d == "." else f"{d}/node_modules" for d in dirs]
+    if not _NODE_INSTALL.search(script):  # kurulum yoksa hazir moduller gizlenmez
+        rels = [r for r in rels if not (repo_dir / r).exists() or not any((repo_dir / r).iterdir())]
+    volumes = _outputs(repo_dir, rels)
+    pnpm = "pnpm" in script and len(volumes) == 1  # pnpm deposu da baglama noktasina yazilmasin (#760)
+    store = volumes[0].split(":", 1)[1] + "/.rr-pnpm-store" if pnpm else ""
+    return volumes, tuple(f"{name}={store}" for name in ("npm_config_store_dir", "pnpm_config_store_dir") if store)

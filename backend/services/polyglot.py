@@ -2845,6 +2845,9 @@ def _containerize(repo_dir: Path, port: int, image: str, install: Optional[str],
     # The script is wrapped in sh -c "..."; nested double quotes (go -ldflags "...") would break it.
     # go_ldflags values only contain whitelisted characters, so single quotes are safe here.
     script = script.replace('"', "'")
+    from backend.services import build_volumes
+    modules, modules_env = build_volumes.node_modules(repo_dir, script)  # Fix #763, #764
+    volumes, extra_env = (*volumes, *modules), (*extra_env, *modules_env)
     mount = repo_dir.resolve().as_posix()
     name = f"rr_{re.sub(r'[^a-z0-9]', '', repo_dir.name.lower())[:30]}_{port}"
     env = "".join(f"-e {e} " for e in extra_env)  # callers pass module constants only
@@ -3400,7 +3403,8 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         # run it alone (the -p/--bin selection of #314 stays in the run command).
         docker_install = None if plan["framework"] == "rust" else plan["install"]
         from backend.services import build_volumes
-        cache = build_volumes.cargo_target(repo_dir) if plan["framework"] == "rust" else ()  # Fix #762
+        outputs = {"rust": build_volumes.cargo_target, "java_maven": build_volumes.maven, "java_gradle": build_volumes.gradle}
+        cache = outputs[plan["framework"]](repo_dir) if plan["framework"] in outputs else ()  # Fix #762, #763
         run = _containerize(repo_dir, port, plan["image"], docker_install, docker_run, extra_env,
                             app_port=plan.get("health_port"), pre=docker_pre,
                             volumes=(*(plan.get("volumes") or ()), *cache),  # Fix #150

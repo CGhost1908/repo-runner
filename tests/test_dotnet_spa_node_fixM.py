@@ -1,5 +1,7 @@
 """Fix #334: a .NET csproj that calls npm/yarn from an MSBuild target gets Node inside the SDK container
 (iqasport/referee_hub: MSB6006 "yarn" exited with code 1, dotnet/sdk has no Node). Offline: tmp_path only."""
+import re
+
 import pytest
 
 from backend.services import dotnet_docker as dd
@@ -70,6 +72,6 @@ def test_no_signal_output_byte_identical(tmp_path, monkeypatch, csproj):
                 '-v "%s:/app" -w /app mcr.microsoft.com/dotnet/sdk:11.0 sh -c "%s"'
                 % (tmp_path.name.lower().replace("_", "").replace("-", "")[:30], tmp_path.resolve().as_posix(),
                    f"dotnet run --project {PROJ} --urls http://0.0.0.0:8301"))
-    assert out.run_command == expected
+    assert re.sub(r" -v rr_cache_\S+", "", out.run_command) == expected  # Fix #763: bin/obj birimleri
     assert not any("Fix #334" in n for n in out.detected_files)
     assert "nodejs.org" not in out.run_command

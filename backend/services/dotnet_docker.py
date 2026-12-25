@@ -328,6 +328,7 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
         plans.append((svc, port, m.group(1), image, need))
     if not any(p[3] for p in plans):
         return info
+    from backend.services import build_volumes
     from backend.services.polyglot import _containerize
     top = max(p[4] for p in plans if p[3] and p[4] is not None)
     # Fix #311: ortak ProjectReference'i olan servisler ayni bagli klasorde esanli `dotnet run` ile ortak projeyi
@@ -353,13 +354,14 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
             node_notes.append(f"Fix #334: {sig[0]} npm/yarn çağırıyor; konteynerde Node {ver} kurulur")
         aspire = "".join(f" {a}" for a in aspire_apphost.app_args(repo_dir, project))  # Fix #428
         cmd += aspire
+        volumes = build_volumes.dotnet(repo_dir, _project_closure(repo_dir, repo_dir / project))  # Fix #763
         if shared:
             cmd = f"dotnet run --no-build --project {project} --urls http://0.0.0.0:{port}{aspire}"
             install = _containerize(repo_dir, port, image, None, f"dotnet build {project}",
-                                    extra_env=DOTNET_CONTAINER_ENV, app_port=port, **({"pre": pre} if pre else {}))
+                                    extra_env=DOTNET_CONTAINER_ENV, app_port=port, volumes=volumes, **({"pre": pre} if pre else {}))
         services.append({**svc, "framework": "dotnet_docker", "install_command": install,
                          "run_command": _containerize(repo_dir, port, image, None, cmd, extra_env=DOTNET_CONTAINER_ENV,
-                                                      app_port=port, **({"pre": pre} if pre else {}))})
+                                                      app_port=port, volumes=volumes, **({"pre": pre} if pre else {}))})
     if not services:
         return info
     note = (f"Fix #135/Fix #153: .NET SDK gereksinimi kurulu SDK'larla ({', '.join(map(str, have_versions)) or 'yok'}) "
