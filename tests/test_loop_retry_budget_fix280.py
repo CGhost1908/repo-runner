@@ -31,7 +31,7 @@ def run(f):
 
 def test_marker_and_budget_derive_from_product():
     assert loop.CONTAINER_HEALTH_TIMEOUT_S == BUDGET
-    assert loop.CONTAINER_START_MARKER == "$ docker run"
+    assert loop.CONTAINER_START_MARKER.match("$ docker run")
 
 
 def noisy(until, step=3):

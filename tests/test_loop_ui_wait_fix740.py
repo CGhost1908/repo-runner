@@ -42,3 +42,10 @@ def test_ui_that_never_reports_is_still_cut():
     fake = Fake(_slow_build() + [(1630, f"{UI_WAIT_MARKER} (en çok 180 sn).")], healthy_at=10**9)
     _, _, timed_out, _ = _run(fake)
     assert timed_out and fake.t <= 1630 + UI_HEALTH_S + PROGRESS_WINDOW_S + 6
+
+
+def test_multi_service_container_line_opens_the_container_budget_fix741():
+    """Breeze/temphire.angular dd2d515: arayuz konteyneri sessizce kurulum yaparken 802,7 sn'de kesildi (`silent`)."""
+    line = "--> Step 4 [FRONTEND :5173]: Launching $ docker run --rm --name rr_x_5173 -p 5173:5173 node:26 sh -c y"
+    _, _, timed_out, _ = _run(Fake([(0, "x"), (200, line)], healthy_at=1000))
+    assert not timed_out

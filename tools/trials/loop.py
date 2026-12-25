@@ -58,7 +58,8 @@ PROGRESS_WINDOW_S = 60  # Fix #211: sinir dolunca son bu surede gunluge satir ge
 RUN_HARD_CAP_S = max(float(RUN_TIMEOUT_S), CONTAINER_HEALTH_TIMEOUT_S)
 # Fix #280: urun, yerel denemeden sonra (ya da dogrudan) konteyner baslatinca saglik beklemesini KENDI suresiyle
 # (CONTAINER_HEALTH_TIMEOUT_S) bastan sayar; dongu siniri bu andan itibaren ayni urun suresinden turetilir.
-CONTAINER_START_MARKER = "$ docker run"
+# Fix #741: cok servisli kosuda ayni satir "--> Step 4 [FRONTEND :5173]: Launching $ docker run" bicimindedir
+CONTAINER_START_MARKER = re.compile(r"\s*(?:--> Step 4 \[[^\]]*\]: Launching )?\$ docker run")
 # Urunun kurulum icin sure siniri yoktur; dongu siniri da ilerleyen bir kurulumu kesmemeli ve uzun kurulum uygulamanin
 # acilma suresinden yememeli (2026-12-24: torch'un acilmasi 676-764 sn surdu, uygulamaya 100 sn kaldi).
 # Cok servisli kosu satira servisi de yazar: "--> Step 4 [BACKEND :8308]: Launching" (TruePPM/trueppm 903 sn'de haksiz kesildi)
@@ -136,7 +137,7 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
                 if launch_cap > deadline:
                     deadline, extended = launch_cap, True
                 cap = max(cap, launch_cap)
-            if any(isinstance(x, str) and x.lstrip().startswith(CONTAINER_START_MARKER) for x in logs[last_len:]):
+            if any(isinstance(x, str) and CONTAINER_START_MARKER.match(x) for x in logs[last_len:]):
                 # Konteyner (ilk ya da yeniden deneme) basladi: urunun saglik bekleme butcesi simdi basliyor (Fix #280).
                 container_cap = now + CONTAINER_HEALTH_TIMEOUT_S + window
                 if container_cap > deadline:
