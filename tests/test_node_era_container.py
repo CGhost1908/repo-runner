@@ -62,7 +62,7 @@ def test_npm_script_unchanged_regression(tmp_path):
     (tmp_path / "frontend").mkdir()
     out = node_pm.containerize_node_service(_svc("npm install", "PORT=3000 npm run dev", wd="frontend",
                                                  port=3000), tmp_path, 12)
-    expected_script = ("[ -f node_modules/.rr_linux ] || (npm install && "
+    expected_script = (f"[ -f node_modules/.rr_linux ] || ({node_pm.npm_peer_retry('npm install')} && "
                        "touch node_modules/.rr_linux) && npm run dev --host 0.0.0.0")
     name = "rr_" + re.sub(r"[^a-z0-9]", "", f"{tmp_path.name}frontend".lower())[:30] + "_3000"
     mount = tmp_path.resolve().as_posix()

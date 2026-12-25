@@ -527,6 +527,16 @@ def _npm_swallows_options(run: str, pkg_json: Path) -> bool:
     return bool(_HOST_AWARE.fullmatch(str(body or "").strip()))
 
 
+def npm_peer_retry(install: str) -> str:
+    """Fix #774: kapsayicidaki npm kurulumu yalniz ERESOLVE'de bir kez `--legacy-peer-deps` ile yinelenir (yerelde #162).
+
+    npm bu hatada `/root/.npm` altina eresolve-report.txt yazar; ag ya da derleme hatasi yeniden denenmez."""
+    if not re.fullmatch(r"npm (?:install|ci|i)(?: --[\w=-]+)*", install) or re.search(r"--(?:legacy-peer-deps|force)\b", install):
+        return install
+    return (f"({install} || (find /root/.npm -name '*eresolve-report.txt' | grep -q . && "
+            f"echo UYARI npm ERESOLVE: --legacy-peer-deps ile bir kez yeniden deneniyor && {install} --legacy-peer-deps))")
+
+
 def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = "") -> dict:
     """Run install + dev server inside node:<major>; node_modules lives in a volume of the container (Fix #760).
 
@@ -572,7 +582,7 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
                    f"bir kez yeniden deneniyor && {install} {flag})"
                    f"{container_retry(install, log, repo_dir / wd, repo_dir)})")  # Fix #658
     from backend.services import node_engine_range
-    install = node_engine_range.container_install(install, repo_dir / wd)  # Fix #662
+    install = npm_peer_retry(node_engine_range.container_install(install, repo_dir / wd))  # Fix #662, #774
     if sql:
         install = f"({sql['command']} || {sql['fallback']}) && {install}"
     script = (f"{pre}{prep}[ -f node_modules/.rr_linux ] || ({install} && touch node_modules/.rr_linux)"

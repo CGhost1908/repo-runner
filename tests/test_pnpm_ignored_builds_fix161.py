@@ -6,7 +6,7 @@ import pytest
 
 from backend.services import env_manager as em
 from backend.services.env_manager import EnvManager
-from backend.services.node_pm import containerize_node_service
+from backend.services.node_pm import containerize_node_service, npm_peer_retry
 
 FLAG = "--config.strict-dep-builds=false"
 ERR = ["Progress: done", "Error: ERR_PNPM_IGNORED_BUILDS",
@@ -120,4 +120,4 @@ def test_container_pnpm_install_has_guarded_retry(tmp_path):
 def test_container_npm_and_yarn_unchanged(tmp_path):
     for inst in ("npm install", "yarn install"):
         cmd = containerize_node_service({**_svc(inst), "run_command": "npm run dev"}, tmp_path, 20)["run_command"]
-        assert FLAG not in cmd and f"({inst} && touch" in cmd
+        assert FLAG not in cmd and f"({npm_peer_retry(inst)} && touch" in cmd  # Fix #774

@@ -47,7 +47,7 @@ def plan(repo_dir: Path, run_command: str, commit_date: Optional[str]) -> Option
     if folder is None:
         return None
     from backend.services.node_pm import (CONTAINERIZE_BEHIND_MAJORS, native_node_major, node_image_tag,
-                                          required_node_major)
+                                          npm_peer_retry, required_node_major)
     pm = _package_manager(folder)
     commands = (f"{pm} install", f"{pm} run build")
     rel = folder.resolve().relative_to(repo_dir.resolve()).as_posix()
@@ -55,6 +55,7 @@ def plan(repo_dir: Path, run_command: str, commit_date: Optional[str]) -> Option
     if need and (native is None or native - need >= CONTAINERIZE_BEHIND_MAJORS):
         # node_modules konteynerde kalir: Windows ikilileriyle karismaz, yavas baglama noktasina yazilmaz
         workdir = "/app" if rel == "." else f"/app/{rel}"
+        commands = (npm_peer_retry(commands[0]), commands[1])  # Fix #774
         commands = (f'docker run --rm -v "{repo_dir.resolve().as_posix()}:/app" -v {workdir}/node_modules -w {workdir} '
                     f'node:{node_image_tag(folder, need)} sh -c "{" && ".join(commands)}"',)
     return SpaBuild(folder, rel, commands)
