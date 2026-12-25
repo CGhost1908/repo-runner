@@ -190,13 +190,13 @@ def _sync_env_vars_to_files(dirs: list[Path], user_env: dict[str, str], log_cb=N
                 tpl_path = d / tpl_name
                 if tpl_path.exists() and not _outside(tpl_path):
                     try:
-                        content, dropped = env_placeholders.neutralize(  # Fix #521, #522
-                            tpl_path.read_text(encoding="utf-8", errors="ignore"))
+                        content, dropped = env_placeholders.neutralize(  # Fix #521, #522, #686
+                            tpl_path.read_text(encoding="utf-8", errors="ignore"), clean_env)
                         env_path.write_text(content, encoding="utf-8")
                         if log_cb:
                             log_cb(f"[ENV] Provisioned {env_path.name} from {tpl_name} in '{d.name}'")
                             if dropped:
-                                log_cb(f"[ENV] Yer tutucu değer kullanılmadı (Fix #521/#522): {', '.join(dropped)}")
+                                log_cb(f"[ENV] Yer tutucu değer kullanılmadı (Fix #521/#522/#686): {', '.join(dropped)}")
                     except Exception:
                         pass
                     break
