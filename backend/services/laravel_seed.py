@@ -5,6 +5,11 @@ be of type Language, null returned`; diller tablosu bostu. Tohum komutu composer
 Kosullar: (1) komut composer betiginde (yoksa README'de) acikca var, yalniz bilinen seceneklerle; (2) surucunun veritabanini bu
 kosu yan servis olarak kuruyor; (3) DB_HOST yerel ya da o servisin adi, DB_URL/DATABASE_URL bos. (3) planda ve calisma aninda
 (surec ortami + .env) ayri ayri denetlenir, cunku ayar plandan sonra degisebilir. Dusen tohumlama yalniz uyarir.
+
+Fix #744: tohum arka planda kosar, sunucuyu beklettirmez. Imza: RetroAchievements/RAWeb (325707c, 983 sn, `no_health_response`):
+`migrate`tan sonra README'deki `db:seed` suruyor (`GamesTableSeeder` 68 sn, son satir `PlayerAchievementsSeeder RUNNING`), ayni
+repo 95366e3'te (tohumsuz) 756 sn'de sunucuyu acip 5xx vermisti; bu kayitta `artisan serve` hic baslamadi. Hizli tohum (GPS-Tracker)
+saniyeler icinde biter; uzun tohum artik sunucunun acilmasini engellemez, ayni kapsayicida arkada surer.
 """
 import json
 import re
@@ -59,4 +64,4 @@ def step(repo_dir: Path, driver: str, env: dict[str, str]) -> Optional[str]:
               f"$({read.format('DB_URL')})$({read.format('DATABASE_URL')})")
     accepted = "|".join(f"{h}@" for h in ("", *dict.fromkeys(hosts)))
     return (f"(case {target} in ({accepted}) {command} || echo 'UYARI: db:seed basarisiz, sunucu yine de baslatiliyor';; "
-            f"(*) echo 'UYARI: veritabani bu kosunun yan servisi degil, db:seed atlandi';; esac)")
+            f"(*) echo 'UYARI: veritabani bu kosunun yan servisi degil, db:seed atlandi';; esac &)")  # Fix #744: arka planda

@@ -76,9 +76,9 @@ def test_step_checks_the_real_target_at_run_time(tmp_path, env, dotenv, exit_cod
     _repo(tmp_path, {"deploy": DEPLOY})
     step = polyglot._laravel_prepare(tmp_path)[-1]
     (tmp_path / ".env").write_bytes(dotenv.encode())
-    script = f"php() {{ echo SEED; return {exit_code}; }}; {step} && echo SERVE"
+    script = f"php() {{ echo SEED; return {exit_code}; }}; {step} && echo SERVE; sleep 1"   # Fix #744: tohum arkada, cikti sirasi sabit degil
     wrapped = shlex.split('sh -c "' + script.replace('"', "'") + '"')[2]        # polyglot'un sarmalamasi
     clean = {k: v for k, v in os.environ.items() if k not in ("DB_HOST", "DB_URL", "DATABASE_URL")}
     out = subprocess.run([_sh(), "-c", wrapped], cwd=tmp_path, env={**clean, **env}, capture_output=True, text=True,
                          stdin=subprocess.DEVNULL, timeout=20).stdout
-    assert expected in out and out.strip().endswith("SERVE") and ("SEED" in out) == (expected != "atlandi")
+    assert expected in out and "SERVE" in out and ("SEED" in out) == (expected != "atlandi")
