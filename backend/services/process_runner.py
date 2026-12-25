@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services.node_pm import posix_script_env, resolve_node_cmd, with_corepack_shims
-from backend.services import build_volumes, dotnet_culture, loopback_forward, native_loopback, native_tools, port_adoption, port_guard, sidecars, streamlit_health
+from backend.services import build_volumes, container_memory, dotnet_culture, loopback_forward, native_loopback, native_tools, port_adoption, port_guard, sidecars, streamlit_health
 
 logger = logging.getLogger(__name__)
 
@@ -499,6 +499,8 @@ class ProcessRunner:
         actual_cmd = loopback_forward.loopback_publish(actual_cmd)  # Fix #233: yayimlanan port yalniz 127.0.0.1'e
         name = self._docker_container_name(actual_cmd)
         self._app_containers[run_id] = name
+        if name:  # Fix #804: tasan uygulama yalniz kendini dusurur, motoru dondurmaz
+            actual_cmd = container_memory.limited(actual_cmd, container_memory.engine_memory())
         if volumes := build_volumes.names_in(actual_cmd):  # Fix #762: durdurunca silinecek derleme birimleri
             self.cache_volumes.setdefault(run_id.split(":", 1)[0], set()).update(volumes)
         forwarder = None

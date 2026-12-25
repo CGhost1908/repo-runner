@@ -52,3 +52,14 @@ def _loop_never_touches_real_folders(monkeypatch, tmp_path):
 
     monkeypatch.setattr(loop, "CACHE_DIRS", ())
     monkeypatch.setattr(loop, "LOG_DIR", tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def _no_engine_memory_query(monkeypatch):
+    """Fix #804: birim testleri gercek Docker motoruna bellek sormaz; komutlar sinirsiz halleriyle karsilastirilir."""
+    from backend.services import container_memory
+    monkeypatch.setattr(container_memory, "_engine_memory", container_memory_unknown)
+
+
+def container_memory_unknown() -> int:
+    raise ValueError("motor bellegi testte bilinmez")
