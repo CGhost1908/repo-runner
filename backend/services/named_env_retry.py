@@ -21,7 +21,7 @@ from typing import Optional
 
 import yaml
 
-from backend.services import (ci_services_sidecar, declared_env, local_secret, missing_env_retry, path_guard, prefixed_env,
+from backend.services import (ci_services_sidecar, declared_env, local_secret, missing_env_retry, own_address, path_guard, prefixed_env,
                               search_path_env, sidecars)
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.stack_info import REPO_SKIP_DIRS
@@ -160,6 +160,8 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
         unset = declared_env.compose_unset(wanted, repo_dir, _known_values(repo_dir, svc_dir, given))
         found, source = {k: v for k, v in unset.items() if not _RESERVED.match(k)}, "compose (değersiz bırakılan adlar)"
         wanted = list(found) or wanted
+    if not found and (found := own_address.values(wanted, repo_dir, run.get("port"))):  # Fix #613
+        source = "koşunun kendi yerel adresi (Fix #613)"
     if not found:
         return _prefixed(run, lines, repo_dir, svc_dir, given)
     run[RETRY_KEY] = [*tried, wanted]
