@@ -37,6 +37,9 @@ _BUILD_LINE = re.compile(
     r"[0-9a-f]{12}: (?:Pulling|Download|Verifying|Extracting|Pull complete)|ℹ .*(?:Build start|entry: |\d (?:[kM]?B)\b)|"
     # Fix #670: dx (Dioxus) `862.16s  INFO Compiled [114/396]: utf_types`; rust-ui/ui 980 sn'de derlenirken kesildi
     r"[\d.]+s\s+INFO Compiled \[\s*\d+/\d+\]|"
+    # Fix #792: composer paketleri ve sayaci, PHP eklentisi derlemesi (real-estate 658a627: 482 paket, 5 eklenti)
+    r"- (?:Installing|Downloading|Syncing) \S+/\S+ \(|\d+/\d+ \[[=>-]+\]\s+\d+%|Generating (?:optimized )?autoload files|"
+    r"/bin/(?:ba)?sh \S*/libtool --|"
     # Fix #665: tsup (`ESM Build start`, `CJS ⚡️ Build success in 1380ms`), monorepo paketleri sirayla derlenirken
     r"(?:\S+\s+){0,2}(?:ESM|CJS|IIFE|DTS) (?:\S+ )?Build (?:start|success)\b|"
     r"✔ Build complete in|✓ \d+ modules transformed|✓ built in|Creating an optimized production build)")

@@ -64,6 +64,9 @@ CONTAINER_START_MARKER = re.compile(r"\s*(?:--> Step 4 \[[^\]]*\]: Launching )?\
 # Urunun kurulum icin sure siniri yoktur; dongu siniri da ilerleyen bir kurulumu kesmemeli ve uzun kurulum uygulamanin
 # acilma suresinden yememeli (2026-12-24: torch'un acilmasi 676-764 sn surdu, uygulamaya 100 sn kaldi).
 # Cok servisli kosu satira servisi de yazar: "--> Step 4 [BACKEND :8308]: Launching" (TruePPM/trueppm 903 sn'de haksiz kesildi)
+# Fix #792: urun 900 sn'yi yan servisler acildiktan SONRA, bu satirda saymaya baslar; `$ docker run` satirindan sayan dongu,
+# yan servisler 60 sn'yi asinca urun beklemeyi uzatamadan kesiyordu (project-real-estate-laravel 658a627)
+HEALTH_START_MARKER = "--> Performing port health check"
 LAUNCH_MARKER = re.compile(r"\s*--> Step 4(?: \[[^\]]*\])?: Launching")
 INSTALL_HARD_CAP_S = 1800.0  # yalniz durum "installing" iken ve gunluk ilerlerken
 LAUNCH_BUDGET_S = 600.0  # baslatma satirindan itibaren uygulamaya en az bu kadar sure
@@ -112,6 +115,7 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
     extended = False
     last_len = 0
     last_progress = 0.0
+    in_container = False
     while True:
         elapsed = clock() - t0
         cap_now = max(cap, install_cap) if statuses and statuses[-1] == "installing" else cap
@@ -143,7 +147,10 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
                 if launch_cap > deadline:
                     deadline, extended = launch_cap, True
                 cap = max(cap, launch_cap)
-            if any(isinstance(x, str) and CONTAINER_START_MARKER.match(x) for x in logs[last_len:]):
+            container_started = any(isinstance(x, str) and CONTAINER_START_MARKER.match(x) for x in logs[last_len:])
+            in_container = in_container or container_started
+            health_started = in_container and any(isinstance(x, str) and x.startswith(HEALTH_START_MARKER) for x in logs[last_len:])
+            if container_started or health_started:
                 # Konteyner (ilk ya da yeniden deneme) basladi: urunun saglik bekleme butcesi simdi basliyor (Fix #280).
                 container_cap = now + CONTAINER_HEALTH_TIMEOUT_S + window
                 if container_cap > deadline:

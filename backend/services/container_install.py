@@ -7,6 +7,8 @@ Kural: kabuklar disindaki HER surec bir kurulum araci ya da onun cocugu ise kuru
 `sh -c "npm install && npm start"` metni arac adini kurulum bittikten sonra da tasir.
 Fix #784 (euanwm/OpenWeightlifting 658a627): `go mod download && go run .` hicbir satir yazmaz; imaj 25 sn'de indi, sonraki 880 sn
 sessiz gecti ve kosu kesildi. Go indirmesi/derlemesi de sayilir; `go run`in derledigi ikili (`/tmp/go-build*/.../exe/`) basladiysa sayilmaz.
+Fix #792 (liberusoftware/project-real-estate 658a627): her `php artisan` hazirlik komutu bagli klasorde ~40 sn sessiz surdu. Sunucudan
+once kosan tek seferlik artisan komutlari, apt ve PHP eklentisi derlemesi de sayilir; `serve`, `queue:work` ve taninmayan komut sayilmaz.
 """
 import re
 import subprocess
@@ -20,6 +22,11 @@ _TOOL = re.compile(
     r"(?:pip[\d.]*|uv\s+pip|uv|poetry)\s+(?:-\S+\s+)*(?:install|sync)\b|"
     r"go\s+(?:mod\s+(?:download|tidy)|build|run|install)\b|"
     r"(?:bundle|bundler|composer(?:\.phar)?)\s+(?:-\S+\s+)*(?:install|update)\b)")
+_PREPARE = re.compile(
+    r"^(?:\S*/)?php[\d.]*\s+(?:-\S+\s+)*(?:\S*/)?artisan\s+(?:migrate|db:|key:generate|config:|cache:|route:|view:|event:|optimize|"
+    r"package:discover|storage:link|vendor:publish|filament:(?:upgrade|assets))|"
+    r"^(?:\S*/)?(?:apt-get|apt|dpkg)\s|"
+    r"^(?:(?:\S*/)?(?:ba)?sh\s+)?\S*/(?:install-php-extensions|docker-php-ext-(?:install|configure))\b")
 _GO_APP = re.compile(r"^\S*/go-build\d+/\S*exe/")
 _JAVA_BUILD = re.compile(r"^(?:\S*/)?java\s.*(?:plexus\.classworlds\.launcher\.Launcher|GradleWrapperMain|GradleMain|GradleDaemon)\b")
 _JAVA_RUN = re.compile(r"\s\S*(?:bootRun|:run|:dev|:start|exec:java|jettyRun)\b|\srun(?:\s|$)")
@@ -38,7 +45,7 @@ def _rows(output: str) -> list[tuple[str, str, str]]:
 
 def _is_tool(command: str) -> bool:
     command = re.sub(r"\s-m\s+(?=pip\b)", " ", command)
-    return bool(_TOOL.match(command)) or bool(_JAVA_BUILD.match(command) and not _JAVA_RUN.search(command))
+    return bool(_TOOL.match(command) or _PREPARE.match(command)) or bool(_JAVA_BUILD.match(command) and not _JAVA_RUN.search(command))
 
 
 def installing(output: str) -> bool:
