@@ -1437,6 +1437,12 @@ class EnvManager:
                        f"{pkg_resources_dep.REQUIREMENT} kuruluyor.")
             self._run_pip_cmd([str(python_bin), "-m", "pip", "install", "--progress-bar", "off", pkg_resources_dep.REQUIREMENT],
                               repo_dir, log_cb, run_id=run_id)
+        if pkg_resources_dep.six_is_broken(python_bin):  # Fix #765
+            if log_cb:
+                log_cb(f"[RULE] Kurulu six sürümü Python 3.12+ ile çalışmıyor (six.moves, Fix #765): "
+                       f"{pkg_resources_dep.SIX_REQUIREMENT} kuruluyor.")
+            self._run_pip_cmd([str(python_bin), "-m", "pip", "install", "--progress-bar", "off", pkg_resources_dep.SIX_REQUIREMENT],
+                              repo_dir, log_cb, run_id=run_id)
         from backend.services import psycopg_binary
         if requirement := psycopg_binary.missing_implementation(repo_dir, python_bin):  # Fix #672
             if log_cb:
