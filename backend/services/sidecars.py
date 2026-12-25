@@ -1441,7 +1441,10 @@ def join_pod(cmd: list[str], repo_dir: Path, services: list[dict]) -> list[str]:
                  for a in ("-e", f"{k}={v}")]
     from backend.services import compose_config_mount  # Fix #627: the config folder that environment points into (read-only)
     env_args += compose_config_mount.args(cmd, repo_dir)
-    return out[:2] + ["--network", f"container:{pod_name(repo_dir)}"] + env_args + out[2:]
+    from backend.services import seaorm_migrate  # Fix #612: the schema crate runs before the server, on this pod's database only
+    names = {n for s in services for n in (s["name"], *s.get("aliases", []))}
+    joined = out[:2] + ["--network", f"container:{pod_name(repo_dir)}"] + env_args + out[2:]
+    return seaorm_migrate.with_migration(joined, repo_dir, names)
 
 
 def pod_host_ports(pod: str) -> dict[int, int]:
