@@ -520,6 +520,20 @@ async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, targ
         log(f"[WARNING] şema göçü başarısız (çıkış {code}); sunucu yine de başlatılıyor.")
 
 
+async def _ef_step(run_key: str, raw_cmd: Optional[str], target_dir: Path, extra_env: dict[str, str], approved_risky,
+                   log: Callable[[str], None]) -> None:
+    """Fix #780: commit'li EF Core gocleri, uygulama uygulamiyorsa sunucudan once bir kez. Kosullar dotnet_ef modulunde."""
+    if not re.match(r"\s*dotnet\s+run\b", raw_cmd or ""):
+        return
+    from backend.services import dotnet_ef
+    pod = sidecars.pod_name(target_dir)
+    owned = pod in getattr(process_runner, "_containers", {}).get(run_key, [])
+    published = await asyncio.to_thread(sidecars.pod_host_ports, pod) if owned else {}
+    steps = await asyncio.to_thread(dotnet_ef.plan, raw_cmd, target_dir, extra_env, published)
+    if steps and not command_risk.gate([s.label for s in steps], approved_risky):
+        await asyncio.to_thread(dotnet_ef.apply, steps, target_dir, extra_env, log)
+
+
 async def _start_sidecars_if_needed(
     cmd: list[str], run_key: str, svc_dir: Path, target_dir: Path, log: Callable[[str], None], companions: bool = True,
     explicit_env: Optional[dict] = None, retry_run: Optional[dict] = None,
@@ -2091,6 +2105,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                                                       stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
                     await _schema_step(pod.owner or proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
                                        request.approved_risky, log, server_cmd=cmd)
+                    await _ef_step(pod.owner or proc_key, svc.run_command, target_dir, svc_extra_env,
+                                   request.approved_risky, log)
 
                 launched_time[svc.id] = time.monotonic()
                 proc = process_runner.start(
@@ -2351,6 +2367,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                                           stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
         await _schema_step(run_id, stack_info.run_command, svc_work_dir, target_dir, stack_info.entrypoint, svc_extra_env,
                            request.approved_risky, log, server_cmd=cmd)
+        await _ef_step(run_id, stack_info.run_command, target_dir, svc_extra_env, request.approved_risky, log)
         proc = process_runner.start(
             run_id,
             cmd,
