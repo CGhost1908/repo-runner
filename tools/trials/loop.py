@@ -127,6 +127,12 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
         st = got
         s = str(st.get("status") or "")
         if not statuses or statuses[-1] != s:
+            if statuses and statuses[-1] == "installing" and s == "running":
+                # Fix #742: kurulum sinirinda biten kosu, baslatma satiri yazilamadan eski sinira takilmasin
+                handover = clock() - t0 + 2 * window
+                if handover > deadline:
+                    deadline, extended = handover, True
+                cap = max(cap, handover)
             statuses.append(s)
         logs = st.get("logs") or []
         n = len(logs)

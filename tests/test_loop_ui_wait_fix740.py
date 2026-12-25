@@ -49,3 +49,14 @@ def test_multi_service_container_line_opens_the_container_budget_fix741():
     line = "--> Step 4 [FRONTEND :5173]: Launching $ docker run --rm --name rr_x_5173 -p 5173:5173 node:26 sh -c y"
     _, _, timed_out, _ = _run(Fake([(0, "x"), (200, line)], healthy_at=1000))
     assert not timed_out
+
+
+def test_long_install_is_followed_by_the_launch_fix742():
+    """Monamoxie/metton-app dd2d515: kurulum 900. saniyeyi asti, durum `running` olur olmaz kosu 901,0 sn'de kesildi."""
+    class Installing(Fake):
+        def status(self):
+            return {**super().status(), "status": "installing" if self.t < 950 else "running"}
+
+    events = [(t, f"paket {t}") for t in range(0, 950, 20)] + [(1000, "--> Step 4: Launching application (Port: 8308)...")]
+    _, statuses, timed_out, _ = _run(Installing(events, healthy_at=1100))
+    assert statuses == ["installing", "running"] and not timed_out
