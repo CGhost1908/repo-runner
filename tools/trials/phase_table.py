@@ -608,6 +608,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10bt: #802 (yonetici, 10bs sonrasi) ve bu isin #803'u
     ("#802", "c7f16a3", ["hononeko/miru"]),               # Gradle derlemesi `-x check`: testsiz kosuda koverVerify %0 kapsamla derlemeyi dusurmez
     ("#803", "5e2dbac", ["DFE-Digital/early-years-foundation-recovery"]),  # kok 3xx yerel yonlendirmesi 5xx'e variyorsa basari yazilmaz (yanlis basari)
+    # Madde 10bt: #804 (yonetici) WolfStack derlemesi Docker motorunu dondurdu; ayni anda kosan stapi de dustu
+    ("#804", "fb4b9ee", ["intelligentwolf/WolfStack", "cezarykluczynski/stapi"]),  # uygulama konteynerine bellek siniri (motor bellegi - 768 MB, takasla 1,6 kati)
 ]
 
 
