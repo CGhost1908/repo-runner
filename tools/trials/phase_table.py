@@ -565,6 +565,15 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#774", "0598a53", ["damienbod/AngularWebpackVisualStudio"]),  # kapsayicidaki npm ERESOLVE bir kez --legacy-peer-deps ile denenir
     ("#775", "6cf0bc2", ["RustyRAG/RustyRAG"]),           # README'deki birden cok sayfadan uygulamanin sundugu secilir
     ("#777", "1b6e8d2", ["exa-studio/ApiVault"]),         # kullanici bildirmeyen veritabani servisi uygulamanin girisiyle acilir
+    # Madde 10bo (ikinci kisim): is sirasinda master'a inen #779-#785 ve #790; repolar commit govdelerinin "Neden" satirindan
+    ("#779", "38e3168", ["Deali-Axy/StarBlog", "vol1ura/Sat_9am_5km"]),  # web servisinin koku kalici 5xx ise cok servisli kosu basari sayilmaz
+    ("#780", "df0a7f2", ["Deali-Axy/StarBlog"]),          # uygulanmayan EF Core gocleri sunucudan once bir kez calisir (#778 cift numarasi)
+    ("#781", "1aebb08", ["pretalx/pretalx"]),             # kapsayici ici goc, `shell` komutu ezilmis depoda da calisir
+    ("#782", "52bccba", ["manyfold3d/manyfold"]),         # acilista eksik harici komutun Debian paketi bir kez kurulur
+    ("#783", "e65f404", ["AsterCommunity/AsterYggdrasil"]),  # Node'suz imajda deponun Node surumu ve paket yoneticisi
+    ("#784", "970f4bc", ["euanwm/OpenWeightlifting"]),    # kapsayicida sessiz suren Go derlemesi beklemeyi uzatir
+    ("#785", "eb3562b", ["kromatv/kroma"]),               # Dockerfile'daki agir Rust release profili gecici kopyada hafifletilir
+    ("#790", "3eef837", ["Koimsurai/sora-to-ki"]),        # arka uc kosarken depo kokundeki web arayuzu de acilir
 ]
 
 
