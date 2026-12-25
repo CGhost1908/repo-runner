@@ -61,7 +61,7 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE))
                               r"|key must be \d+ bytes|secret_key_base|RAILS_MASTER_KEY|MissingKeyError"),
     # Madde 9e: kosucunun kendi son durum satiri ("sunucu ayakta ama HTTP 500") ilk baslangic satirlarindaki
     # "Server running on [http://0.0.0.0:N]" ile eslesmesin diye listens_elsewhere'den once gelir.
-    ("server_error_5xx", r"ayakta ama isteklere HTTP 500|answers HTTP 500: application error"),
+    ("server_error_5xx", r"ayakta ama isteklere HTTP 5\d\d|answers HTTP 5\d\d: application error"),
     ("listens_elsewhere", r"(listening|Listening|running|Running|started|Started|serving|Serving|bound)[^\n]{0,60}"
                           r"(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::\]):\d+|Local:\s+https?://\S+:\d+"),
     ("port_in_use", r"EADDRINUSE|address already in use|Port \d+ is already in use|Only one usage of each socket address"),

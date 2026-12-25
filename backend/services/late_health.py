@@ -49,6 +49,13 @@ def ended_with_exception(lines) -> bool:
     return any(_EXCEPTION_LINE.match(str(x)) for x in list(lines or [])[-EXCEPTION_TAIL:])
 
 
+def answer_hooks(runner, run_id: str) -> dict:
+    """`watch` icin Fix #683 argumanlari; calistirici desteklemiyorsa bos (davranis ayni)."""
+    if not hasattr(runner, "wait_answer"):
+        return {}
+    return {"answer": lambda port: runner.wait_answer(port, run_id), "last_status": lambda: runner.last_status(run_id)}
+
+
 async def watch(
     run: dict,
     run_id: str,
@@ -64,6 +71,8 @@ async def watch(
     discover: Optional[Callable[[], Awaitable[list]]] = None,
     on_port: Optional[Callable[[int], None]] = None,
     serves_page: Optional[Callable[[int], Awaitable[bool]]] = None,
+    answer: Optional[Callable[[int], Awaitable[bool]]] = None,
+    last_status: Optional[Callable[[], Optional[int]]] = None,
 ) -> str:
     """Sonuc: 'healthy' | 'crashed' | 'exited' | 'exited0' | 'timeout' | 'stopped'.
 
@@ -74,7 +83,20 @@ async def watch(
     Fix #665: yerel calistirma komutu da once derleyebilir (crossmint-sdk: on paketlik `pnpm run build && ...` zinciri). Derleme
     ilerledikce sure, kapsayicidaki olcut ve ust sinirla (build_progress) STEP_S'lik dilimlerle uzar; satir sureden
     STEP_S once yazilir ki deneme dongusu da kendi sinirini zamaninda uzatsin.
-    Baska portun uygulama sayilma kosullari port_adoption modulunde (Fix #663)."""
+    Baska portun uygulama sayilma kosullari port_adoption modulunde (Fix #663).
+    Fix #683: `check_health` her pencerede basamaklara bastan baslar ve pencere sonunda istegi keser; her istegi window_s'den
+    uzun suren sayfa hic kabul edilmiyordu. `answer` ayni anda TEK istegi kesmeden bekler; olcut aynidir."""
+    patient = asyncio.create_task(answer(port)) if answer is not None else None
+    try:
+        return await _watch(run, run_id, proc, port, check_health, log, on_healthy, on_failed, budget_s, window_s, clock,
+                            discover, on_port, serves_page, patient, last_status)
+    finally:
+        if patient is not None:
+            patient.cancel()
+
+
+async def _watch(run, run_id, proc, port, check_health, log, on_healthy, on_failed, budget_s, window_s, clock, discover,
+                 on_port, serves_page, patient: Optional[asyncio.Task], last_status) -> str:
     clock = clock or asyncio.get_running_loop().time
     started = clock()
     deadline = started + budget_s
@@ -112,7 +134,9 @@ async def watch(
             log(f"{build_progress.EXTEND_MARKER}: {int(clock() - started)} sn geçti, bekleme uzatılıyor (en çok "
                 f"{int(build_progress.BUILD_CAP_S)} sn). / Still building; waiting longer.")
         # 0 ile cikan baslaticida surec yok: run_id verilirse check_health hemen False doner
-        if await check_health(port, timeout_seconds=window_s, run_id=None if code == 0 else run_id):
+        healthy = await check_health(port, timeout_seconds=window_s, run_id=None if code == 0 else run_id)
+        answered = patient is not None and patient.done() and not patient.exception() and patient.result()
+        if healthy or (answered and proc.poll() is None):
             on_healthy()
             return "healthy"
         if discover is not None and code is None and clock() >= next_discover:
@@ -126,9 +150,14 @@ async def watch(
                     return "healthy"
         await asyncio.sleep(POLL_S)
     waited = int(deadline - started)
+    status = last_status() if last_status is not None else None
+    run["health_timeout"] = True
+    if status is not None and status >= 500:  # Fix #683: port acik, yanit var; "yanit vermedi" yaniltiyordu
+        log(f"[ERROR] Sunucu :{port} portunda ayakta ama isteklere HTTP {status} dönüyor ({waited} sn boyunca): uygulama hatası "
+            f"(ulaşılamayan arka uç, veritabanı vb.). / The server is up on :{port} but answers HTTP {status}: application error.")
+        return "timeout"
     log(f"[ERROR] {waited} sn ek beklemeye rağmen :{port} portu yanıt vermedi. / No response on :{port} "
         f"after {waited} more seconds.")
-    run["health_timeout"] = True
     return "timeout"
 
 

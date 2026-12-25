@@ -2060,6 +2060,11 @@ def _laravel_prepare(repo_dir: Path) -> list[str]:
         if client:  # Fix #346
             steps.append(client)
         steps.append("(php artisan migrate --force || echo 'UYARI: migrate basarisiz, sunucu yine de baslatiliyor')")
+        from backend.services import laravel_seed  # Fix #684
+        driver = server_db if isinstance(server_db, str) else server_db.group(1)
+        seed = laravel_seed.step(repo_dir, driver, sidecars.read_dotenv(source))
+        if seed:
+            steps.append(seed)
     if (_LARAVEL_SQLITE_DB.search(text) and not _LARAVEL_CUSTOM_DB_FILE.search(text)
             and not (repo_dir / "database" / "database.sqlite").exists()):
         # Fix #267: gitignored default SQLite file is absent in a fresh clone -> every DB request is HTTP 500

@@ -590,7 +590,7 @@ async def _use_shared_pod(cmd: list[str], run_key: str, svc_dir: Path, target_di
 async def _with_native_sidecar_env(cmd: list[str], svc_dir: Path, target_dir: Path, log: Callable[[str], None],
                                    explicit_env: Optional[dict], infra: list[dict], names: list[str]) -> list[str]:
     """Yerel (kapsayicisiz) uygulamanin komutuna yan servis baglanti degerlerini `KEY=deger` onekleri olarak ekler."""
-    from backend.services import compose_native_env, dotenv_override
+    from backend.services import compose_native_env, dotenv_override, native_sibling_port
     native = sidecars.native_host_env(svc_dir, infra) or sidecars.native_host_env(target_dir, infra)  # Fix #292
     own_envs = [d / n for d in (svc_dir, target_dir) for n in (".env", ".env.example", ".env.sample", ".env.template")]
     lead = [a.split("=", 1)[0] for a in cmd[:next((i for i, a in enumerate(cmd) if "=" not in a or a.startswith("-")), len(cmd))]]
@@ -598,15 +598,16 @@ async def _with_native_sidecar_env(cmd: list[str], svc_dir: Path, target_dir: Pa
         target_dir, infra, own_envs, [*lead, *(explicit_env or {}), *os.environ])
     native = {**sidecars.compose_env_file_env(target_dir, infra, own_envs),  # Fix #352
               **sidecars.compose_app_host_env(target_dir, infra, own_envs), **native}  # Fix #355 (compose environment wins over env_file)
+    native = native_sibling_port.published_urls(native, infra)  # Fix #685
+    declared = native_sibling_port.published_urls(declared, infra)
     native = {**{k: v for s in infra if s.get("native_env") for k, v in s["app_env"].items()}, **native}  # Fix #492
     native = {**declared, **native}  # Fix #368: lowest priority, every rule above keeps its value
     native.update(placeholder_login.env((svc_dir, target_dir), infra, [*lead, *(explicit_env or {})]))  # Fix #608
     if native:  # Fix #538: the sibling X_PORT of every X_HOST turned into 127.0.0.1 (repo-stated container port only)
-        from backend.services import native_sibling_port
         own_env = next((e for d in (svc_dir, target_dir) for n in (".env", ".env.example", ".env.sample", ".env.template")
                         if (e := sidecars.read_dotenv(d / n))), {})
         native.update(native_sibling_port.sibling_port_env(
-            native, {**own_env, **sidecars.compose_app_env(target_dir)}, infra, [*lead, *(explicit_env or {}), *os.environ]))
+            native, {**own_env, **sidecars.compose_app_env(target_dir)}, infra, [*lead, *(explicit_env or {}), *os.environ], declared))
     if native:
         log("[SIDECAR] yerel uygulama: yan servis adı 127.0.0.1'e çevrildi: " + ", ".join(native))
     given = {**native, **{k: str(v) for k, v in (explicit_env or {}).items() if k in native}}
@@ -1337,7 +1338,7 @@ async def _service_late_watch(run_id: str, proc_key: str, svc: ServiceConfig, pr
         view, proc_key, proc, svc.port, process_runner.check_health, log, on_healthy=lambda: None, on_failed=log,
         budget_s=budget_s, on_port=found.append,
         discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, proc_key),
-        serves_page=getattr(process_runner, "serves_page", None))
+        serves_page=getattr(process_runner, "serves_page", None), **late_health.answer_hooks(process_runner, proc_key))
     return outcome, found[-1]
 
 
@@ -1550,7 +1551,13 @@ async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str]
 
     progress = build_progress.BuildProgress(lambda: list(run.get("logs") or []), port)
     settled = early_verdict.watcher(run) if len(run.get("services") or []) <= 1 else None  # Fix #574/#575
-    return await build_progress.wait_healthy(check, progress, timeout, alive, log, settled=settled)
+    container = getattr(process_runner, "container_name", lambda key: None)(run_id)
+
+    async def installing() -> bool:  # Fix #682
+        from backend.services import container_install
+        return container is not None and await asyncio.to_thread(container_install.probe, container)
+
+    return await build_progress.wait_healthy(check, progress, timeout, alive, log, settled=settled, installing=installing)
 
 
 async def _health_with_port_discovery(
@@ -2371,7 +2378,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     active_runs[run_id], run_id, proc, request.port, process_runner.check_health, log,
                     on_healthy=lambda: None, on_failed=log, on_port=_adopt_port,
                     discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, run_id),
-                    serves_page=getattr(process_runner, "serves_page", None))
+                    serves_page=getattr(process_runner, "serves_page", None),
+                    **late_health.answer_hooks(process_runner, run_id))
                 if outcome == "healthy":
                     await _finish_healthy()
                 if outcome not in ("exited", "exited0", "crashed"):
