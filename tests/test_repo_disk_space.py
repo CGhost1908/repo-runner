@@ -37,7 +37,7 @@ def _failing_run(stderr, calls=None):
 def _ok_run(calls):
     def fake_run(cmd, **kwargs):
         calls.append(cmd)
-        (Path(cmd[-1]) / ".git").mkdir(parents=True, exist_ok=True)
+        (Path(cmd[-1]) / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
     return fake_run
 
@@ -156,7 +156,7 @@ def test_fix83_after_disk_failure_next_call_reclones_and_lock_is_released(tmp_pa
         if len(calls) == 1:
             # git removed its junk on failure: destination keeps no .git
             return SimpleNamespace(returncode=128, stdout="", stderr="fatal: write error: No space left on device")
-        (Path(cmd[-1]) / ".git").mkdir(parents=True, exist_ok=True)
+        (Path(cmd[-1]) / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)

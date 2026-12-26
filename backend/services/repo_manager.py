@@ -149,8 +149,22 @@ def _recover_ntfs_checkout(target_dir: Path) -> bool:
 
 
 def _is_usable_clone(d: Path) -> bool:
-    """Return True only when d has a .git entry and no incomplete-clone marker."""
-    return (d / ".git").exists() and not (d / INCOMPLETE_CLONE_MARKER).exists()
+    """Return True only when d has a .git entry and no incomplete-clone marker.
+
+    Fix #880 (coredns/coredns.io 66ba566): a half-removed clone keeps an EMPTY .git folder and lacks source files."""
+    git = d / ".git"
+    try:
+        whole = git.is_file() or git.is_dir() and any(git.iterdir())
+    except OSError:
+        whole = False
+    return whole and not (d / INCOMPLETE_CLONE_MARKER).exists()
+
+
+def _set_aside_half_removed(target_dir: Path) -> None:
+    """Fix #880: git refuses to clone into a non-empty folder. The leftovers are renamed, not deleted (they may hold edits)."""
+    git = target_dir / ".git"
+    if git.is_dir() and not any(git.iterdir()) and any(p.name not in (".git", ".repo-runner-meta.json") for p in target_dir.iterdir()):
+        target_dir.rename(target_dir.with_name(f"{target_dir.name}.half-removed-{time.time_ns()}"))
 
 
 def _mark_incomplete_clone(target_dir: Path) -> None:
@@ -297,6 +311,8 @@ class RepoManager:
         if (target_dir / INCOMPLETE_CLONE_MARKER).exists():
             _rmtree_readonly_safe(target_dir)
 
+        if target_dir.exists():
+            _set_aside_half_removed(target_dir)
         # A dir without .git is a leftover of an interrupted clone (or got a stray meta file): reset it
         if target_dir.exists() and {p.name for p in target_dir.iterdir()} <= {".repo-runner-meta.json"}:
             shutil.rmtree(target_dir, ignore_errors=True)

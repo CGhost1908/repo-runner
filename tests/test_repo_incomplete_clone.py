@@ -35,12 +35,12 @@ def test_fix101_is_usable_clone_unit(tmp_path):
     assert _is_usable_clone(missing_git) is False
 
     incomplete = tmp_path / "incomplete"
-    (incomplete / ".git").mkdir(parents=True)
+    (incomplete / ".git" / "objects").mkdir(parents=True)
     (incomplete / INCOMPLETE_CLONE_MARKER).write_bytes(b"")
     assert _is_usable_clone(incomplete) is False
 
     usable = tmp_path / "usable"
-    (usable / ".git").mkdir(parents=True)
+    (usable / ".git" / "objects").mkdir(parents=True)
     assert _is_usable_clone(usable) is True
 
 
@@ -62,7 +62,7 @@ def test_fix101_checkout_failed_writes_marker_and_raises_disk_full(tmp_path, mon
 
     def fake_run(cmd, **kwargs):
         dest = Path(cmd[-1])
-        (dest / ".git").mkdir(parents=True, exist_ok=True)
+        (dest / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=128, stdout="", stderr=stderr)
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -82,7 +82,7 @@ def test_fix101_next_call_cleans_incomplete_clone_and_reclones(tmp_path, monkeyp
         calls.append(cmd)
         dest = Path(cmd[-1])
         if len(calls) == 1:
-            (dest / ".git").mkdir(parents=True, exist_ok=True)
+            (dest / ".git" / "objects").mkdir(parents=True, exist_ok=True)
             (dest / "partial.txt").write_text("half", encoding="utf-8")
             return SimpleNamespace(
                 returncode=128,
@@ -91,7 +91,7 @@ def test_fix101_next_call_cleans_incomplete_clone_and_reclones(tmp_path, monkeyp
             )
         assert not (dest / INCOMPLETE_CLONE_MARKER).exists()
         assert not (dest / "partial.txt").exists()
-        (dest / ".git").mkdir(parents=True, exist_ok=True)
+        (dest / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         (dest / "README.md").write_text("ok", encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -118,9 +118,9 @@ def test_fix101_timeout_leaving_git_marks_incomplete_and_next_call_reclones(tmp_
         calls.append(cmd)
         dest = Path(cmd[-1])
         if len(calls) == 1:
-            (dest / ".git").mkdir(parents=True, exist_ok=True)
+            (dest / ".git" / "objects").mkdir(parents=True, exist_ok=True)
             raise subprocess.TimeoutExpired(cmd=cmd, timeout=600)
-        (dest / ".git").mkdir(parents=True, exist_ok=True)
+        (dest / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -154,7 +154,7 @@ def test_fix101_readonly_git_files_in_incomplete_clone_cleaned_without_cmd_c(tmp
         assert cmd[0] == "git" and cmd[1] == "clone"
         dest = Path(cmd[-1])
         assert not (dest / ".git" / "objects" / "pack" / "pack-123.idx").exists()
-        (dest / ".git").mkdir(parents=True, exist_ok=True)
+        (dest / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -168,7 +168,7 @@ def test_fix101_readonly_git_files_in_incomplete_clone_cleaned_without_cmd_c(tmp
 
 def test_fix101_usable_git_repo_without_marker_is_reused(tmp_path, monkeypatch, plenty_of_disk):
     ready = tmp_path / "ready-repo"
-    (ready / ".git").mkdir(parents=True)
+    (ready / ".git" / "objects").mkdir(parents=True)
 
     def fail_run(*args, **kwargs):
         raise AssertionError("subprocess.run must not be called for a complete clone")
@@ -181,14 +181,14 @@ def test_fix101_usable_git_repo_without_marker_is_reused(tmp_path, monkeypatch, 
 def test_fix101_incomplete_candidate_skipped_when_scanning_workspace(tmp_path, monkeypatch, plenty_of_disk):
     # A disambiguated or previously named incomplete dir must not be returned as a candidate
     incomplete = tmp_path / "other_demo"
-    (incomplete / ".git").mkdir(parents=True)
+    (incomplete / ".git" / "objects").mkdir(parents=True)
     (incomplete / INCOMPLETE_CLONE_MARKER).write_bytes(b"")
 
     calls = []
 
     def fake_run(cmd, **kwargs):
         calls.append(cmd)
-        (Path(cmd[-1]) / ".git").mkdir(parents=True, exist_ok=True)
+        (Path(cmd[-1]) / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)

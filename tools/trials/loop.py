@@ -41,6 +41,7 @@ from backend.services.build_progress import EXTEND_MARKER, STEP_S as EXTEND_STEP
 from backend.services.companion_frontend import UI_HEALTH_S, UI_WAIT_MARKER  # noqa: E402
 from backend.services import companion_frontend, root_verdict  # noqa: E402
 from backend.services.detector import StackDetector  # noqa: E402
+from backend.services.project_meta import ProjectMetaManager  # noqa: E402
 from backend.services.scope import OUT_OF_SCOPE_REASONS  # noqa: E402
 from backend.services.subdir_apps import FRONTEND_PORT  # noqa: E402
 from tools.trials.classify import classify_log  # noqa: E402
@@ -386,7 +387,14 @@ def _rm_readonly(func, path, _exc):
 
 def remove_tree(path: Path) -> None:
     if path.exists() and WORKSPACE in path.parents:
-        shutil.rmtree(path, onerror=_rm_readonly)
+        # Fix #880: Linux kapsayicisi noktayla biten ad yazabilir (Hugo `posts.`); Windows bunu yalniz uzun yol onekiyle siler
+        full = f"\\\\?\\{path.resolve()}" if os.name == "nt" else path
+        shutil.rmtree(full, onerror=_rm_readonly)
+
+
+def workspace_name(full_name: str) -> str:
+    """Urunun klon klasoru adi: `coredns/coredns.io` -> `coredns_io`."""
+    return ProjectMetaManager.parse_repo_info(f"https://github.com/{full_name}")[0]
 
 
 def kill_tree(pid: int) -> None:
@@ -716,7 +724,7 @@ class Trial:
         }
         if source == "rerun":
             # Dogrulama denemesi taze klonla yapilir: eski klon duzeltmeden onceki haliyle kalmis olabilir.
-            remove_tree(WORKSPACE / item["full_name"].split("/")[-1])
+            remove_tree(WORKSPACE / workspace_name(item["full_name"]))
         t0 = time.monotonic()
         try:
             resp = self.c.post("/detect", json={"repo_url": url, "port": self.port}, timeout=DETECT_TIMEOUT_S)
@@ -855,7 +863,7 @@ class Loop:
         ama onceki calismanin klonlari diskte durur (2026-12-17 02:25, bos alan 4 GB'a dustu).
         """
         if free_disk_gb() < MIN_FREE_DISK_GB:
-            busy_dirs = {n.split("/")[-1].lower() for n in (busy or set())}
+            busy_dirs = {workspace_name(n).lower() for n in (busy or set())}
             stale = sorted((d for d in WORKSPACE.iterdir() if d.is_dir() and d.name.lower() not in busy_dirs),
                            key=lambda d: d.stat().st_mtime) if WORKSPACE.is_dir() else []
             log(f"disk az ({free_disk_gb():.1f} GB): {len(stale)} klon siliniyor")

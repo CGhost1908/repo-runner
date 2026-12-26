@@ -24,7 +24,7 @@ def test_fix3_clone_skips_in_flight_dir_without_git_and_does_not_write_meta(tmp_
 
     def fake_run(cmd, **kwargs):
         dest = Path(cmd[-1])
-        (dest / ".git").mkdir(parents=True, exist_ok=True)
+        (dest / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -58,7 +58,7 @@ def test_fix3_leftover_stray_meta_dir_is_reset_before_clone(tmp_path, monkeypatc
         clone_calls.append(cmd)
         dest = Path(cmd[-1])
         assert not (dest / META_FILENAME).exists()
-        (dest / ".git").mkdir(parents=True, exist_ok=True)
+        (dest / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -75,7 +75,7 @@ def test_fix3_leftover_stray_meta_dir_is_reset_before_clone(tmp_path, monkeypatc
 
 def test_fix3_existing_git_repo_is_reused_without_reclone(tmp_path, monkeypatch):
     existing = tmp_path / "ready-repo"
-    (existing / ".git").mkdir(parents=True)
+    (existing / ".git" / "objects").mkdir(parents=True)
 
     def fail_run(*args, **kwargs):
         raise AssertionError("subprocess.run should not be called when .git already exists")
@@ -100,7 +100,7 @@ def test_fix3_different_repos_clone_concurrently_without_blocking_each_other(tmp
             alpha_started.set()
             # Wait for repo-beta to finish while repo-alpha is still in-flight
             assert beta_finished.wait(timeout=2.0), "repo-beta was blocked by repo-alpha"
-        (dest / ".git").mkdir(parents=True, exist_ok=True)
+        (dest / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -148,7 +148,7 @@ def test_fix3_concurrent_same_repo_clones_do_not_collide(tmp_path, monkeypatch):
             (dest / "partial.txt").write_text("in-flight", encoding="utf-8")
             clone_started.set()
             allow_finish.wait(timeout=2.0)
-            (dest / ".git").mkdir(parents=True, exist_ok=True)
+            (dest / ".git" / "objects").mkdir(parents=True, exist_ok=True)
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         return SimpleNamespace(
             returncode=128,
@@ -204,7 +204,7 @@ def test_fix64_three_threads_same_repo_clone_once_same_path(tmp_path, monkeypatc
         (dest / "partial.txt").write_text("in-flight", encoding="utf-8")
         in_clone.set()
         release.wait(timeout=5.0)
-        (dest / ".git").mkdir(parents=True, exist_ok=True)
+        (dest / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -236,7 +236,7 @@ def test_fix64_different_repos_still_run_in_parallel(tmp_path, monkeypatch):
 
     def fake_run(cmd, **kwargs):
         barrier.wait()  # both clones must be inside git at the same time
-        (Path(cmd[-1]) / ".git").mkdir(parents=True, exist_ok=True)
+        (Path(cmd[-1]) / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -268,7 +268,7 @@ def test_fix64_failed_first_clone_releases_lock_and_waiter_retries(tmp_path, mon
             in_clone.set()
             release.wait(timeout=5.0)
             return SimpleNamespace(returncode=128, stdout="", stderr="fatal: repository not found")
-        (Path(cmd[-1]) / ".git").mkdir(parents=True, exist_ok=True)
+        (Path(cmd[-1]) / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -307,7 +307,7 @@ def test_fix64_exception_in_run_releases_lock(tmp_path, monkeypatch):
         calls.append(cmd)
         if len(calls) == 1:
             raise OSError("git exploded")
-        (Path(cmd[-1]) / ".git").mkdir(parents=True, exist_ok=True)
+        (Path(cmd[-1]) / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)

@@ -315,7 +315,7 @@ def test_fix21_repo_manager_reuses_existing_git_repo_without_reclone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     existing = tmp_path / "jyosei-guide"
-    (existing / ".git").mkdir(parents=True)
+    (existing / ".git" / "objects").mkdir(parents=True)
 
     def fail_run(*_args, **_kwargs):
         raise AssertionError("subprocess.run should not be called when .git already exists")

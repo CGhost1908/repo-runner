@@ -102,7 +102,7 @@ def test_normal_clone_unchanged(env, monkeypatch):
 
     def run(cmd, **kw):
         calls.append(cmd)
-        (Path(cmd[-1]) / ".git").mkdir(parents=True, exist_ok=True)
+        (Path(cmd[-1]) / ".git" / "objects").mkdir(parents=True, exist_ok=True)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
     monkeypatch.setattr(rm.subprocess, "run", run)
     out = _manager(env)._clone_locked("https://github.com/o/r", "r", "o", "https://github.com/o/r", env / "r")
@@ -117,7 +117,7 @@ def test_network_retry_still_applies(env, monkeypatch):
         calls.append(cmd)
         r = results[len(calls) - 1]
         if r == 0:
-            (Path(cmd[-1]) / ".git").mkdir(parents=True, exist_ok=True)
+            (Path(cmd[-1]) / ".git" / "objects").mkdir(parents=True, exist_ok=True)
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         return SimpleNamespace(returncode=128, stdout="", stderr=r)
     monkeypatch.setattr(rm.subprocess, "run", run)
