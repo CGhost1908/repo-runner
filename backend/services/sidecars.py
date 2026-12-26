@@ -1293,6 +1293,24 @@ def start_pod(
     return names + [pod]
 
 
+_INIT_SCRIPT = re.compile(r"running /docker-entrypoint-initdb\.d/(\S+)")
+
+
+def _restart_after_init_script(svc: dict, name: str, log: Optional[Callable[[str], None]]) -> bool:
+    """Fix #881 (go-eagle/eagle 957d778): the repo's init.sql creates a user the image already made (`ERROR 1396`), so the
+    first start of MySQL exits. The data folder exists by then: a second start skips init scripts, as a second `compose up` does."""
+    if not svc.get("files") or _docker(["inspect", "-f", "{{.State.Running}}", name]).stdout.strip() != "false":
+        return False
+    logs = _docker(["logs", "--tail", "40", name])
+    scripts = _INIT_SCRIPT.findall(logs.stdout + logs.stderr)
+    if not scripts or _docker(["start", name]).returncode != 0:
+        return False
+    if log:
+        log(f"[SIDECAR] {svc['name']}: deponun başlangıç betiği ({scripts[-1]}) hata verip veritabanını kapattı; veritabanı bir kez "
+            "yeniden başlatıldı (Fix #881). Betiğin hatadan sonraki satırları çalışmadı, bazı tablolar eksik olabilir.")
+    return True
+
+
 def _start_services(pod: str, started: list[tuple[dict, str]], log: Optional[Callable[[str], None]]) -> None:
     """Start the given (service, container name) pairs inside the pod and wait until their ports answer."""
     running = []
@@ -1328,6 +1346,9 @@ def _start_services(pod: str, started: list[tuple[dict, str]], log: Optional[Cal
     for svc, name in running:
         for _host, cont in _pairs(svc):
             ok = _wait_in_pod(pod, cont, deadline)
+            if not ok and _restart_after_init_script(svc, name, log):
+                deadline = max(deadline, time.time() + READY_TIMEOUT_S)
+                ok = _wait_in_pod(pod, cont, deadline)
             if log:
                 log(f"[SIDECAR] {svc['name']} :{cont} (in pod) {'ready' if ok else 'not reachable (continuing)'}")
             if not ok and log:  # surface why (e.g. postgres refusing to init without POSTGRES_PASSWORD)
