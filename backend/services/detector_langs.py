@@ -591,7 +591,9 @@ class LanguageAnalyzeMixin:
         from backend.services.example_manage import NOTE as _EXAMPLE_NOTE, example_serve_command
         example_plan = example_serve_command(repo_dir, port)
         if example_plan:
+            from backend.services.uv_workspace_members import with_used_members  # Fix #859
             found_markers.append(_EXAMPLE_NOTE.format(example_plan[1]))
+            install_cmd = with_used_members(repo_dir, example_plan[1], install_cmd)
             return StackInfo(
                 framework="django",
                 is_standard=True,
