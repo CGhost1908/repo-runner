@@ -1415,7 +1415,7 @@ class EnvManager:
             log_cb(f"[ENV] Transitive packages: resolving versions as of the newest pinned release ({date})" if pin_date else
                    f"[ENV] Unpinned requirements: resolving versions as of last commit ({date})")
         cmd = ["uv", "pip", "install", "--python", str(python_bin), *requested_args(install_command), "--exclude-newer", cutoff,
-               *(["--upgrade"] if pin_date else [])]  # Fix #877: kurulu yeni surumler korunmasin
+               *(["--reinstall"] if pin_date else [])]  # Fix #877: `--upgrade` kurulu yeni surumu dusurmuyor (uv 0.13.5)
 
         def tee(line: str) -> None:
             seen(line)

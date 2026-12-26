@@ -47,4 +47,4 @@ def test_all_pinned_file_with_a_recent_commit_uses_the_pin_date(tmp_path, monkey
     monkeypatch.setattr(EnvManager, "_run_pip_cmd", lambda self, cmd, *a, **k: seen.append(cmd) or 0)
     ok = manager._try_temporal_install(tmp_path, tmp_path / "python.exe", SVC["install_command"], None, "r", pin_date=pin_date)
     assert ok is bool(pin_date)
-    assert [("--upgrade" in cmd, "2024-09-30T23:59:59Z" in cmd) for cmd in seen] == ([(True, True)] if pin_date else [])
+    assert [("--reinstall" in cmd, "2024-09-30T23:59:59Z" in cmd) for cmd in seen] == ([(True, True)] if pin_date else [])
