@@ -676,6 +676,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#843", "4da253c", ["simonneutert/sinatras-skeleton"]),    # ornek sir sablonun istedigi uzunluktan kisaysa rastgele uretilir (rack-session >=64)
     # Madde 10cg: #844 (yonetici, ae57e69) commit govdesinden
     ("#844", "ae57e69", ["qarax/qarax"]),    # README'deki yerel sertifika betigi kapsayicida kosulur (anahtar ana makineye yazilmaz)
+    # Madde 10cg: #845 ve #846 (yonetici) commit govdelerinden
+    ("#845", "b1f95c3", ["qarax/qarax"]),    # configuration/base.yaml duzenindeki veritabani yan servis olur
+    ("#846", "9b88fc8", ["qarax/qarax"]),    # 'Starting server on 0.0.0.0:P' satiri da uygulamanin portudur
 ]
 
 
