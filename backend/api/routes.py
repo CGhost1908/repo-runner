@@ -585,7 +585,7 @@ async def _start_sidecars_if_needed(
     process_runner.track_containers(run_key, names)
     await asyncio.to_thread(sqlx_migrate.apply, infra, names, svc_dir, target_dir, log)  # Fix #770
     if is_docker_app:
-        return sidecars.join_pod(cmd, target_dir, infra)
+        return sidecars.join_pod(script_compose.with_compose_skipped(cmd, infra, svc_dir, target_dir, log), target_dir, infra)  # Fix #864
     return await _with_native_sidecar_env(cmd, svc_dir, target_dir, log, explicit_env, infra, names)
 
 

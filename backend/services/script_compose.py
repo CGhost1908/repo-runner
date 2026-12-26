@@ -91,8 +91,12 @@ def owned_ports(cmd: list[str], folder: Path, repo_dir: Path) -> set[int]:
     """Komutun kendi compose'unun ana makinede yayimlayacagi portlar; betik compose acmiyorsa bos."""
     if not cmd or cmd[0] == "docker":
         return set()
+    return _ports(" ".join(cmd), folder, repo_dir)
+
+
+def _ports(command: str, folder: Path, repo_dir: Path) -> set[int]:
     root, ports = repo_dir.resolve(), set()
-    for args in _compose_ups(" ".join(cmd), _scripts(folder)):
+    for args in _compose_ups(command, _scripts(folder)):
         if (parsed := _parse(args)) is None:
             continue
         files, named = parsed
@@ -115,3 +119,25 @@ def without_owned(infra: list[dict], cmd: list[str], folder: Path, repo_dir: Pat
     if dropped := [s["name"] for s in infra if s not in kept]:
         log(f"[SIDECAR] {', '.join(dropped)} kurulmadı: çalıştırılan betik bunu kendi docker compose'u ile açıyor (Fix #660)")
     return kept
+
+
+# Fix #864: kapsayicida `docker` yoktur; `docker compose up` adimi yalniz yan servisler o portlari zaten veriyorsa ve zincirdeki
+# her compose cagrisi `up` ise bos gecilir (taklit her `docker ...` cagrisina 0 ve uyari verir; yalniz bu kosulda konur).
+_SHIM = ("printf '#!/bin/sh\\necho \"UYARI: kapsayicida docker yok; compose servisleri Runner yan servisleri olarak "
+         "acik (Fix #864)\"\\nexit 0\\n' > /usr/local/bin/docker && chmod +x /usr/local/bin/docker && ")
+
+
+def with_compose_skipped(cmd: list[str], infra: list[dict], folder: Path, repo_dir: Path, log) -> list[str]:
+    """`docker run ... sh -c "<betik>"`: betik zinciri `docker compose up` calistiriyor ve o servislerin ana makine portlarindan
+    biri bizim yan servislerimizde varsa kapsayiciya `docker compose up`i bos geciren bir `docker` konur; yoksa cmd aynen doner."""
+    if len(cmd) < 3 or cmd[0] != "docker" or cmd[-2] != "-c" or not infra or "/usr/local/bin/docker" in cmd[-1]:
+        return cmd
+    calls = _compose_ups(cmd[-1], _scripts(folder))
+    if not calls or any(_parse(a) is None for a in calls):
+        return cmd
+    ours = {h for s in infra for h, _ in sidecars._pairs(s)}
+    if not _ports(cmd[-1], folder, repo_dir) & ours:
+        return cmd
+    log("[SIDECAR] betik kapsayıcıda `docker compose up` çağırıyor; docker kapsayıcıda yok, bu servisler yan servis olarak zaten açık: "
+        "adım atlanıyor (Fix #864)")
+    return [*cmd[:-1], f"{_SHIM}{cmd[-1]}"]
