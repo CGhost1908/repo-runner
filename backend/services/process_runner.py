@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from backend.services.node_pm import posix_script_env, resolve_node_cmd, with_corepack_shims
-from backend.services import build_volumes, container_memory, dotnet_culture, loopback_forward, native_loopback, native_tools, port_adoption, port_guard, sidecars, streamlit_health
+from backend.services import build_volumes, container_memory, dotnet_culture, error_page, loopback_forward, native_loopback, native_tools, port_adoption, port_guard, sidecars, streamlit_health
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +120,7 @@ class ProcessRunner:
         self._envs: dict[str, dict[str, str]] = {}  # Fix #359: run key -> surecin son ortami (yerinde migrate icin)
         self._streamlit_keys: set[str] = set()  # Fix #467: betigi ayrica dogrulanacak kosular
         self._https_ports: dict[str, set[int]] = {}  # Fix #172: run key -> uygulamanin log'da bildirdigi yerel https portlari
+        self._error_pages: dict[str, str] = {}  # Fix #839: run key -> 5xx sayfasinin soyledigi neden
         self._patient_since: dict[str, float] = {}  # Fix #837: run key -> yanit bekleyen sabirli istegin baslangici
         self._last_statuses: dict[str, int] = {}  # Fix #683: run key -> portun son HTTP yanit kodu
         self._server_errors: dict[str, int] = {}  # Fix #131: run key -> sunucunun israrla dondurdugu HTTP 5xx
@@ -664,6 +665,7 @@ class ProcessRunner:
         if run_id:
             self._server_errors.pop(run_id, None)
             self._last_statuses.pop(run_id, None)
+            self._error_pages.pop(run_id, None)
         async with httpx.AsyncClient() as client:
             while (loop.time() - start_time) < timeout_seconds:
                 if run_id and run_id in self._processes:
@@ -681,6 +683,8 @@ class ProcessRunner:
                                 if self._processes[run_id].poll() is not None:
                                     return False
                             return True
+                        if res.status_code >= 500 and run_id:
+                            self._remember_error_page(run_id, res)
                         if res.status_code == 500:
                             first_500 = first_500 if first_500 is not None else loop.time()
                             if loop.time() - first_500 >= SERVER_ERROR_GRACE_S:
@@ -728,6 +732,14 @@ class ProcessRunner:
     def _patient_request_running(self, run_id: str, now: float) -> bool:
         since = self._patient_since.get(run_id)
         return since is not None and now - since < PATIENT_ALONE_S
+
+    def _remember_error_page(self, run_id: str, res: httpx.Response) -> None:
+        if said := error_page.reason(res.headers.get("content-type", ""), res.text):
+            self._error_pages[run_id] = said
+
+    def error_page_reason(self, run_id: str) -> str:
+        """Fix #839: son 5xx sayfasinin soyledigi neden; soylemediyse ''."""
+        return self._error_pages.get(run_id, "")
 
     def preparing_page(self, run_id: str, limit_s: float) -> bool:
         """Fix #838: sunucu sabirli istegin baglantisini kabul etti, yaniti henuz hazirliyor (en cok `limit_s`)."""

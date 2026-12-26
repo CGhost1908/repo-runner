@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, early_verdict, env_placeholders, go_copied_package, late_health, named_env_retry, placeholder_login, sqlx_migrate, step_stream, port_adoption, service_links, service_retry, shared_pod
+from backend.services import build_progress, documented_config, early_verdict, env_placeholders, error_page, go_copied_package, late_health, named_env_retry, placeholder_login, sqlx_migrate, step_stream, port_adoption, service_links, service_retry, shared_pod
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -1715,6 +1715,9 @@ async def _port_health_with_discovery(
     if await _wait_port(port, run_id, timeout, log, server_error, idle_s):
         return True, port
     if server_error and server_error(run_id):  # Fix #131: port dogru, uygulama hata veriyor; port aramasi gereksiz
+        said = getattr(process_runner, "error_page_reason", lambda key: "")(run_id)
+        if said:
+            log(error_page.log_line(500, said))  # Fix #839
         log(f"[ERROR] Sunucu :{port} portunda ayakta ama isteklere HTTP 500 dönüyor: uygulama hatası "
             f"(eksik veritabanı/şema, ulaşılamayan servis vb.; yukarıdaki günlüğe bakın). / The server is up on "
             f":{port} but answers HTTP 500: application error.")

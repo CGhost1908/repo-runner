@@ -8,6 +8,7 @@ from backend.services import process_runner as pr
 
 
 class _Resp:
+    headers, text = {}, ""  # Fix #839 hata sayfasini okur
     def __init__(self, code):
         self.status_code = code
 
