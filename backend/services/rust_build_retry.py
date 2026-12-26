@@ -15,6 +15,8 @@ Fix #578 (mCaptcha c73f255): #525'in imzasi yazildigi halde cargo oteki isleri b
 yeniden deneme hic calismadi. `doomed`: bagimlilik artik derlenemez, surecin cikmasi beklenmez.
 Fix #650 (rust-ui/ui e7d2f80): cekirdek derlemeyi hata satiri birakmadan oldurur (`Exit code: 137`, son satirlar `Compiled [n/m]`);
 derleme surerken 137 ayni bellek yetersizligidir. Uygulama acildiktan sonraki 137 bu kurala girmez.
+Fix #852 (intelligentwolf/WolfStack 9265f66): cargo nedeni alt satira yazar (`Caused by:` / `process didn't exit successfully:
+`.../rustc ...` (signal: 9, SIGKILL: kill)`); `error:` satirinda sinyal yoktur. Yalniz rustc'nin oldurulmesi sayilir.
 Depo kodundaki hata bu kurallara girmez. Yerel (Windows) derleme de resmi Linux imajinda yeniden denenir.
 """
 import re
@@ -33,7 +35,8 @@ _UNRESOLVED = re.compile(r"^error\[E043[23]\]: ")
 _REGISTRY_SRC = re.compile(r"-->\s.*[\\/]registry[\\/]src[\\/][^\\/]+[\\/]([A-Za-z0-9_-]+?)-(\d+\.\d+\.\d+[\w.+-]*)[\\/]")
 _FAILED = re.compile(r"^error: could not compile `([\w-]+)` \(lib\)")
 _IMAGE = re.compile(r"(?<![\w./-])rust:1(?=\s)")
-_NO_MEMORY = re.compile(r"\berror: .*(?:Cannot allocate memory \(os error 12\)|\(signal: 9, SIGKILL)")
+_NO_MEMORY = re.compile(r"\berror: .*(?:Cannot allocate memory \(os error 12\)|\(signal: 9, SIGKILL)"
+                        r"|^\s*process didn't exit successfully: `\S*rustc .*\(signal: 9, SIGKILL")
 _EXIT_137 = re.compile(r"^\[ERROR\] .*\(Exit code: 137\)")
 _COMPILING = re.compile(r"^\s*(?:Compiling|Building) \S|\bINFO Compiled \[\s*\d+/\d+\]")
 _BUILT = re.compile(r"^\s*(?:Finished|Running) [`\w]|build completed successfully.*server", re.IGNORECASE)
