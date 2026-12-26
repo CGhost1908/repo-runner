@@ -692,6 +692,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#864", "9265f66", ["shipkeepdev/shipkeep"]),    # kapsayicida `docker compose up` adimi, port yan servisimizde varsa bos gecilir (docker kapsayicida yok)
     # Madde 10ck: #852 (WolfStack, b3a5fce) commit govdesinden
     ("#852", "b3a5fce", ["intelligentwolf/WolfStack"]),    # rustc bellekten oldurulunce tek isle surdurme kurali `Caused by` satirindaki SIGKILL imzasini da tanir
+    # Madde 10ck: #867 (besidka, yalniz etiket); #865 ve #866 icin kural yazilmadi (kesin satir: insan girdisi)
+    ("#867", "66de749", ["besidka/besidka"]),    # Docker olmayan kosuda istenen portu bildiren banner (`Local: http://localhost:N/`) listens_elsewhere sayilmaz (yalniz etiket)
 ]
 
 
