@@ -670,6 +670,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#840", "b9bd334", ["geoserver/geoserver-cloud"]),    # derleme siniri #836 ek izlemesinden sonra toplamdan sayilir (45 dk bastan sayilmaz)
     # Madde 10cf: #841 (yonetici, 652ae05) commit govdesinin "Kural" satirindan
     ("#841", "652ae05", ["geoserver/geoserver-cloud"]),    # onizleme ozelligiyle derlenen Java projesi calisirken JAVA_TOOL_OPTIONS=--enable-preview alir
+    # Madde 10cf: #842 (yonetici, 00cd360) commit govdesinden
+    ("#842", "00cd360", ["rajadilipkolli/spring-boot-microservices-series-v2"]),    # Maven derlemesi failsafe tumlestirme testlerini de atlar (-DskipITs)
 ]
 
 

@@ -456,3 +456,9 @@ def test_madde_10ce_rules_include_787_and_840_from_the_same_commit():
 def test_madde_10cf_rules_include_841_from_652ae05():
     rules = {r[0]: (r[1], r[2]) for r in phase_table.RULES}
     assert rules["#841"] == ("652ae05", ["geoserver/geoserver-cloud"])
+
+
+def test_madde_10cf_rules_include_842_from_00cd360():
+    rules = {r[0]: (r[1], r[2]) for r in phase_table.RULES}
+    assert rules["#842"] == ("00cd360", ["rajadilipkolli/spring-boot-microservices-series-v2"])
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
