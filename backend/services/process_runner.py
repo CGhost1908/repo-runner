@@ -650,7 +650,7 @@ class ProcessRunner:
 
     @staticmethod
     def _single_request_timeout(total: float, elapsed: float) -> httpx.Timeout:
-        """Fix #840 (OregonDigital/OD2 d6b739b): ilk sayfasini hazirlayan sunucuya yanit gelene kadar TEK istek gider.
+        """Fix #850 (OregonDigital/OD2 d6b739b): ilk sayfasini hazirlayan sunucuya yanit gelene kadar TEK istek gider.
         Baglanti 0.5 sn'de kurulamazsa hata sayilir (kapali port hizli anlasilir); baglanti kurulduktan sonra yanit,
         kalan toplam sure ve en cok son basamak (300 sn) kadar beklenir. Eskiden 0.5/2/8/30 sn'de iptal edilip yeni istek
         yollaniyordu; iptal edilen istek sunucuda surdugunden gelistirme kipindeki Rails'te 3 es zamanli ilk istek sinif
@@ -701,7 +701,7 @@ class ProcessRunner:
                         else:
                             first_500 = None
                     except httpx.ReadTimeout:
-                        break  # Fix #840: istek tavana kadar beklendi; ayni anda ikinci adrese istek yigilmaz
+                        break  # Fix #850: istek tavana kadar beklendi; ayni anda ikinci adrese istek yigilmaz
                     except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError):
                         pass
                 # Fix #642: https bildirimi bekleme SIRASINDA da gelebilir (konteynerde goc bitince); her turda yeniden bakilir

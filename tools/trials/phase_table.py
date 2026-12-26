@@ -662,8 +662,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10cc: #825/#826 (bu is, add31a1 ve aa918bb) commit govdelerinin "Why" satirlarindan
     ("#825", "add31a1", ["OregonDigital/OD2"]),            # istenen konteyner portunu dinleyen uygulama ve yan uc (metrics) satiri listens_elsewhere sayilmaz (yalniz etiket)
     ("#826", "aa918bb", ["baotoq/micro-commerce"]),        # uyarilari hata sayan .NET deposunda NU1901-NU1904 konteynerde yeniden uyari olur (denetim acik)
-    # Madde 10cd: #840 (bu is, 409711b) commit govdesinin "Why" satirindan
-    ("#840", "409711b", ["OregonDigital/OD2", "yshmarov/moneygun"]),            # saglik yoklamasi yanit gelene kadar tek istek (Rails gelistirme kipi es zamanli ilk istek yarisi)
+    # Madde 10cd: #850 (bu is, 409711b) commit govdesinin "Why" satirindan
+    ("#850", "409711b", ["OregonDigital/OD2", "yshmarov/moneygun"]),            # saglik yoklamasi yanit gelene kadar tek istek (Rails gelistirme kipi es zamanli ilk istek yarisi)
 ]
 
 

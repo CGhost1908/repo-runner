@@ -1,7 +1,7 @@
 """Fix #230: port acik ama ilk yanit yavassa (php artisan serve: statamic, reviactyl/panel, project-real-estate)
 istek yanit gelene kadar bekler; baglanti reddeden projelerde baglanti suresi 0.5 sn kalir.
-Fix #840: eski basamakli (0.5/2/8 sn) iptal ve yeniden deneme TEK istege cevrildi (es zamanli ilk istek yok);
-okuma suresi kalan toplam sureyle ve son basamakla (300 sn) sinirli, kabul olcutu ayni. Eslesme: tests/test_health_single_request_fix840.py."""
+Fix #850: eski basamakli (0.5/2/8 sn) iptal ve yeniden deneme TEK istege cevrildi (es zamanli ilk istek yok);
+okuma suresi kalan toplam sureyle ve son basamakla (300 sn) sinirli, kabul olcutu ayni. Eslesme: tests/test_health_single_request_fix850.py."""
 import asyncio
 
 import httpx
@@ -30,7 +30,7 @@ def _client(behaviour, seen):
             return False
 
         async def get(self, url, timeout=0.5):
-            seen.append((url, timeout.read))  # Fix #840: httpx.Timeout(read, connect=0.5)
+            seen.append((url, timeout.read))  # Fix #850: httpx.Timeout(read, connect=0.5)
             connects.append(timeout.connect)
             _Client.n += 1
             out = behaviour(timeout.read, _Client.n)

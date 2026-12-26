@@ -1,4 +1,4 @@
-"""Fix #840 (OregonDigital/OD2 d6b739b.log:2262-2267): ilk sayfasini hazirlayan (tembel yuklemeli) sunucuya saglik yoklamasi
+"""Fix #850 (OregonDigital/OD2 d6b739b.log:2262-2267): ilk sayfasini hazirlayan (tembel yuklemeli) sunucuya saglik yoklamasi
 yanit gelene kadar TEK ve sirali istek gonderir. Eskiden 0.5/2/8 sn'de iptal edilip yenisi yollaniyordu; iptal edilen istek
 sunucuda surdugunden gelistirme kipindeki Rails 3 es zamanli ilk istekle sinif yukleme yarisina girdi (LoadError, 500).
 
