@@ -649,6 +649,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10bz: #833 ve #834 (yonetici, ce89317) commit govdesinin "Neden" satirlarindan
     ("#833", "ce89317", ["OregonDigital/OD2"]),            # olcum ucu (:9396/metrics) uygulama portu sayilmaz; #308 yanlis portu sahte basari verdi
     ("#834", "ce89317", ["davefx/clipboardwire"]),         # kendi TLS sertifikasini ureten (yalniz TLS konusan) sunucuya https de sorulur
+    # Madde 10bz: #835 (yonetici, cd91b17) commit govdesinin "Neden" satirindan
+    ("#835", "cd91b17", ["hononeko/miru"]),                # Gradle kapanis ozeti eksik ayar satirini gizlemez; son 25 satirin disindaki AUTH_SESSION_SECRET sikayeti okunur
 ]
 
 
