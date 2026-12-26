@@ -21,7 +21,9 @@ _TAR_FALLBACK = re.compile(r"command -v unzip.*?\.tar\.gz", re.S)
 # Fix #788: `install` imaj uretme adimini da kosar (terrakube-io/terrakube ae91b90: spring-boot `build-image-no-fork`, jib);
 # kapsayicida Docker yoktur ve uygulamayi calistirmak icin imaj gerekmez. Eklenti kullanilmiyorsa ozellikler etkisizdir.
 _NO_IMAGE = "-Dspring-boot.build-image.skip=true -Djib.skip=true"
-BUILD_FLAGS = ("-B -DskipTests -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=warn "
+# Fix #842: failsafe 3.6 `-DskipTests`i dinlemez, tumlestirme testleri kosar ve Docker isteyip derlemeyi dusurur
+# (rajadilipkolli/spring-boot-microservices-series-v2 658a627); belgelenen bayrak `skipITs`.
+BUILD_FLAGS = ("-B -DskipTests -DskipITs -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=warn "
                f"{_NO_IMAGE}")
 # Fix #796: `<version>${revision}</version>` olan cok modullu projede `install` ust POM'u degisken adiyla yazar; ayri kosan
 # `spring-boot:run` kardes modulu cozemez (terrakube cbbe641: "terrakube-platform:pom:${revision} (absent)"). Maven'in belgedeki
