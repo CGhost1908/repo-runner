@@ -542,11 +542,14 @@ async def _start_sidecars_if_needed(
     """Bring up compose-declared databases/caches before the app; containerized apps join their network.
 
     `pod`/`others` (Fix #607): the run's shared pod and its other services that may need it."""
-    from backend.services import ci_services_sidecar, companion_sidecar, compose_published_app, dotenv_override, script_compose, symlink_clone
+    from backend.services import ci_services_sidecar, companion_sidecar, compose_published_app, dotenv_override, script_compose, source_volume, symlink_clone
     if pod is not None and pod.names:
         return await _use_shared_pod(cmd, run_key, svc_dir, target_dir, log, explicit_env, pod)
     await asyncio.to_thread(dotenv_override.restore, target_dir, svc_dir)  # Fix #601
     cmd = symlink_clone.rewrite(cmd, target_dir)  # Fix #539: git baglari Windows'ta duz dosya; sinyal yoksa cmd ayni
+    cmd, note = await asyncio.to_thread(source_volume.rewrite, cmd, target_dir)
+    if note:
+        log(note)
     others = others or []
     infra = pod.plan(target_dir, svc_dir, others) if pod is not None else (
         sidecars.infra_for(svc_dir, target_dir))
@@ -1462,7 +1465,8 @@ async def _service_late_watch(run_id: str, proc_key: str, svc: ServiceConfig, pr
         view, proc_key, proc, svc.port, process_runner.check_health, log, on_healthy=lambda: None, on_failed=log,
         budget_s=budget_s, on_port=found.append,
         discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, proc_key),
-        serves_page=getattr(process_runner, "serves_page", None), **late_health.answer_hooks(process_runner, proc_key))
+        serves_page=getattr(process_runner, "serves_page", None), spent_s=_running_seconds(proc_key),
+        **late_health.answer_hooks(process_runner, proc_key))
     return outcome, found[-1]
 
 
@@ -1656,6 +1660,11 @@ async def _run_build_services(run_id: str, builds: list[ServiceConfig], target_d
                 ProjectMetaManager.record_run_result(repo_dir=target_dir, status="FAILED", repo_url=request.repo_url)
                 return False
     return True
+
+
+def _running_seconds(run_key: str) -> float:
+    """Fix #840: surecin baslangicindan beri gecen sure (sn); bilinmiyorsa 0."""
+    return getattr(process_runner, "running_seconds", lambda key: 0.0)(run_key)
 
 
 async def _wait_port(port: int, run_id: str, timeout: float, log: Callable[[str], None], server_error,
@@ -2547,7 +2556,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     active_runs[run_id], run_id, proc, request.port, process_runner.check_health, log,
                     on_healthy=lambda: None, on_failed=log, on_port=_adopt_port, on_server_error=_late_migrate,
                     discover=lambda: asyncio.to_thread(process_runner.discover_listening_ports, run_id),
-                    serves_page=getattr(process_runner, "serves_page", None),
+                    serves_page=getattr(process_runner, "serves_page", None), spent_s=_running_seconds(run_id),
                     **late_health.answer_hooks(process_runner, run_id))
                 if outcome == "healthy":
                     await _finish_healthy()

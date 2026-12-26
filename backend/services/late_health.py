@@ -106,6 +106,7 @@ async def watch(
     last_status: Optional[Callable[[], Optional[int]]] = None,
     on_server_error: Optional[Callable[[], Awaitable[bool]]] = None,
     preparing: Optional[Callable[[], bool]] = None,
+    spent_s: float = 0.0,
 ) -> str:
     """Sonuc: 'healthy' | 'crashed' | 'exited' | 'exited0' | 'timeout' | 'stopped'.
 
@@ -124,7 +125,7 @@ async def watch(
     patient = asyncio.create_task(answer(port)) if answer is not None else None
     try:
         return await _watch(run, run_id, proc, port, check_health, log, on_healthy, on_failed, budget_s, window_s, clock,
-                            discover, on_port, serves_page, patient, last_status, on_server_error, preparing)
+                            discover, on_port, serves_page, patient, last_status, on_server_error, preparing, spent_s)
     finally:
         if patient is not None:
             patient.cancel()
@@ -132,7 +133,7 @@ async def watch(
 
 async def _watch(run, run_id, proc, port, check_health, log, on_healthy, on_failed, budget_s, window_s, clock, discover,
                  on_port, serves_page, patient: Optional[asyncio.Task], last_status,
-                 on_server_error=None, preparing: Optional[Callable[[], bool]] = None) -> str:
+                 on_server_error=None, preparing: Optional[Callable[[], bool]] = None, spent_s: float = 0.0) -> str:
     clock = clock or asyncio.get_running_loop().time
     started = clock()
     deadline = started + budget_s
@@ -166,8 +167,10 @@ async def _watch(run, run_id, proc, port, check_health, log, on_healthy, on_fail
             return "crashed"
         progress.observe()
         if (code is None and deadline - clock() <= build_progress.STEP_S
-                and (progress.active() or (preparing is not None and preparing()))  # Fix #838
-                and deadline - started + build_progress.STEP_S <= build_progress.BUILD_CAP_S):
+                and ((preparing is not None and preparing())  # Fix #838; kendi siniri FIRST_PAGE_S
+                     # Fix #840: derleme siniri surecin basindan sayilir (`spent_s`); izleme siniri ikiye katlamaz
+                     or (progress.active()
+                         and spent_s + deadline - started + build_progress.STEP_S <= build_progress.BUILD_CAP_S))):
             deadline += build_progress.STEP_S
             log(f"{build_progress.EXTEND_MARKER}: {int(clock() - started)} sn geçti, bekleme uzatılıyor (en çok "
                 f"{int(build_progress.BUILD_CAP_S)} sn). / Still building; waiting longer.")
