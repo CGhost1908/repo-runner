@@ -10,6 +10,8 @@ Kural yalniz Maven/Gradle/Rails/PHP/.NET/Go kapsayici komutunda ve en az MIN_FIL
 gorulmeyen komut bicimi ya da cok fazla hazirlanmis dosyada komut AYNEN kalir.
 Fix #847 (euanwm/OpenWeightlifting 89178f3): Go da dahil. `//go:embed` binlerce CSV okurken bagli klasor `cannot allocate
 memory` verdi. Servis alt klasordeyse (`<repo>/backend:/app`) depo REPO_DIR'e klonlanir, /app o alt klasore baglanir.
+Fix #848 (ayni repo): 22.301 CSV'yi #690 kokteki `event_data`dan `backend/event_data`ya kopyalamisti; git izlemedigi icin
+sayima girmiyordu. Izlenen bir kok klasorun birebir kopyasi olan hazirlik klasoru birimde `cp` ile yeniden uretilir.
 Bedel: calisirken klasorde yapilan degisiklik uygulamaya yansimaz (gunluge yazilir).
 """
 import re
@@ -24,7 +26,8 @@ MIN_FILES = 1000
 MAX_PREPARED = 200
 _TOOL = re.compile(r"\bmvnw?\b|\bgradlew?\b|\brails\b|\bartisan\b|\btestbench\b|\bcomposer (?:install|run)\b|\bdotnet (?:run|build|watch|restore)\b"
                    r"|\bgo (?:run|build)\b")
-_GENERATED = {"node_modules", "tmp", "log", "vendor", ".bundle", ".git", "coverage", "target", "build", "bin", "obj", ".gradle", "logs"}
+_GENERATED = {"node_modules", "tmp", "log", "vendor", ".bundle", ".git", "coverage", "target", "build", "bin", "obj", ".gradle", "logs",
+              ".next", ".nuxt", ".svelte-kit", ".turbo"}
 _SUBMODULE_PATH = re.compile(r"^\s*path\s*=\s*(\S+)\s*$", re.M)
 NOTE = ("[INFO] Kaynak ({count} dosya) kapsayıcının kendi diskine kopyalanıyor; bağlı klasör bu boyutta çok yavaş (Fix #787). "
         "Çalışırken klasörde yapılan değişiklikler uygulamaya yansımaz. / Copying the source into the container's own disk.")
@@ -35,6 +38,16 @@ def _prepared(repo_dir: Path, tracked: set[str], submodules: list[str]) -> list[
     return [p for p in dict.fromkeys(paths)
             if (p in tracked or not _GENERATED & set(p.split("/"))) and not any(p == s or p.startswith(f"{s}/") for s in submodules)
             and (repo_dir / p).is_file() and not (repo_dir / p).is_symlink()]
+
+
+def _root_copies(prepared: list[str], tracked: set[str], sub: str) -> dict[str, int]:
+    """Fix #848: `<sub>/<ad>` hazirlik klasoru izlenen kok `<ad>`in kopyasiysa {ad: dosya sayisi}."""
+    groups: dict[str, list[str]] = {}
+    for path in prepared:
+        name, _, rest = path.removeprefix(f"{sub}/").partition("/")
+        if path.startswith(f"{sub}/") and rest and path not in tracked:
+            groups.setdefault(name, []).append(f"{name}/{rest}")
+    return {name: len(files) for name, files in groups.items() if tracked.issuperset(files)}
 
 
 def _submodules(repo_dir: Path) -> list[str]:
@@ -84,11 +97,15 @@ def rewrite(cmd: list[str], repo_dir: Path) -> tuple[list[str], str]:
         return cmd, ""
     tracked = _git(repo_dir, "ls-files", "-z")
     head = "".join(_git(repo_dir, "rev-parse", "HEAD")).strip()
-    count = sum(p.startswith(f"{sub}/") for p in tracked) if sub else len(tracked)
-    if count < MIN_FILES or not re.fullmatch(r"[0-9a-f]{40}", head):
+    if len(tracked) < MIN_FILES or not re.fullmatch(r"[0-9a-f]{40}", head):
         return cmd, ""
     submodules = _submodules(repo_dir)
     prepared = _prepared(repo_dir, set(tracked), submodules)
+    copies = _root_copies(prepared, set(tracked), sub) if sub else {}
+    count = sum(p.startswith(f"{sub}/") for p in tracked) + sum(copies.values()) if sub else len(tracked)
+    prepared = [p for p in prepared if not any(p.startswith(f"{sub}/{name}/") for name in copies)]
+    if count < MIN_FILES or not all(_SAFE.match(name) and not name.startswith("-") for name in copies):
+        return cmd, ""
     if len(prepared) > MAX_PREPARED or not all(_SAFE.match(p) and not p.startswith("-") for p in prepared):
         return cmd, ""
     volume = build_volumes.named(repo_dir, "src").split(":", 1)[0]
@@ -97,6 +114,7 @@ def rewrite(cmd: list[str], repo_dir: Path) -> tuple[list[str], str]:
     dest = REPO_DIR if sub else "/app"
     out[mounts[0]] = f"{repo_dir.as_posix() if sub else host}:{SOURCE}:ro"
     out[mounts[0] + 1:mounts[0] + 1] = ["-v", f"{volume}:{dest}"]
+    duplicate = "".join(f" && rm -rf {dest}/{sub}/{name} && cp -r {dest}/{name} {dest}/{sub}/{name}" for name in copies)
     enter = f"{{ rmdir /app 2>/dev/null; ln -sfn {REPO_DIR}/{sub} /app; }} && cd {REPO_DIR}/{sub}{workdir[len('/app'):]}" if sub else f"cd {workdir}"
-    out[-1] = f"{_copy_script(head, submodules, prepared, dest)} && {enter} && {{ {inner[-1]}; }}"
+    out[-1] = f"{_copy_script(head, submodules, prepared, dest)}{duplicate} && {enter} && {{ {inner[-1]}; }}"
     return out, NOTE.format(count=count)

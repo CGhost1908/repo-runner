@@ -94,3 +94,11 @@ def test_go_service_in_a_subfolder_uses_the_whole_repo(repo, workdir, entered):
     assert f"{repo.as_posix()}:/rr-src:ro" in out and any(a.startswith("rr_cache_") and a.endswith(":/rr-repo") for a in out)
     assert "ln -sfn /rr-repo/src /app" in out[-1] and f"cd {entered} && {{ go mod download" in out[-1]
     assert "12 dosya" in note
+
+
+def test_root_folder_copied_into_the_service_counts_and_is_recreated_in_the_volume():
+    tracked = {"data/a.csv", "data/x/b.csv", "backend/main.go"}
+    copied = ["backend/data/a.csv", "backend/data/x/b.csv"]
+    assert source_volume._root_copies([*copied, "backend/.env"], tracked, "backend") == {"data": 2}
+    assert source_volume._root_copies([*copied, "backend/data/extra.csv"], tracked, "backend") == {}
+    assert source_volume._root_copies(["data/a.csv"], tracked, "backend") == {}
