@@ -749,6 +749,11 @@ class ProcessRunner:
         """Fix #839: son 5xx sayfasinin soyledigi neden; soylemediyse ''."""
         return self._error_pages.get(run_id, "")
 
+    def running_seconds(self, run_id: str) -> float:
+        """Fix #840: surecin baslangicindan beri gecen sure; bilinmiyorsa 0."""
+        started = self._started.get(run_id)
+        return max(0.0, time.time() - started[1]) if started else 0.0
+
     def preparing_page(self, run_id: str, limit_s: float) -> bool:
         """Fix #838: sunucu sabirli istegin baglantisini kabul etti, yaniti henuz hazirliyor (en cok `limit_s`)."""
         since = self._patient_since.get(run_id)
