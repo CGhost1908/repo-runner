@@ -16,6 +16,8 @@ import tarfile
 from pathlib import Path, PurePosixPath
 from typing import Iterable, Optional
 
+from backend.services import mysql_init_accounts
+
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
 _REF = re.compile(r"\$\$|\$\{([A-Za-z_]\w*)(?:(:?)-([^}$]*)|:?\?[^}]*)?\}|\$([A-Za-z_]\w*)")
 _STORE_TOKENS = frozenset({"db", "database", "mysql", "mariadb", "postgres", "postgresql", "pg", "redis", "mongo", "mongodb",
@@ -133,12 +135,12 @@ def repo_files(repo_dir: Path, compose_dir: Path, svc: dict, variables: dict[str
     return out
 
 
-def tar_bytes(files: list[tuple[Path, str]]) -> bytes:
+def tar_bytes(files: list[tuple[Path, str]], env: Optional[dict[str, str]] = None) -> bytes:
     """`docker cp - <ad>:/` icin arsiv: root sahibi, okunur; betiklerde Windows satir sonu temizlenir."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         for path, target in files:
-            data = path.read_bytes()
+            data = mysql_init_accounts.align(target, path.read_bytes(), env or {})  # Fix #883
             script = target.endswith(".sh")
             if script:
                 data = data.replace(b"\r\n", b"\n")

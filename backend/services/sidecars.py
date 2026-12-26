@@ -952,8 +952,9 @@ def _run_with_files(name: str, spec: list[str], files: list, log: Optional[Calla
     res = _docker(["create", *spec], timeout=DOCKER_RUN_S)
     if res.returncode != 0:
         return res
+    env = dict(spec[i + 1].split("=", 1) for i, arg in enumerate(spec[:-1]) if arg == "-e" and "=" in spec[i + 1])
     try:
-        done = subprocess.run(["docker", "cp", "-", f"{name}:/"], input=compose_details.tar_bytes(files), capture_output=True,
+        done = subprocess.run(["docker", "cp", "-", f"{name}:/"], input=compose_details.tar_bytes(files, env), capture_output=True,
                               check=False, timeout=DOCKER_SHORT_S)
         error = done.stderr.decode("utf-8", "replace").strip() if done.returncode else ""
     except (OSError, subprocess.TimeoutExpired) as exc:
