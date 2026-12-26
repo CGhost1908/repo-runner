@@ -363,12 +363,16 @@ def _pnpm_range_major(pkg_dir: Path, native: int) -> int | None:
 
 def newer_node_major(pkg_dir: Path, native: int | None) -> int | None:
     """Fix #224: bildirilen Node ana surumu yerel Node'dan YENIYSE o ana surum, aksi halde None.
+    Fix #860: tek istisna, engines'in acik ust siniri yerel Node'u reddediyorsa araligin en yuksek (daha eski) ana surumu.
 
     iloveitaly/python-starter-template: web/ `engines.node ^26.14.0`, yerel 24.19.0 -> ERR_PNPM_UNSUPPORTED_ENGINE.
     Esit/eski ya da okunamayan bildirimde None: davranis eskisiyle birebir ayni.
     """
     if native is None:
         return None
+    from backend.services import node_engine_range
+    if (lower := node_engine_range.upper_bound_major(pkg_dir, native)) is not None:
+        return lower  # Fix #860: engines ust sinir yazip yerel Node'u reddediyor (`>=22 <23`, yerel 24): karsilayan en yuksek surum
     major = declared_node_major(pkg_dir)
     if major is None:
         return _pnpm_range_major(pkg_dir, native)

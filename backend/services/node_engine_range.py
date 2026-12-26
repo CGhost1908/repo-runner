@@ -8,6 +8,7 @@ Kural: gunlukte, bu servisin yarn.lock'unda bulunan paketlerin reddettigi aralik
 secilir. Uyan yoksa surum degismez. Denetim once acik kalir; yarn baska bir paket yuzunden yine reddederse yerel yoldaki
 `--ignore-engines` denemesi kapsayicida da bir kez yapilir.
 """
+import json
 import re
 from pathlib import Path
 from typing import Iterable, Optional
@@ -43,6 +44,37 @@ def allows(spec: str, major: int) -> bool:
     return False
 
 
+_UPPER = re.compile(r"(?:^|[\s,|(])<=?\s*v?\d")
+
+
+def has_upper_bound(spec) -> bool:
+    """Fix #860: aralik acik bir ust sinir (`<23`, `<=22.x`) yaziyor mu; `^`, `~`, tam surum ve `>=` ust sinir sayilmaz."""
+    return isinstance(spec, str) and bool(_UPPER.search(spec))
+
+
+def engines_spec(pkg_dir: Path) -> Optional[str]:
+    """Fix #860: `engines.node` metni; once paketin kendisi, yoksa en cok iki ust klasor (kok `package.json`)."""
+    for folder in (pkg_dir, *pkg_dir.parents[:2]):
+        try:
+            data = json.loads((folder / "package.json").read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, ValueError):
+            continue
+        engines = data.get("engines") if isinstance(data, dict) else None
+        spec = engines.get("node") if isinstance(engines, dict) else None
+        if isinstance(spec, str) and spec.strip():
+            return spec
+    return None
+
+
+def upper_bound_major(pkg_dir: Path, current: int) -> Optional[int]:
+    """Fix #860 (shipkeep `wanted node >=22 <23, current v24`): engines ust sinir yaziyor ve `current` ana surumu
+    reddediliyorsa, araligi karsilayan `current`ten kucuk EN YUKSEK ana surum; aksi halde None (davranis degismez)."""
+    spec = engines_spec(pkg_dir)
+    if not has_upper_bound(spec) or allows(spec, current):
+        return None
+    return next((m for m in range(current - 1, LOWEST_LTS - 1, -1) if allows(spec, m)), None)
+
+
 def _lock(pkg_dir: Path) -> str:
     try:
         text = (pkg_dir / "yarn.lock").read_text(encoding="utf-8", errors="ignore")
@@ -53,6 +85,11 @@ def _lock(pkg_dir: Path) -> str:
 
 def container_major(lines: Iterable, pkg_dir: Path, major: int) -> int:
     """Reddedilen araliklara uyan en yuksek LTS; ret yoksa, paket bu klasorun kilidinde degilse ya da uyan yoksa `major`."""
+    chosen = _container_major_from_lock(lines, pkg_dir, major)
+    return upper_bound_major(pkg_dir, chosen) or chosen  # Fix #860: engines ust siniri
+
+
+def _container_major_from_lock(lines: Iterable, pkg_dir: Path, major: int) -> int:
     lock = _lock(pkg_dir)
     specs = set()
     for m in _REJECTED.finditer("\n".join(map(str, lines or []))):
