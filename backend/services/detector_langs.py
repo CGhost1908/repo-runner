@@ -587,6 +587,21 @@ class LanguageAnalyzeMixin:
                     detected_files=found_markers,
                 )
 
+        # Fix #875: kökte manage.py yok; `example/` projesinin README'sinde belgelenen sunucu komutu (django-bolt `runbolt`)
+        from backend.services.example_manage import NOTE as _EXAMPLE_NOTE, example_serve_command
+        example_plan = example_serve_command(repo_dir, port)
+        if example_plan:
+            found_markers.append(_EXAMPLE_NOTE.format(example_plan[1]))
+            return StackInfo(
+                framework="django",
+                is_standard=True,
+                install_command=install_cmd,
+                run_command=example_plan[0],
+                has_dockerfile=has_dockerfile,
+                entrypoint=f"{example_plan[1]}/manage.py",
+                detected_files=found_markers
+            )
+
         # Detect PyWebView (Desktop Webview App)
         if "pywebview" in req_content or "import webview" in entry_content:
             target_entry = entry or ("main.py" if (repo_dir / "main.py").exists() else None)
