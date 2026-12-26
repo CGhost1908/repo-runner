@@ -139,6 +139,9 @@ NPM_WARN_LINE = re.compile(r"\s*npm warn\b", re.IGNORECASE)
 #     (OD2 2667a2c: "Listening on tcp://0.0.0.0:8308", `-p 8308:8308`; sorun dinlememek degil yanit vermemekti).
 LISTEN_SIDE_ENDPOINT = re.compile(r"metrics|prometheus|exporter|health[-_ ]?check|/healthz?\b|/status\b", re.IGNORECASE)
 DOCKER_PORT_MAP = re.compile(r"\bdocker run\b[^\n]*?\s-p\s+(?:[\d.]+:)?\d+:(\d+)")
+# Fix #867: Docker olmayan kosuda da istenen port kosucunun kendi satirindan okunur; o portu bildiren banner
+# (Nuxt/Vite `Local: http://localhost:N/`) "baska yerde" kaniti degildir (besidka 40b11cf: istenen :8308, banner :8308).
+REQUESTED_PORT = re.compile(r"Awaiting port response: https?://[^\s:/]+:(\d+)|Launching application \(Port: (\d+)\)")
 
 
 def _listens_elsewhere_matches(pattern: re.Pattern[str], tail: str, all_lines: list[str]) -> bool:
@@ -148,6 +151,11 @@ def _listens_elsewhere_matches(pattern: re.Pattern[str], tail: str, all_lines: l
         m = DOCKER_PORT_MAP.search(ln)
         if m:
             container_ports = {m.group(1)}  # son docker run satiri gecerli
+    if not container_ports:  # Fix #867: Docker degil; kosucunun bildirdigi istenen port
+        for ln in all_lines:
+            m = REQUESTED_PORT.search(ln)
+            if m:
+                container_ports = {m.group(1) or m.group(2)}
     for m in pattern.finditer(tail):
         line_start = tail.rfind("\n", 0, m.start()) + 1
         line_end = tail.find("\n", m.end())
