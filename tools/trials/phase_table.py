@@ -718,6 +718,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#874", "27bb0ac", ["next-moe/nextmoe-infra"]),    # kapsayicida docker yok: kok betik compose isteyen bash dosyasiysa uye uygulama `pnpm --filter <paket> run <betik>` ile dogrudan acilir (62aa2dd.log:387-394)
     # Madde 10cr: RULES disi kalmis #857 devami (7b38ce7)
     ("#857b", "7b38ce7", ["besidka/besidka"]),    # Node yigin siniri yalniz bos bellek yeni sinirin 2,5 katindan fazlaysa artirilir (e048d28 kosusu takas dosyasiyla C: diskini doldurdu)
+    # Madde 10cs: kokte manage.py olmayan pakette example/ projesinin README sunucu komutu
+    ("#875", "ef958e7", ["dj-bolt/django-bolt"]),    # README'de belgelenen `manage.py runbolt --port N` komutu kullanilir (kayit 1890 generic_python/unknown, komutsuz)
 ]
 
 
