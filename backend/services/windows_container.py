@@ -16,7 +16,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from backend.services import case_safe_container, container_node, distro_requirements, node_engine_range, node_rust_image, pkg_resources_dep, wasm_pack_step
+from backend.services import case_safe_container, container_node, container_script_app, distro_requirements, node_engine_range, node_rust_image, pkg_resources_dep, wasm_pack_step
 
 RETRY_KEY = "container_retry"
 TAIL_LINES = 150
@@ -251,6 +251,7 @@ def _node_container(svc: dict, repo_dir: Path, sig: Signature, lines=()) -> dict
     if major is None or not node_pm.docker_node_tag_exists(node_pm.node_image_tag(pkg_dir, major)):
         return None
     pm = _first(svc.get("install_command")) if _first(svc.get("install_command")) in _PM else _first(svc.get("run_command"))
+    svc = container_script_app.direct_app(svc, repo_dir, wd) or svc  # Fix #874: docker compose isteyen bash betigi yerine uye uygulama
     pre = "npm i -g bun; " if pm == "bun" else ""
     pre += _apt_prefix(sig.tool) if sig.tool else ""
     wasm = wasm_pack_step.prelude(repo_dir)  # Fix #531

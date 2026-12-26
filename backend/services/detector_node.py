@@ -622,7 +622,7 @@ def _hosts_own_libraries_for_tests(pkg: Path, repo_dir: Path, workspace: list[Pa
                for d in map(data, workspace) if d.get("name"))
 
 
-def workspace_app_package(repo_dir: Path) -> Optional[Path]:
+def workspace_app_package(repo_dir: Path, ignore_root_scripts: bool = False) -> Optional[Path]:
     """Fix #121: kok package.json'da dev/start/serve yoksa monorepo icindeki uygulama paketini secer.
 
     pnpm/npm workspace kokleri cogu zaman yalniz bicimlendirme/denetim betikleri tasir; 'pnpm run dev' kokte
@@ -630,8 +630,8 @@ def workspace_app_package(repo_dir: Path) -> Optional[Path]:
     ve kutuphane gorunumlu paketler elenir; klasor adi tercihi ve web catisi bagimliligi puanlanir.
     """
     root_scripts, _ = _run_scripts(repo_dir / "package.json")
-    if any(k in root_scripts for k in _RUN_SCRIPTS) and not _root_delegates_to_cli(repo_dir, root_scripts):
-        return None
+    if not ignore_root_scripts and any(k in root_scripts for k in _RUN_SCRIPTS) and not _root_delegates_to_cli(repo_dir, root_scripts):
+        return None  # Fix #874: ignore_root_scripts=True kok betik kapsayicida calismiyorsa uye uygulamayi yine de secer
     cands = list(_workspace_package_jsons(repo_dir))
     for sub in _APP_DIR_PREF:
         pkg = repo_dir / sub / "package.json"
