@@ -657,6 +657,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#837", "2667a2c", ["OregonDigital/OD2"]),            # sabirli istek beklerken yeni saglik istegi yigilmaz (Rails baglanti havuzu doldu)
     # Madde 10cb: #838 (yonetici, d6b739b) commit govdesinin "Neden" satirindan
     ("#838", "d6b739b", ["OregonDigital/OD2"]),            # ilk sayfasini hazirlayan sunucunun baglantisi kabul edilmis tek istegi en cok 600 sn beklenir (OD2 2667a2c)
+    # Madde 10cb: #839 (yonetici, 341e0af) commit govdesinin "Neden" satirindan
+    ("#839", "341e0af", ["capell-app/capell"]),            # HTTP 5xx sayfasinin soyledigi neden gunluge yazilir (karar degismez)
 ]
 
 
