@@ -6,8 +6,10 @@ Dosyalari tek tek tasimak da yavas (arsiv 100 sn'de bitmedi); git deposu birkac 
 klonlanir: geoserver-cloud, alt modulu ile 21.608 dosya 15,6 sn (ag yok; alt modul nesneleri de yerel `.git/modules`tan).
 Repo Runner'in hazirladigi (izlenmeyen/degisen) dosyalar her baslatmada kopyalanir. Birim adlidir: yeniden denemelerde derleme
 ciktisi kalir; commit degistiyse bosaltilir; omru build_volumes ile ayni (`rr_cache_`).
-Kural yalniz Maven/Gradle/Rails/PHP/.NET kapsayici komutunda ve en az MIN_FILES izlenen dosyada calisir; LFS, commit'siz klasor,
+Kural yalniz Maven/Gradle/Rails/PHP/.NET/Go kapsayici komutunda ve en az MIN_FILES izlenen dosyada calisir; LFS, commit'siz klasor,
 gorulmeyen komut bicimi ya da cok fazla hazirlanmis dosyada komut AYNEN kalir.
+Fix #847 (euanwm/OpenWeightlifting 89178f3): Go da dahil. `//go:embed` binlerce CSV okurken bagli klasor `cannot allocate
+memory` verdi. Servis alt klasordeyse (`<repo>/backend:/app`) depo REPO_DIR'e klonlanir, /app o alt klasore baglanir.
 Bedel: calisirken klasorde yapilan degisiklik uygulamaya yansimaz (gunluge yazilir).
 """
 import re
@@ -17,9 +19,11 @@ from backend.services import build_volumes
 from backend.services.symlink_clone import _SAFE, _git
 
 SOURCE = "/rr-src"
+REPO_DIR = "/rr-repo"
 MIN_FILES = 1000
 MAX_PREPARED = 200
-_TOOL = re.compile(r"\bmvnw?\b|\bgradlew?\b|\brails\b|\bartisan\b|\btestbench\b|\bcomposer (?:install|run)\b|\bdotnet (?:run|build|watch|restore)\b")
+_TOOL = re.compile(r"\bmvnw?\b|\bgradlew?\b|\brails\b|\bartisan\b|\btestbench\b|\bcomposer (?:install|run)\b|\bdotnet (?:run|build|watch|restore)\b"
+                   r"|\bgo (?:run|build)\b")
 _GENERATED = {"node_modules", "tmp", "log", "vendor", ".bundle", ".git", "coverage", "target", "build", "bin", "obj", ".gradle", "logs"}
 _SUBMODULE_PATH = re.compile(r"^\s*path\s*=\s*(\S+)\s*$", re.M)
 NOTE = ("[INFO] Kaynak ({count} dosya) kapsayıcının kendi diskine kopyalanıyor; bağlı klasör bu boyutta çok yavaş (Fix #787). "
@@ -42,18 +46,18 @@ def _submodules(repo_dir: Path) -> list[str]:
     return [p for p in paths if _SAFE.match(p) and ".." not in p.split("/") and (repo_dir / p / ".git").exists()]
 
 
-def _copy_script(head: str, submodules: list[str], prepared: list[str]) -> str:
-    clone = f"git clone -q {SOURCE} /app"
+def _copy_script(head: str, submodules: list[str], prepared: list[str], dest: str) -> str:
+    clone = f"git clone -q {SOURCE} {dest}"
     if submodules:
         fallback = " && ".join(f"mkdir -p {s} && cp -r {SOURCE}/{s}/. {s}/" for s in submodules)
-        clone += (f" && cp -r {SOURCE}/.git/modules /app/.git/modules && cd /app && for c in $(find .git/modules -name config); do "
+        clone += (f" && cp -r {SOURCE}/.git/modules {dest}/.git/modules && cd {dest} && for c in $(find .git/modules -name config); do "
                   "git config -f $c core.autocrlf false; git config -f $c core.filemode true; git config -f $c --unset core.symlinks; done; "
                   f"git submodule update -q --init --recursive --no-fetch --force || {{ {fallback}; }}")
     script = ("{ command -v git > /dev/null || { apt-get update && apt-get install -y --no-install-recommends git; } || apk add --no-cache git; }"
-              f" && git config --global --add safe.directory '*' && {{ [ \"$(git -C /app rev-parse HEAD 2>/dev/null)\" = {head} ] || "
-              f"{{ find /app -mindepth 1 -delete; {clone}; }}; }}")
+              f" && git config --global --add safe.directory '*' && {{ [ \"$(git -C {dest} rev-parse HEAD 2>/dev/null)\" = {head} ] || "
+              f"{{ find {dest} -mindepth 1 -delete; {clone}; }}; }}")
     if prepared:
-        script += f" && cd {SOURCE} && tar cf - {' '.join(prepared)} | tar xf - -C /app"
+        script += f" && cd {SOURCE} && tar cf - {' '.join(prepared)} | tar xf - -C {dest}"
     return script
 
 
@@ -69,16 +73,19 @@ def rewrite(cmd: list[str], repo_dir: Path) -> tuple[list[str], str]:
     if not _SAFE.match(workdir) or not (workdir == "/app" or workdir.startswith("/app/")):
         return cmd, ""
     try:
-        if Path(host).resolve() != repo_dir.resolve():
-            return cmd, ""
+        sub = Path(host).resolve().relative_to(repo_dir.resolve()).as_posix()
+        sub = "" if sub == "." else sub
         attributes = repo_dir / ".gitattributes"
         if attributes.is_file() and "filter=lfs" in attributes.read_text(encoding="utf-8", errors="ignore"):
             return cmd, ""
-    except OSError:
+    except (OSError, ValueError):  # ValueError: baglanan klasor deponun disinda
+        return cmd, ""
+    if sub and (not _SAFE.match(sub) or sub.startswith("/")):
         return cmd, ""
     tracked = _git(repo_dir, "ls-files", "-z")
     head = "".join(_git(repo_dir, "rev-parse", "HEAD")).strip()
-    if len(tracked) < MIN_FILES or not re.fullmatch(r"[0-9a-f]{40}", head):
+    count = sum(p.startswith(f"{sub}/") for p in tracked) if sub else len(tracked)
+    if count < MIN_FILES or not re.fullmatch(r"[0-9a-f]{40}", head):
         return cmd, ""
     submodules = _submodules(repo_dir)
     prepared = _prepared(repo_dir, set(tracked), submodules)
@@ -87,7 +94,9 @@ def rewrite(cmd: list[str], repo_dir: Path) -> tuple[list[str], str]:
     volume = build_volumes.named(repo_dir, "src").split(":", 1)[0]
     out = [*inner]
     out[out.index("-w") + 1] = "/"  # birim bosaltilirken calisma klasoru silinmesin
-    out[mounts[0]] = f"{host}:{SOURCE}:ro"
-    out[mounts[0] + 1:mounts[0] + 1] = ["-v", f"{volume}:/app"]
-    out[-1] = f"{_copy_script(head, submodules, prepared)} && cd {workdir} && {{ {inner[-1]}; }}"
-    return out, NOTE.format(count=len(tracked))
+    dest = REPO_DIR if sub else "/app"
+    out[mounts[0]] = f"{repo_dir.as_posix() if sub else host}:{SOURCE}:ro"
+    out[mounts[0] + 1:mounts[0] + 1] = ["-v", f"{volume}:{dest}"]
+    enter = f"{{ rmdir /app 2>/dev/null; ln -sfn {REPO_DIR}/{sub} /app; }} && cd {REPO_DIR}/{sub}{workdir[len('/app'):]}" if sub else f"cd {workdir}"
+    out[-1] = f"{_copy_script(head, submodules, prepared, dest)} && {enter} && {{ {inner[-1]}; }}"
+    return out, NOTE.format(count=count)

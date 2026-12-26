@@ -84,3 +84,13 @@ def test_build_time_already_spent_counts(monkeypatch, spent, longest):
     out = asyncio.run(late_health.watch({"status": "running", "logs": []}, "r", Alive(), 8301, check, lambda x: None, lambda: None,
                                         lambda x: None, clock=lambda: now["t"], spent_s=spent))
     assert out == "timeout" and now["t"] <= longest + 20
+
+
+@pytest.mark.parametrize("workdir, entered", [("/app", "/rr-repo/src"), ("/app/x", "/rr-repo/src/x")])
+def test_go_service_in_a_subfolder_uses_the_whole_repo(repo, workdir, entered):
+    cmd = _cmd(repo, "go mod download && go run .", workdir)
+    cmd[6] = f"{repo.as_posix()}/src:/app"
+    out, note = source_volume.rewrite(cmd, repo)
+    assert f"{repo.as_posix()}:/rr-src:ro" in out and any(a.startswith("rr_cache_") and a.endswith(":/rr-repo") for a in out)
+    assert "ln -sfn /rr-repo/src /app" in out[-1] and f"cd {entered} && {{ go mod download" in out[-1]
+    assert "12 dosya" in note
