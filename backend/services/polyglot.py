@@ -2842,11 +2842,37 @@ def _containerize(repo_dir: Path, port: int, image: str, install: Optional[str],
             f'-v "{mount}:/app"{anon} -w /app {shell}{tail} "{script}"')
 
 
+# Fix #820 (davefx/clipboardwire 6da2257): son asamada `useradd -M ... cw` + `USER cw`: kullanicinin ev dizini yok, Docker HOME=/
+# verir; uygulama yapilandirma/gunluk dizinini `$HOME/.config` altinda acarken `Permission denied` ile coker (panic, cikis 101).
+_ADD_USER = re.compile(r"\b(?:useradd|adduser)\b([^\n]*)", re.IGNORECASE)
+_NO_HOME_FLAG = re.compile(r"(?:^|\s)(?:--no-create-home|-[a-zA-Z]*[MH][a-zA-Z]*)(?=\s|$)")
+
+
+def runs_as_user_without_home(repo_dir: Path) -> bool:
+    """Dockerfile'in son asamasi, ev dizinsiz (`useradd -M`, `adduser -H`) olusturulan kullaniciyla calisir."""
+    try:
+        text = (repo_dir / "Dockerfile").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    text = re.sub(r"\\[ \t]*\r?\n", " ", text)
+    final = re.split(r"(?im)^\s*FROM\b", text)[-1]
+    users = re.findall(r"(?im)^\s*USER\s+([^\s:]+)", final)
+    user = users[-1] if users else ""
+    if not user or user in ("root", "0"):
+        return False
+    for added in _ADD_USER.finditer(text):
+        args = added.group(1)
+        if _NO_HOME_FLAG.search(args) and re.search(rf"(?:^|[\s=]){re.escape(user)}(?=\s|$|[;&|])", args):
+            return True
+    return False
+
+
 def _dockerfile_cmds(repo_dir: Path, port: int) -> tuple:
     app_port = infer_app_port(repo_dir) or port
     tag = "rr_" + re.sub(r"[^a-z0-9]", "", repo_dir.name.lower())[:30]
+    home = " -e HOME=/tmp" if runs_as_user_without_home(repo_dir) else ""  # Fix #820
     return (f"docker build -t {tag} .",
-            f"docker run --rm --name {tag}_{port} -p {port}:{app_port} -e PORT={app_port} {tag}")
+            f"docker run --rm --name {tag}_{port} -p {port}:{app_port} -e PORT={app_port}{home} {tag}")
 
 
 _FIX473_NOTE = "Fix #473: diskte Flask giriş dosyası yok; hayalet app.py yerine depodaki Dockerfile kullanıldı"
