@@ -1373,6 +1373,16 @@ async def _try_spawn_shim_retry(run_id: str, request: RunRequest, target_dir: Pa
         "aynı komut yerelde yönlendirmeyle yeniden deneniyor; kurulum tekrarlanmıyor.")
 
 
+async def _try_node_heap_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                               stack_info, log) -> bool:
+    """Fix #857: Node kendi yigin sinirinda duserse (node_heap_retry)."""
+    from backend.services import node_heap_retry
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, node_heap_retry,
+        "[RETRY] Node kendi bellek sınırına ulaştı ve makinede boş bellek var (Fix #857, tek seferlik): sınır artırılıp "
+        "aynı komut yeniden deneniyor; kurulum tekrarlanmıyor.")
+
+
 async def _try_foreground_flag_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                      stack_info, log) -> bool:
     """Fix #855: systemd disinda `--foreground` isteyen sunucu (foreground_flag_retry)."""
@@ -1443,6 +1453,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_documented_certs_retry,  # Fix #844
         _try_drive_confirm_retry,  # Fix #849
         _try_foreground_flag_retry,  # Fix #855
+        _try_node_heap_retry,  # Fix #857
         _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
     )
     for attempt in attempts:
