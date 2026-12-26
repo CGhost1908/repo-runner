@@ -797,6 +797,15 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                 if pkg_info.get("note"):
                     svc["note"] = pkg_info["note"]
                 notes = [pkg_info["note"]] if pkg_info.get("note") else []
+                services = [svc]
+                from backend.services.node_air_go import air_go_split
+                from backend.services.node_pm import detect_package_manager
+                split = None if app_pkg else air_go_split(repo_dir, repo_dir, detect_package_manager(repo_dir), svc["port"])
+                if split:  # Fix #870: `air` Go aracidir; o uye `go run` ile, web servisi ayri
+                    web, go_svc = split
+                    run_cmd = web["run_command"]
+                    svc = {**svc, "run_command": run_cmd}
+                    services, notes = [go_svc, svc], notes + [go_svc["note"]]
                 return StackInfo(
                     framework="node",
                     is_standard=True,
@@ -804,7 +813,7 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                     run_command=run_cmd,
                     has_dockerfile=has_dockerfile,
                     detected_files=found_markers + notes,
-                    services=[svc],
+                    services=services,
                     env_vars=detected_env_vars,
                     ai_requirements=detected_ai_reqs
                 )
