@@ -25,7 +25,9 @@ _INSIDE_APP = re.compile(r"^(?:[A-Za-z0-9_.-]+:)?/app/[^:]+$")
 def named(repo_dir: Path, rel: str) -> str:
     """`docker run -v` degeri: /app/<rel> icin bu depoya ozgu adli birim."""
     root = hashlib.sha256(repo_dir.resolve().as_posix().lower().encode("utf-8")).hexdigest()[:12]
-    slug = re.sub(r"[^a-z0-9]+", "_", rel.lower()).strip("_")[:40]
+    slug = re.sub(r"[^a-z0-9]+", "_", rel.lower()).strip("_")
+    if len(slug) > 40:  # Fix #882: kesilen ad `X/bin` ile `X/obj`yi ayni birime bagliyordu
+        slug = f"{slug[:31]}_{hashlib.sha256(rel.encode('utf-8')).hexdigest()[:8]}"
     return f"{PREFIX}{root}_{slug}:/app/{rel}"
 
 
@@ -136,6 +138,16 @@ def dotnet(repo_dir: Path, projects: Iterable[Path]) -> tuple:
     return _outputs(repo_dir, [f"{'' if d == '.' else d + '/'}{out}" for d in parents for out in ("bin", "obj")])
 
 
+_BUILD_FILES = (".csproj", ".fsproj", ".props", ".targets", ".gradle", ".kts", ".sh")
+_INSTALLS_WHEN_MISSING = re.compile(r"!\s*Exists\([^\n]*node_modules|!\s*-[de]\s+[^\s\]]*node_modules", re.IGNORECASE)
+
+
+def _installs_when_missing(repo_dir: Path) -> bool:
+    """Fix #882 (iqasport/referee_hub 957d778): `<Yarn Command="install" Condition="!Exists('node_modules')"/>`. Bagli bos
+    birim klasoru var gosterir, kurulum atlanir (`webpack` yok, cikis 127)."""
+    return any(_INSTALLS_WHEN_MISSING.search(read_text_any(f)) for f in iter_repo_files(repo_dir, _BUILD_FILES))
+
+
 def node_modules(repo_dir: Path, script: str) -> tuple[tuple, tuple]:
     """Node disi kapsayicinin ara npm adimi: (birimler, ortam). Betik npm'i hic anmiyorsa bos."""
     if not _NODE_TOOL.search(script):
@@ -146,6 +158,8 @@ def node_modules(repo_dir: Path, script: str) -> tuple[tuple, tuple]:
                   key=lambda d: (d.count("/"), d))[:_MAX_NODE_DIRS]
     rels = ["node_modules" if d == "." else f"{d}/node_modules" for d in dirs]
     if not _NODE_INSTALL.search(script):  # kurulum yoksa hazir moduller gizlenmez
+        if _installs_when_missing(repo_dir):
+            return (), ()
         rels = [r for r in rels if not (repo_dir / r).exists() or not any((repo_dir / r).iterdir())]
     volumes = _outputs(repo_dir, rels)
     pnpm = "pnpm" in script and len(volumes) == 1  # pnpm deposu da baglama noktasina yazilmasin (#760)
