@@ -644,6 +644,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#830", "a2fbcb3", ["hononeko/miru"]),               # bellegi sinira sigmayan Gradle/Kotlin derlemesi bastan hafif ayarla (~/.gradle/gradle.properties) kosar
     # Madde 10bx: #831 (bu isin kurali; shipkeep 1887 API_PORT=3000 varsayilaninda acildi)
     ("#831", "aea9372", ["shipkeepdev/shipkeep"]),         # web portunu config.get('API_PORT') ile okuyan uygulamaya arac portu API_PORT olarak da verilir
+    # Madde 10bx: #832 (yonetici, 60e0719) commit govdesinin "Neden" satirindan
+    ("#832", "60e0719", ["shipkeepdev/shipkeep"]),         # denemenin actigi compose kapsayicilari deneme sonunda kaldirilir (her denemede dort kapsayici kaliyordu)
 ]
 
 
