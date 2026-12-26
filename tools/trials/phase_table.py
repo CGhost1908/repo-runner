@@ -642,6 +642,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#823", "25c4f0c", ["dj-bolt/django-bolt"]),          # README'sinde sunucu komutu olan example/ projesi varsa paket library (kapsam disi) sayilmaz
     # Madde 10bx: #830 (a2fbcb3) commit govdesinin "Neden" satirindan
     ("#830", "a2fbcb3", ["hononeko/miru"]),               # bellegi sinira sigmayan Gradle/Kotlin derlemesi bastan hafif ayarla (~/.gradle/gradle.properties) kosar
+    # Madde 10bx: #831 (bu isin kurali; shipkeep 1887 API_PORT=3000 varsayilaninda acildi)
+    ("#831", "aea9372", ["shipkeepdev/shipkeep"]),         # web portunu config.get('API_PORT') ile okuyan uygulamaya arac portu API_PORT olarak da verilir
 ]
 
 
