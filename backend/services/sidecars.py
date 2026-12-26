@@ -596,6 +596,12 @@ def infra_services(repo_dir: Path) -> list[dict]:
 
 
 def infra_for(svc_dir: Path, repo_dir: Path) -> list[dict]:
+    """`_infra_for`; Fix #851: a repo that installs the `vector` extension gets the postgres image that has it."""
+    from backend.services import pgvector_image
+    return pgvector_image.follow(repo_dir, _infra_for(svc_dir, repo_dir))
+
+
+def _infra_for(svc_dir: Path, repo_dir: Path) -> list[dict]:
     """Services for the app in `svc_dir`: its own folder's, else the repo root's.
 
     Fix #617 (vulnwatch/sentinel): `backend/.env` alone yielded a guessed redis (#363), so the root compose with the real
