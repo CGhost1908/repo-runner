@@ -697,6 +697,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10ck: #853 ve #854 (yonetici, openwaka ve capell) commit govdelerinden
     ("#853", "0162659", ["openwaka/openwaka"]),    # compose'un DOCKER_HOST'u ve adli birim yollari yerel surece verilmez (yalniz kapsayicida anlamli)
     ("#854", "1ae2a95", ["capell-app/capell"]),    # veritabani surucusu (DB_CONNECTION) yalniz docker-compose.yml'deyse oradan okunur, imaja pdo_mysql secilir
+    ("#868", "3067b38", ["shipkeepdev/shipkeep"]),    # yerel MIGRATION_DATABASE_URL farkli kullanici bildiriyorsa postgres yan servisi o sahip rolle kurulur (prisma migrate P1010)
 ]
 
 
