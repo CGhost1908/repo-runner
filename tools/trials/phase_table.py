@@ -633,6 +633,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10bv: #817 ve #818 (yonetici) commit govdelerinin "Neden" satirindan
     ("#817", "7971c4b", ["davefx/clipboardwire"]),         # panoyu/klavyeyi okuyan masaustu istemcisi yerelde degil deponun Dockerfile'iyla (sunucu 8484) calisir
     ("#818", "6da2257", ["shipkeepdev/shipkeep"]),         # gizli dosyanin (kek) erisimi sahibine daraltilip dogrulanir (Windows izin biti yok)
+    # Madde 10bw: #819, #820, #822 (yonetici, fef1de9/aab0f71/0cd47cb) ve #823 (bu is) commit govdelerinden
+    ("#819", "fef1de9", ["davefx/clipboardwire"]),         # ev klasoru olmayan imaj kullanicisina gecici ev klasoru verilir (log dizini Permission denied)
+    ("#820", "aab0f71", ["shipkeepdev/shipkeep", "mateaix/mateclaw"]),  # #818 hata satirini uzakta da arar; sozcukleriyle anilan bos gizli degisken bulunur
+    ("#822", "0cd47cb", ["mateaix/mateclaw"]),             # birlesimde cozulen sozcukleriyle anilan degisken (JWT_SECRET) surumu
+    ("#823", "25c4f0c", ["dj-bolt/django-bolt"]),          # README'sinde sunucu komutu olan example/ projesi varsa paket library (kapsam disi) sayilmaz
 ]
 
 
