@@ -487,3 +487,9 @@ def test_madde_10ch_rules_include_847_for_openweightlifting():
     rules = {r[0]: (r[1], r[2]) for r in phase_table.RULES}
     assert rules["#847"] == ("8187493", ["euanwm/OpenWeightlifting"])
     assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_madde_10ch_rules_include_848_for_openweightlifting():
+    rules = {r[0]: (r[1], r[2]) for r in phase_table.RULES}
+    assert rules["#848"] == ("64b28f2", ["euanwm/OpenWeightlifting"])
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
