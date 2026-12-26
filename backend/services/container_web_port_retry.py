@@ -25,6 +25,10 @@ _WEB_ADDR = re.compile(r"(?:(?<=Network: )|(?=\S+//(?:0\.0\.0\.0|\[::\])))(https
 # Fix #610 (MQEnergy/go-skeleton: port `--port` bayragindan, varsayilan 9527): Go Fiber acilis kutusu adresi 127.0.0.1 yazar,
 # gercek bagi alt satirda bildirir: `(bound on host 0.0.0.0 and port 7000)`.
 _FIBER_BOUND = re.compile(r"\(bound on host (?:0\.0\.0\.0|\[?::\]?) and port (\d{2,5})\)")
+# Fix #846 (qarax/qarax b1f95c3): semasiz ama kesin cumle, `Starting server on 0.0.0.0:8000`; `gRPC server on` gibi turu
+# yazilan sunucular eslesmez.
+_SERVER_ON = re.compile(r"\b(?:starting|started|running|serving) (?:the )?(?:(?:http|web|api) )?server (?:on|at) (?:0\.0\.0\.0|\[::\]):(\d{2,5})\b",
+                        re.IGNORECASE)
 # Fix #833 (OregonDigital/OD2 aea9372): `Starting Yabeda Prometheus metrics exporter on http://0.0.0.0:9396/metrics` uygulama degil
 # olcum ucudur; port oraya cevrilince olcum sunucusunun 404'u "basari" sayilmisti.
 _METRICS = re.compile(r"/metrics\b|\b(?:metrics|prometheus|exporter)\b", re.IGNORECASE)
@@ -43,7 +47,7 @@ def web_ports_from_log(lines) -> dict[int, str]:
             port = int(m.group(2))
             if 1 <= port <= 65535:
                 out[port] = "https" if out.get(port) == "https" or m.group(1).lower() == "https" else "http"
-        if (m := _FIBER_BOUND.search(str(line))) and 1 <= int(m.group(1)) <= 65535:
+        if (m := _FIBER_BOUND.search(str(line)) or _SERVER_ON.search(_ANSI.sub("", str(line)))) and 1 <= int(m.group(1)) <= 65535:
             out.setdefault(int(m.group(1)), "http")
     return out
 
