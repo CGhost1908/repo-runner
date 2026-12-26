@@ -1354,6 +1354,15 @@ async def _try_private_file_mode_retry(run_id: str, request: RunRequest, target_
         "kullanıcıyla sınırlandı ve doğrulandı; aynı komut yeniden deneniyor.")
 
 
+async def _try_writable_home_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                   stack_info, log) -> bool:
+    """Fix #819: imajdaki kullanicinin yazilabilir ev klasoru yok (writable_home_retry)."""
+    from backend.services import writable_home_retry
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, writable_home_retry,
+        "[RETRY] Kapsayıcıdaki kullanıcının yazılabilir ev klasörü yok (Fix #819, tek seferlik): geçici ev klasörüyle (/tmp) yeniden deneniyor.")
+
+
 async def _try_docker_pull_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                  stack_info, log) -> bool:
     """Fix #409: imaj indirmesi gecici ag hatasiyla kesildi -> ayni komut bir kez (docker_pull_retry.plan_retry)."""
@@ -1387,6 +1396,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_rejected_host_retry,  # Fix #799
         _try_gradle_memory_retry,  # Fix #813
         _try_private_file_mode_retry,  # Fix #818
+        _try_writable_home_retry,  # Fix #819
         _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
     )
     for attempt in attempts:
