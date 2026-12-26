@@ -541,6 +541,34 @@ def finished_trial_images(rows: list[str], in_use: set[str], repo_dir_name: str,
     return [i for i in stale if (i.startswith(own) if i.startswith("rr_") else not roomy)]
 
 
+def compose_leftovers(rows: list[str], workspace: Path) -> list[str]:
+    """rows: 'id<TAB>compose calisma klasoru'. Yalniz bu denemenin klasorunden acilmis kapsayicilar."""
+    root = os.path.normcase(os.path.abspath(workspace))
+    out = []
+    for row in rows:
+        cid, _, folder = row.partition("\t")
+        where = os.path.normcase(os.path.abspath(folder.strip())) if folder.strip() else ""
+        if where == root or where.startswith(root + os.sep):
+            out.append(cid)
+    return out
+
+
+def remove_compose_leftovers(workspace: Path) -> None:
+    """Fix #832 (shipkeepdev/shipkeep): `pnpm dev` kendi `docker compose up -d` komutunu calistirir; uygulama durdurulunca dort
+    kapsayici acik kalip sonraki denemelerin bellegini tuketiyordu."""
+    def docker(*args: str) -> str:
+        try:
+            return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=DOCKER_CLEAN_TIMEOUT_S,
+                                  encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, check=False).stdout or ""
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    rows = docker("ps", "-a", "--filter", "label=com.docker.compose.project", "--format",
+                  '{{.ID}}\t{{.Label "com.docker.compose.project.working_dir"}}').splitlines()
+    if left := compose_leftovers(rows, workspace):
+        docker("rm", "-f", "-v", *left)
+        log(f"{workspace.name}: denemeden kalan {len(left)} compose kapsayicisi kaldirildi")
+
+
 def release_docker_space(repo_dir_name: str, others: tuple[str, ...] = ()) -> None:
     """Silinen imajin yeri Docker diskinin icinde yeniden kullanilir: disk her 10-15 dakikada bir dolup sifirlanmasin
     (2026-12-24: 1,5 saatte dort sifirlama, her birinde donguyu durduran bekleme)."""
@@ -802,6 +830,7 @@ class Loop:
         elif path:
             self._remove(path)
         if path and rec.get("run_s"):
+            remove_compose_leftovers(path)
             release_docker_space(path.name, others)
         log(f"{rec['repo']}: {rec.get('verdict')} {rec.get('stage') or ''} {rec.get('class') or ''} "
             f"fw={rec.get('framework')} {rec.get('run_s', rec.get('detect_s'))}s")
