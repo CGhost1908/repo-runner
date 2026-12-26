@@ -607,7 +607,10 @@ def _infra_for(svc_dir: Path, repo_dir: Path) -> list[dict]:
     Fix #617 (vulnwatch/sentinel): `backend/.env` alone yielded a guessed redis (#363), so the root compose with the real
     postgres was never read. A guess from an .env gives way to the root's declared services; what the root lacks is kept."""
     own = infra_services(svc_dir)
-    if svc_dir.resolve() == repo_dir.resolve() or not all(s.get("env_loopback") for s in own):
+    if svc_dir.resolve() == repo_dir.resolve():
+        from backend.services import ws_redis_sidecar  # Fix #871: Redis istemcisi arka uc uyesinde, env ornegi uyede
+        return own + ws_redis_sidecar.services(repo_dir, own)
+    if not all(s.get("env_loopback") for s in own):
         return own
     root = infra_services(repo_dir)
     taken = {cont for s in root for _, cont in _pairs(s)}
