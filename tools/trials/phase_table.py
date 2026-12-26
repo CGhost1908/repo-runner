@@ -668,6 +668,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#787", "b9bd334", ["OregonDigital/OD2", "capell-app/capell", "geoserver/geoserver-cloud", "baotoq/micro-commerce",
                          "euanwm/OpenWeightlifting"]),  # cok dosyali depoda kaynak kapsayici birimine klonlanir (bagli klasor okuma yavasligi)
     ("#840", "b9bd334", ["geoserver/geoserver-cloud"]),    # derleme siniri #836 ek izlemesinden sonra toplamdan sayilir (45 dk bastan sayilmaz)
+    # Madde 10cf: #841 (yonetici, 652ae05) commit govdesinin "Kural" satirindan
+    ("#841", "652ae05", ["geoserver/geoserver-cloud"]),    # onizleme ozelligiyle derlenen Java projesi calisirken JAVA_TOOL_OPTIONS=--enable-preview alir
 ]
 
 

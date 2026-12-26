@@ -451,3 +451,8 @@ def test_madde_10ce_rules_include_787_and_840_from_the_same_commit():
     assert {"OregonDigital/OD2", "capell-app/capell", "baotoq/micro-commerce"} <= set(rules["#787"][1])
     assert "geoserver/geoserver-cloud" in rules["#787"][1] and rules["#840"][1] == ["geoserver/geoserver-cloud"]
     assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_madde_10cf_rules_include_841_from_652ae05():
+    rules = {r[0]: (r[1], r[2]) for r in phase_table.RULES}
+    assert rules["#841"] == ("652ae05", ["geoserver/geoserver-cloud"])
