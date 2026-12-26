@@ -29,6 +29,20 @@ _TASKS: set = set()  # create_task referanslari (cop toplayici gorevi erken silm
 LATE_WAIT_LINE = re.compile(r"\[INFO\] \[[A-Z_]+\] .*en çok (\d+) sn daha bekleniyor \(Fix #606\)")
 
 
+# Fix #836: tek servisli kosuda ayni soz bu satirla verilir, suresi LATE_HEALTH_S'tir. Dongu bilmiyordu: OregonDigital/OD2 ce89317
+# kapsayicida 20 dk kurulumdan sonra acildi, 300 sn'lik ek izlemenin ancak ilk dakikasinda kesildi.
+SPAWNED_MARKER = "[INFO] Process spawned (PID active). Awaiting port response"
+
+
+def promised_wait(line) -> Optional[int]:
+    """Gunluk satirinin sozunu verdigi ek bekleme (sn); soz yoksa None."""
+    if not isinstance(line, str):
+        return None
+    if m := LATE_WAIT_LINE.match(line):
+        return int(m.group(1))
+    return int(LATE_HEALTH_S) if line.startswith(SPAWNED_MARKER) else None
+
+
 def late_wait_line(role: str, port: int, budget_s: float) -> str:
     return (f"[INFO] [{role.upper()}] Süreç çalışıyor, :{port} portu henüz açılmadı; en çok {int(budget_s)} sn daha "
             "bekleniyor (Fix #606). / Still starting; waiting for the port.")

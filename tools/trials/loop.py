@@ -36,7 +36,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend.api.routes import CONTAINER_HEALTH_TIMEOUT_S  # noqa: E402
-from backend.services.late_health import LATE_WAIT_LINE  # noqa: E402
+from backend.services.late_health import promised_wait  # noqa: E402
 from backend.services.build_progress import EXTEND_MARKER, STEP_S as EXTEND_STEP_S  # noqa: E402
 from backend.services.companion_frontend import UI_HEALTH_S, UI_WAIT_MARKER  # noqa: E402
 from backend.services import companion_frontend, root_verdict  # noqa: E402
@@ -162,8 +162,8 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
                 if extend_cap > deadline:
                     deadline, extended = extend_cap, True
                 cap = max(cap, extend_cap)
-            promised = [int(m.group(1)) for x in logs[last_len:] if isinstance(x, str) and (m := LATE_WAIT_LINE.match(x))]
-            if promised:  # Fix #784: urun "en cok N sn daha" dediyse dongu ondan once kesmez
+            promised = [s for x in logs[last_len:] if (s := promised_wait(x)) is not None]
+            if promised:  # Fix #784/#836: urun "en cok N sn daha" dediyse dongu ondan once kesmez
                 late_cap = now + max(promised) + window
                 if late_cap > deadline:
                     deadline, extended = late_cap, True
