@@ -630,6 +630,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10bv: #815 ve #816 (yonetici) commit govdelerinden; docker_pull_retry kaybolan katman kurali ilk kez 3961d92 (bu is, ayni numarayla etiketlendi)
     ("#815", "2de7d92", ["cezarykluczynski/stapi", "shipkeepdev/shipkeep"]),  # imaj temizligi yan denemenin indirmesini bozmaz (failed commit on ref / No such image)
     ("#816", "56394b5", ["cezarykluczynski/stapi"]),      # indirilirken kaybolan katman (failed commit on ref layer-sha256) bir kez yeniden indirilir; 3961d92 ile ayni kural
+    # Madde 10bv: #817 ve #818 (yonetici) commit govdelerinin "Neden" satirindan
+    ("#817", "7971c4b", ["davefx/clipboardwire"]),         # panoyu/klavyeyi okuyan masaustu istemcisi yerelde degil deponun Dockerfile'iyla (sunucu 8484) calisir
+    ("#818", "6da2257", ["shipkeepdev/shipkeep"]),         # gizli dosyanin (kek) erisimi sahibine daraltilip dogrulanir (Windows izin biti yok)
 ]
 
 
