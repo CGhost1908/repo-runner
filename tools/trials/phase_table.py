@@ -646,6 +646,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#831", "aea9372", ["shipkeepdev/shipkeep"]),         # web portunu config.get('API_PORT') ile okuyan uygulamaya arac portu API_PORT olarak da verilir
     # Madde 10bx: #832 (yonetici, 60e0719) commit govdesinin "Neden" satirindan
     ("#832", "60e0719", ["shipkeepdev/shipkeep"]),         # denemenin actigi compose kapsayicilari deneme sonunda kaldirilir (her denemede dort kapsayici kaliyordu)
+    # Madde 10bz: #833 ve #834 (yonetici, ce89317) commit govdesinin "Neden" satirlarindan
+    ("#833", "ce89317", ["OregonDigital/OD2"]),            # olcum ucu (:9396/metrics) uygulama portu sayilmaz; #308 yanlis portu sahte basari verdi
+    ("#834", "ce89317", ["davefx/clipboardwire"]),         # kendi TLS sertifikasini ureten (yalniz TLS konusan) sunucuya https de sorulur
 ]
 
 
