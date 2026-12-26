@@ -32,8 +32,9 @@ _ROOT_SCRIPTS = ("dev", "start", "serve")
 _DECLARED_NAMES = ("API_PORT", "APP_PORT", "SERVER_PORT", "HTTP_PORT", "WEB_PORT")
 _ENV_SAMPLES = (".env", ".env.example", ".env.sample", ".env.template", "template.env", "example.env", "sample.env")
 _SRC_SUFFIX = frozenset({".ts", ".js", ".mjs", ".cjs", ".mts", ".cts"})
-_SRC_SKIP = frozenset({"node_modules", "dist", "build", ".git", "test", "tests", "__tests__", "coverage", ".next", ".nuxt"})
-_MAX_SRC_FILES = 400
+_SRC_SKIP = frozenset({"node_modules", "dist", "build", ".git", "test", "tests", "__tests__", "coverage", ".next", ".nuxt",
+                       "testdata", "fixtures", "__fixtures__"})  # Fix #831: ornek/test verisi deponun uygulamasi degildir
+_MAX_SRC_FILES = 3000  # Fix #831: cok paketli depoda (1400+ .ts) uygulama kaynagi ilk 400 dosyanin disinda kaliyordu
 
 
 def _scripts(pkg_dir: Path) -> dict:
@@ -88,7 +89,9 @@ def _declared_port_name(pkg_dir: Path) -> Optional[str]:
                     code = path.read_text(encoding="utf-8", errors="ignore")
                 except OSError:
                     continue
-                read_var = read_var or bool(re.search(rf"process\.env\.{var}\b|process\.env\[\s*['\"]{var}['\"]", code))
+                # Fix #831: yapilandirma servisi (`config.get('API_PORT')`, Nest ConfigService/zod semasi) de okuma sayilir
+                read_var = read_var or bool(re.search(
+                    rf"process\.env\.{var}\b|process\.env\[\s*['\"]{var}['\"]|\.(?:get|getOrThrow)(?:<[^>()]*>)?\(\s*['\"]{var}['\"]", code))
                 read_port = read_port or bool(re.search(r"process\.env\.PORT\b|process\.env\[\s*['\"]PORT['\"]", code))
     return var if read_var and not read_port else None
 
