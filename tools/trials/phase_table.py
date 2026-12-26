@@ -716,6 +716,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#858", "6c1296a", ["paoloviviani/Cerea"]),    # `paraglide-js compile` betigi Vite acilmadan once calistirilir (eklenti ~9500 dosyayi izleyici acikken yaziyordu, port 540 sn acilmadi)
     # Madde 10cq: nextmoe-infra (kok betik `bash <dosya>.sh` + docker compose)
     ("#874", "27bb0ac", ["next-moe/nextmoe-infra"]),    # kapsayicida docker yok: kok betik compose isteyen bash dosyasiysa uye uygulama `pnpm --filter <paket> run <betik>` ile dogrudan acilir (62aa2dd.log:387-394)
+    # Madde 10cr: RULES disi kalmis #857 devami (7b38ce7)
+    ("#857b", "7b38ce7", ["besidka/besidka"]),    # Node yigin siniri yalniz bos bellek yeni sinirin 2,5 katindan fazlaysa artirilir (e048d28 kosusu takas dosyasiyla C: diskini doldurdu)
 ]
 
 
