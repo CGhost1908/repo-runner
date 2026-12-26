@@ -707,6 +707,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#869", "d9e830c", ["oekazuma/svelte-meta-tags"]),    # svelte-package ciktisi dist/*.svelte kaynak sayilmaz; derlenmemis kardes paketin `package` betigi dev'den once kosar
     ("#870", "7dfa43a", ["KunMoe/kun-galgame-forum"]),    # dev betigi `air` (Go araci) olan calisma alani uyesi `go run <main paketi>` ile calisir, web ayri
     ("#871", "bf8f16b", ["plotwist-app/plotwist"]),    # arka uc uyesi Redis istemcisi bildiriyorsa, env ornegi uyede de olsa atilabilir yerel Redis yan servisi verilir
+    # Madde 10co: RULES disi kalmis #857 (yonetici) ve kalan-32 ofis satirindan #872 (olcum bekliyor)
+    ("#857", "e048d28", ["besidka/besidka"]),    # Node yigin sinirinda (Reached heap limit, cikis 134) dusen komut 1,5 kat sinirla bir kez yeniden denenir
+    ("#872", "608115c", ["ugochukwudev/Node-API-LOGS"]),    # start = `node <main>` ve main kaynagi (goreli iceri aktardiklariyla) sunucu acmiyorsa paket kitaplik (kapsam disi)
 ]
 
 
