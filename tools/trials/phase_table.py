@@ -694,6 +694,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#852", "b3a5fce", ["intelligentwolf/WolfStack"]),    # rustc bellekten oldurulunce tek isle surdurme kurali `Caused by` satirindaki SIGKILL imzasini da tanir
     # Madde 10ck: #867 (besidka, yalniz etiket); #865 ve #866 icin kural yazilmadi (kesin satir: insan girdisi)
     ("#867", "66de749", ["besidka/besidka"]),    # Docker olmayan kosuda istenen portu bildiren banner (`Local: http://localhost:N/`) listens_elsewhere sayilmaz (yalniz etiket)
+    # Madde 10ck: #853 ve #854 (yonetici, openwaka ve capell) commit govdelerinden
+    ("#853", "0162659", ["openwaka/openwaka"]),    # compose'un DOCKER_HOST'u ve adli birim yollari yerel surece verilmez (yalniz kapsayicida anlamli)
+    ("#854", "1ae2a95", ["capell-app/capell"]),    # veritabani surucusu (DB_CONNECTION) yalniz docker-compose.yml'deyse oradan okunur, imaja pdo_mysql secilir
 ]
 
 
