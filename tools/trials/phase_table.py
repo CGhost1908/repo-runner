@@ -703,6 +703,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#851", "3683f1f", ["openstax/openstax-cms"]),    # vector uzantisini kuran depoya pgvector imaji verilir
     ("#855", "812aa37", ["intelligentwolf/WolfStack"]),    # systemd disinda --foreground isteyen sunucu o secenekle bir kez yeniden denenir (3067b38 kosusu: yardim metni ile cikti)
     ("#856", "cd77dd7", ["openwaka/openwaka"]),    # spawn yonlendirmesi util.promisify.custom sonucunu korur (eve derlemesi JSON.parse(undefined))
+    # Madde 10cn: kalan-32 KURAL adaylari (olcum bekliyor)
+    ("#869", "d9e830c", ["oekazuma/svelte-meta-tags"]),    # svelte-package ciktisi dist/*.svelte kaynak sayilmaz; derlenmemis kardes paketin `package` betigi dev'den once kosar
+    ("#870", "7dfa43a", ["KunMoe/kun-galgame-forum"]),    # dev betigi `air` (Go araci) olan calisma alani uyesi `go run <main paketi>` ile calisir, web ayri
+    ("#871", "bf8f16b", ["plotwist-app/plotwist"]),    # arka uc uyesi Redis istemcisi bildiriyorsa, env ornegi uyede de olsa atilabilir yerel Redis yan servisi verilir
 ]
 
 
