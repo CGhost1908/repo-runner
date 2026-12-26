@@ -56,6 +56,21 @@ def has_compose(repo_dir: Path) -> bool:
     return False
 
 
+def _migration_owner(env: dict[str, str], app_user: str) -> Optional[tuple[str, Optional[str]]]:
+    """Fix #868 (shipkeepdev/shipkeep): `MIGRATION_DATABASE_URL` yerel ve DATABASE_URL'den FARKLI bir kullanici bildiriyorsa
+    veritabaninin sahibi/yoneticisi odur (`prisma migrate` once bu URL'yi okur; kisitli uygulama rolunu depo kendi betigiyle sonradan
+    acar). Yan servis o kullanici/parola ile kurulur. Sinyal yoksa (yok, uzak, ayni kullanici, gecersiz ad) None: davranis ayni."""
+    m = _URL.match(env.get("MIGRATION_DATABASE_URL", ""))
+    if m is None or m.group("scheme").lower().split("+")[0] not in ("postgres", "postgresql"):
+        return None
+    if (m.group("host") or "").lower() not in _LOCAL:
+        return None
+    user, pw = m.group("user") or "", m.group("pw")
+    if not user or user == app_user or not _USER.fullmatch(user):
+        return None
+    return user, pw
+
+
 def _pg(env: dict[str, str]) -> Optional[dict]:
     """{user, pw, db, port} yalniz bildirilen TUM postgres adresleri yerelse ve DATABASE_URL varsa."""
     first = None
@@ -70,6 +85,8 @@ def _pg(env: dict[str, str]) -> Optional[dict]:
     if first is None:
         return None
     user, pw = first.group("user") or "", first.group("pw")
+    if (owner := _migration_owner(env, user)) is not None:  # Fix #868
+        user, pw = owner
     db = (first.group("rest") or "").lstrip("/").split("?")[0].split("#")[0]
     return {"user": user if _USER.fullmatch(user) else "postgres",
             "pw": pw if pw and _PASS.fullmatch(pw) else None,
