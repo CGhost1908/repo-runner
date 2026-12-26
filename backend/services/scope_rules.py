@@ -155,6 +155,77 @@ def _all_library_go_modules(repo_dir: Path) -> Reason:
     return "library", f"library: kökte modül yok; {len(modules)} alt Go modülünün hepsi kitaplık paketi — Fix #552"
 
 
+_ENTRY_EXTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".jsx")
+_SERVER_CALL = re.compile(r"\.listen\s*\(|\bcreateServer\s*\(|\bnew\s+(?:http|https|net)\.Server\b|\bserve\s*\(")
+_RELATIVE_IMPORT = re.compile(r"""(?:from|import|require\s*\()\s*['"](\.{1,2}/[^'"]+)['"]""")
+_SCAN_LIMIT = 400
+
+
+def _strip_comments(text: str) -> str:
+    """Satir/blok yorumlarini atar (JSDoc ornegindeki `app.listen(3000)` sunucu sayilmaz); `://` bir adres olarak kalir."""
+    return re.sub(r"(?<![:\w])//[^\n]*", "", re.sub(r"/\*.*?\*/", "", text, flags=re.S))
+
+
+def _resolve_module(base: Path, spec: str) -> Optional[Path]:
+    target = (base / spec).resolve()
+    stem = target.with_suffix("") if target.suffix in _ENTRY_EXTS else target
+    for cand in (target, *(stem.with_suffix(e) for e in _ENTRY_EXTS), *(target / f"index{e}" for e in _ENTRY_EXTS)):
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _entry_source(repo_dir: Path, main: str) -> Optional[Path]:
+    """`main` dosyasi (varsa) ya da derleme klasoru atilmis kaynak karsiligi (dist/index.js -> src/index.ts)."""
+    rel = Path(main.strip().removeprefix("./"))
+    if (repo_dir / rel).is_file() and rel.suffix in _ENTRY_EXTS:
+        return repo_dir / rel
+    if len(rel.parts) < 2:
+        return None
+    stem = Path(*rel.with_suffix("").parts[1:]).as_posix()
+    return next((f for root in ("src", "lib", "source") if (f := _resolve_module(repo_dir / root, stem))), None)
+
+
+def _serves_http(entry: Path) -> bool:
+    """Giris kaynagi ve goreli iceri aktardiklari (en cok `_SCAN_LIMIT` dosya) hicbir yerde sunucu acmiyor mu."""
+    seen, queue = set(), [entry]
+    while queue and len(seen) < _SCAN_LIMIT:
+        path = queue.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        text = _strip_comments(read_text_any(path)[:300_000])
+        if _SERVER_CALL.search(text):
+            return True
+        queue += [m for spec in _RELATIVE_IMPORT.findall(text) if (m := _resolve_module(path.parent, spec))]
+    return not seen or len(seen) >= _SCAN_LIMIT
+
+
+def node_library_start(repo_dir: Path, package_json: Path) -> Reason:
+    """Fix #872: kok `start` betigi paketin kendi `main` dosyasini calistiriyor, ama o dosya (ve goreli iceri aktardiklari)
+    sunucu acmiyor: paket `exports`/`main` ile dagitilan kitaplik/ara katman; derleme biter, sunucu hic baslamaz, surec 0
+    ile cikar. Calisan sunucu kodu gorulurse (listen/createServer), baska bir betik (dev/serve) varsa ya da `main` `start`
+    ile ayni dosya degilse kural tutmaz."""
+    try:
+        data = json.loads(read_text_any(package_json))
+    except (ValueError, OSError):
+        return None
+    scripts = data.get("scripts") if isinstance(data, dict) else None
+    main = data.get("main") if isinstance(data, dict) else None
+    if not isinstance(scripts, dict) or not isinstance(main, str) or not main.strip() or not data.get("exports"):
+        return None
+    if any(k in scripts for k in ("dev", "serve", "server", "develop", "preview", "start:dev", "start:prod")):
+        return None
+    m = re.fullmatch(r"node\s+(?:--\S+\s+)*(\S+)", str(scripts.get("start", "")).strip())
+    if not m or m.group(1).removeprefix("./") != main.strip().removeprefix("./"):
+        return None
+    entry = _entry_source(repo_dir, main)
+    if entry is None or _serves_http(entry):
+        return None
+    return "library", (f"library: `start` = `node {main}` paketin dışa aktardığı `main`/`exports` dosyası; "
+                       f"{entry.relative_to(repo_dir).as_posix()} ve içe aktardıkları sunucu açmıyor — Fix #872")
+
+
 def launcher_or_collection(repo_dir: Path, info: StackInfo) -> Reason:
     """Fix #553: calistirilacak uygulama bu depoda degil ya da tek bir uygulama yok."""
     if info.framework != "unknown":

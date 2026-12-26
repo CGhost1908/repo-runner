@@ -781,6 +781,13 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                     ai_requirements=detected_ai_reqs,
                 )
             run_cmd = pkg_info["run_command"]
+            if run_cmd and not app_pkg and not dockerfile_serves(repo_dir):  # Fix #872: start betigi sunucusuz `main` dosyasi
+                from backend.services.scope_rules import node_library_start
+                lib_start = node_library_start(repo_dir, package_json)
+                if lib_start:
+                    return StackInfo(framework=lib_start[0], is_standard=True, install_command=None, run_command=None,
+                                     has_dockerfile=has_dockerfile, detected_files=found_markers + [lib_start[1]],
+                                     services=[], env_vars=detected_env_vars, ai_requirements=detected_ai_reqs)
             if run_cmd:
                 svc = {
                     "id": pkg_info["role"],
