@@ -1172,6 +1172,19 @@ async def _try_prepare_step_retry(run_id: str, request: RunRequest, target_dir: 
     return True
 
 
+async def _try_node_missing_build_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                        stack_info, log) -> bool:
+    """Fix #862: Node uygulamasi eksik uretim ciktisi icin `Run <arac> build` dediyse o derleme bir kez kosulur, baslatma yinelenir."""
+    from functools import partial
+    from types import SimpleNamespace
+    from backend.services import node_missing_build_retry as rule
+    planner = SimpleNamespace(RETRY_KEY=rule.RETRY_KEY, plan_retry=partial(rule.plan_retry, repo_dir=target_dir))
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, planner,
+        "[RETRY] Uygulama eksik üretim çıktısı için kendi derleme komutunu söyledi (Fix #862, tek seferlik): o derleme bir kez "
+        "çalıştırılıp başlatma yeniden deneniyor; süre ve bellek sınırları aynı.")
+
+
 async def _try_dockerfile_lib_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                     stack_info, log) -> bool:
     """Fix #581: Dockerfile derlemesi eksik sistem kitapligiyla dustuyse gecici kopyayla bir kez yeniden derlenir."""
@@ -1410,6 +1423,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_rust_local_exit_retry,  # Fix #342: port acmadan cikan yerel cargo uygulamasi
         _try_log_dir_retry,  # Fix #254
         _try_prepare_step_retry,  # Fix #577: uygulamanin istedigi kendi alt komutu
+        _try_node_missing_build_retry,  # Fix #862: eksik uretim ciktisi icin soylenen `Run <arac> build`
         _try_ruby_ffi_retry,  # Fix #255
         _try_missing_command_retry,  # Fix #782
         _try_next_nudge_retry,  # Fix #256
