@@ -1,8 +1,9 @@
 """Fix #857: Node kendi yigin sinirinda duserse (makine degil V8 siniri) ayni komut daha genis sinirla bir kez denenir.
 
 Kanit (besidka/besidka d9e830c): `Mark-Compact 4078.6 (4099.0)`, `FATAL ERROR: Reached heap limit`, cikis 134. V8 varsayilan
-siniri ~4 GB'tir; `nuxt dev` sunucu paketini kurarken doldu. Sinir 1,5 katina cikar, toplam bellegin yarisini gecmez. Bos bellek
-yeni sinirdan azsa denenmez: makineyi takasa bogmak yerine bellek ipucu (Fix #53) gosterilir. Depo kendi sinirini
+siniri ~4 GB'tir; `nuxt dev` sunucu paketini kurarken doldu. Sinir 1,5 katina cikar, toplam bellegin yarisini gecmez. Surec
+yiginin disinda da bellek kullanir: ayni repo 6 GB sinirla 14,5 GB'a cikti, takas dosyasi diski 1,7 GB'a indirdi (e048d28).
+Bu yuzden bos bellek yeni sinirin HEADROOM katindan azsa denenmez, bellek ipucu (Fix #53) gosterilir. Depo kendi sinirini
 veriyorsa (`--max-old-space-size`) ya da komut konteynerdeyse kural calismaz.
 """
 import ctypes
@@ -14,6 +15,7 @@ from backend.services.named_env_retry import ENV_KEY
 
 RETRY_KEY = "node_heap_retry"
 GROWTH = 1.5
+HEADROOM = 2.5
 MB = 1024 * 1024
 _LIMIT = re.compile(r"FATAL ERROR: .*(?:Reached heap limit|JavaScript heap out of memory)")
 _HEAP = re.compile(r"Mark-Compact\b.*?\(([\d.]+)\)\s*->")
@@ -53,7 +55,7 @@ def plan_retry(run: dict, lines, svc: dict) -> Optional[dict]:
         return None
     total, free = memory
     limit = int(min(heaps[-1] * GROWTH, total / 2))
-    if limit <= heaps[-1] * 1.1 or free < limit:
+    if limit <= heaps[-1] * 1.1 or free < limit * HEADROOM:
         return None
     run[RETRY_KEY] = True
     run[ENV_KEY] = {**given, "NODE_OPTIONS": f"{options} --max-old-space-size={limit}".strip()}

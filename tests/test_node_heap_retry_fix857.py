@@ -12,7 +12,7 @@ SVC = {"run_command": "pnpm run dev --port 8301", "install_command": "pnpm insta
 @pytest.fixture(autouse=True)
 def _memory(monkeypatch):
     monkeypatch.delenv("NODE_OPTIONS", raising=False)
-    monkeypatch.setattr(heap, "memory_mb", lambda: (16000, 7000))
+    monkeypatch.setattr(heap, "memory_mb", lambda: (32000, 16000))
 
 
 def test_limit_grows_once_and_keeps_existing_options():
@@ -23,7 +23,7 @@ def test_limit_grows_once_and_keeps_existing_options():
     assert heap.plan_retry(run, LOG, SVC) is None
 
 
-@pytest.mark.parametrize("memory", [(16000, 5000), (8000, 7900), None])
+@pytest.mark.parametrize("memory", [(16000, 7000), (32000, 15000), (8000, 7900), None])
 def test_machine_without_room_is_left_alone(monkeypatch, memory):
     monkeypatch.setattr(heap, "memory_mb", lambda: memory)
     assert heap.plan_retry({}, LOG, SVC) is None
