@@ -664,6 +664,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#826", "aa918bb", ["baotoq/micro-commerce"]),        # uyarilari hata sayan .NET deposunda NU1901-NU1904 konteynerde yeniden uyari olur (denetim acik)
     # Madde 10cd: #850 (bu is, 409711b) commit govdesinin "Why" satirindan
     ("#850", "409711b", ["OregonDigital/OD2", "yshmarov/moneygun"]),            # saglik yoklamasi yanit gelene kadar tek istek (Rails gelistirme kipi es zamanli ilk istek yarisi)
+    # Madde 10ce: #787 ve #840 (yonetici, b9bd334) commit govdesinden; ikisi ayni commit'te
+    ("#787", "b9bd334", ["OregonDigital/OD2", "capell-app/capell", "geoserver/geoserver-cloud", "baotoq/micro-commerce",
+                         "euanwm/OpenWeightlifting"]),  # cok dosyali depoda kaynak kapsayici birimine klonlanir (bagli klasor okuma yavasligi)
+    ("#840", "b9bd334", ["geoserver/geoserver-cloud"]),    # derleme siniri #836 ek izlemesinden sonra toplamdan sayilir (45 dk bastan sayilmaz)
 ]
 
 
