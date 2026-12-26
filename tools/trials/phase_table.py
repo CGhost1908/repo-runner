@@ -634,10 +634,14 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#817", "7971c4b", ["davefx/clipboardwire"]),         # panoyu/klavyeyi okuyan masaustu istemcisi yerelde degil deponun Dockerfile'iyla (sunucu 8484) calisir
     ("#818", "6da2257", ["shipkeepdev/shipkeep"]),         # gizli dosyanin (kek) erisimi sahibine daraltilip dogrulanir (Windows izin biti yok)
     # Madde 10bw: #819, #820, #822 (yonetici, fef1de9/aab0f71/0cd47cb) ve #823 (bu is) commit govdelerinden
-    ("#819", "fef1de9", ["davefx/clipboardwire"]),         # ev klasoru olmayan imaj kullanicisina gecici ev klasoru verilir (log dizini Permission denied)
-    ("#820", "aab0f71", ["shipkeepdev/shipkeep", "mateaix/mateclaw"]),  # #818 hata satirini uzakta da arar; sozcukleriyle anilan bos gizli degisken bulunur
+    # Madde 10bx: #819/#820 numaralari iki is ofisinde cakisti; 0cd47cb birlesimi tek kod yolu birakti (fef1de9 writable_home_retry
+    # ve test dosyasi birlesimde dusuruldu). Gecerli eslesme: #819 = 6787a46 (shipkeep tum gunlugu tarar), #820 = 741804d (clipboardwire HOME=/tmp)
+    ("#819", "6787a46", ["shipkeepdev/shipkeep"]),         # gizli dosya iletisi gunlugun basinda da bulunur (son 80 satir siniri kalkti)
+    ("#820", "741804d", ["davefx/clipboardwire"]),         # ev dizinsiz (useradd -M) Dockerfile kullanicisiyla docker run -e HOME=/tmp
     ("#822", "0cd47cb", ["mateaix/mateclaw"]),             # birlesimde cozulen sozcukleriyle anilan degisken (JWT_SECRET) surumu
     ("#823", "25c4f0c", ["dj-bolt/django-bolt"]),          # README'sinde sunucu komutu olan example/ projesi varsa paket library (kapsam disi) sayilmaz
+    # Madde 10bx: #830 (a2fbcb3) commit govdesinin "Neden" satirindan
+    ("#830", "a2fbcb3", ["hononeko/miru"]),               # bellegi sinira sigmayan Gradle/Kotlin derlemesi bastan hafif ayarla (~/.gradle/gradle.properties) kosar
 ]
 
 
