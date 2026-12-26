@@ -3419,6 +3419,11 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         if sibling_pre:
             docker_pre = f"{docker_pre}; {sibling_pre}" if docker_pre else sibling_pre
             found_markers = list(found_markers) + [sibling_note]
+        if plan["framework"] == "java_gradle":  # Fix #830
+            from backend.services import container_memory, gradle_memory
+            if calm := gradle_memory.prelude(repo_dir, container_memory.engine_memory()):
+                docker_pre = f"{calm}; {docker_pre}" if docker_pre else calm
+                found_markers = list(found_markers) + [gradle_memory.NOTE]
         docker_run = plan.get("docker_run") or plan["run"]
         if plan["framework"] == "php" and "artisan serve" in docker_run:  # Fix #296
             from backend.services import laravel_assets

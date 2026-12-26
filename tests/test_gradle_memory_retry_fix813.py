@@ -13,9 +13,9 @@ DOCKER = 'docker run --rm --name rr_miru_8301 -w /app eclipse-temurin:25 sh -c "
 def test_reruns_once_without_parallel_work():
     run = {}
     out = rule.plan_retry(run, LOG, {"run_command": DOCKER, "install_command": "x"})
-    words = shlex.split(out["run_command"])
-    assert "GRADLE_OPTS=-Dorg.gradle.parallel=false -Dorg.gradle.workers.max=1" in words
-    assert words[-1] == "./gradlew build -x test && ./gradlew run" and out["install_command"] is None
+    script = shlex.split(out["run_command"])[-1]
+    assert "echo 'org.gradle.workers.max=1'" in script and "echo 'kotlin.compiler.execution.strategy=in-process'" in script
+    assert script.endswith(">> ~/.gradle/gradle.properties; ./gradlew build -x test && ./gradlew run") and out["install_command"] is None
     assert rule.plan_retry(run, LOG, {"run_command": DOCKER}) is None
 
 
@@ -23,7 +23,7 @@ def test_reruns_once_without_parallel_work():
     (["BUILD FAILED in 9m 2s"], DOCKER),
     (LOG, "./gradlew run"),
     (LOG, "docker run --rm maven:3 mvn package"),
-    (LOG, DOCKER.replace("docker run ", 'docker run -e GRADLE_OPTS="-Xmx1g" ')),
+    (LOG, DOCKER.replace('sh -c "', 'sh -c "' + rule.CALM_PRELUDE + "; ")),
 ])
 def test_other_cases_are_left_alone(lines, command):
     assert rule.plan_retry({}, lines, {"run_command": command}) is None
