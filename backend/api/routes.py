@@ -1413,8 +1413,8 @@ async def _try_dated_packages_retry(run_id: str, request: RunRequest, target_dir
     planner = SimpleNamespace(RETRY_KEY=rule.RETRY_KEY, plan_retry=partial(rule.plan_retry, reinstall=reinstall))
     return await _rerun_same_command(
         run_id, request, target_dir, svc_work_dir, stack_info, log, planner,
-        "[RETRY] Uygulama kurulu bir paketin içinde sürüm uyumsuzluğuyla düştü (Fix #877, tek seferlik): paketler deponun son "
-        "commit tarihindeki sürümlere çekildi; aynı komut yeniden deneniyor.")
+        "[RETRY] Uygulama kurulu bir paketin içinde sürüm uyumsuzluğuyla düştü (Fix #877, tek seferlik): yardımcı paketler, "
+        "deponun sabitlediği sürümlerin yayın tarihine çekildi; aynı komut yeniden deneniyor.")
 
 
 async def _try_private_file_mode_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
