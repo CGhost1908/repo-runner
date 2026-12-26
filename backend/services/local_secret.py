@@ -16,6 +16,10 @@ parola ya da imza sozcugu (ya da deponun adi) olmali; `ADGUARD_PASS`, `DB_PASSWO
 
 Fix #794: `JWT_SECRET must be at least 32 characters` (mx-space/core; .env.example `JWT_SECRET=` bos) ayni ad kuraliyla.
 Sifreleme anahtari haric: her kosuda degisen deger, onceki kosuda sifrelenen veriyi okunmaz yapar.
+
+Fix #843: ornek deger, sablonun kendi yazdigi en az uzunluktan kisaysa kopyalanirken rastgele degerle degisir
+(simonneutert/sinatras-skeleton: `SESSION_SECRET=your_very_long_random_secret_here_at_least_64_characters_long`
+61 karakter; rack-session `invalid secret: 61, must be >=64`, her sayfa HTTP 500). Deger yalniz kopyalanan .env'e yazilir.
 """
 import base64
 import re
@@ -41,6 +45,8 @@ _GENERATE = re.compile(r"\b(?:generate|random(?:ly)?|openssl rand)\b", re.IGNORE
 # `String must contain at least 32 character(s)` cumlesi de taninir
 _TOO_SHORT = re.compile(r"(?<![A-Za-z0-9_$%{.])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)[`'\"]?:? (?:String )?(?:must|has to|needs to) "
                         r"(?:be|have|contain) at least (\d{1,3}) char", re.ASCII)
+_SAMPLE_LINE = re.compile(r"(\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*)[\"']?([^\s\"'#$]*)[\"']?\s*$")
+_SAMPLE_LENGTH = re.compile(r"(?:at[ _-]least|min(?:imum)?(?:[ _-]of)?)[ _-](\d{2,3})[ _-]?(?:char|byte)", re.IGNORECASE)
 _DATA_KEY = re.compile(r"ENCRYPT|CIPHER|MASTER")
 _WORD = re.compile(r"(?<![A-Za-z0-9_$%{.])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![A-Za-z0-9_(])")
 _SECRET_WORDS = frozenset({"SECRET", "KEY", "SALT", "PASS", "PASSWORD", "PASSPHRASE", "PEPPER"})
@@ -95,6 +101,22 @@ def replace_rejected(run: dict, lines, repo_dir: Path, env_files) -> dict[str, s
     made = generate(names, repo_dir, env_files)[0]
     return {n: made[n] if len(made.get(n, "")) >= max(1, short.get(n, 0))
             else secrets.token_hex(max(MIN_BYTES, (short.get(n, 0) + 1) // 2)) for n in names}
+
+
+def lengthen_samples(text: str, repo_dir: Path) -> tuple[str, list[str]]:
+    """Fix #843: (yeni .env metni, degeri uretilen adlar); sablon uzunluk soylemiyorsa ya da deger yeterliyse metin aynen."""
+    lines, names = text.splitlines(keepends=True), []
+    for i, line in enumerate(lines):
+        m = _SAMPLE_LINE.match(line)
+        if not m or not m.group(3) or not _is_own(m.group(2), repo_dir) \
+                or _DATA_KEY.search(m.group(2)):
+            continue
+        above = lines[i - 1] if i and lines[i - 1].lstrip().startswith("#") else ""
+        size = _SAMPLE_LENGTH.search(m.group(3)) or _SAMPLE_LENGTH.search(above)
+        if size and len(m.group(3)) < int(size.group(1)) <= MAX_BYTES:
+            lines[i] = f"{m.group(1)}{secrets.token_hex((int(size.group(1)) + 1) // 2)}{line[len(line.rstrip()):]}"
+            names.append(m.group(2))
+    return "".join(lines), names
 
 
 def _generator(text: str) -> Optional[Callable[[], str]]:

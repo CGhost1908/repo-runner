@@ -21,7 +21,7 @@ from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
 from backend.services.env_manager import (provision_required_env_files, provision_tool_config_from_template,
                                           provision_workspace_env_files)
-from backend.services import build_progress, documented_config, early_verdict, env_placeholders, error_page, go_copied_package, late_health, named_env_retry, placeholder_login, sqlx_migrate, step_stream, port_adoption, service_links, service_retry, shared_pod
+from backend.services import build_progress, documented_config, early_verdict, env_placeholders, error_page, go_copied_package, late_health, local_secret, named_env_retry, placeholder_login, sqlx_migrate, step_stream, port_adoption, service_links, service_retry, shared_pod
 from backend.services.url_guard import is_allowed_browser_url, normalize_browser_url
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
@@ -192,11 +192,14 @@ def _sync_env_vars_to_files(dirs: list[Path], user_env: dict[str, str], log_cb=N
                     try:
                         content, dropped = env_placeholders.neutralize(  # Fix #521, #522, #686
                             tpl_path.read_text(encoding="utf-8", errors="ignore"), clean_env)
+                        content, made = local_secret.lengthen_samples(content, repo_root or d)
                         env_path.write_text(content, encoding="utf-8")
                         if log_cb:
                             log_cb(f"[ENV] Provisioned {env_path.name} from {tpl_name} in '{d.name}'")
                             if dropped:
                                 log_cb(f"[ENV] Yer tutucu değer kullanılmadı (Fix #521/#522/#686): {', '.join(dropped)}")
+                            if made:
+                                log_cb(f"[ENV] Örnek değer uygulamanın istediğinden kısa; .env'e rastgele değer yazıldı (Fix #843): {', '.join(made)}")
                     except Exception:
                         pass
                     break

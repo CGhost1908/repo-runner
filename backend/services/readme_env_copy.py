@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Callable, Optional
 
-from backend.services import env_placeholders, path_guard
+from backend.services import env_placeholders, local_secret, path_guard
 
 _DOCS = ("README.md", "readme.md", "Readme.md", "README.rst", "CONTRIBUTING.md", "SETUP.md", "docs/SETUP.md")
 _CP = re.compile(r"^[ \t]*(?:\$[ \t]+)?cp[ \t]+(?:-n[ \t]+)?([\w./-]+)[ \t]+([\w./-]+)[ \t]*(?:#.*)?$", re.M)
@@ -53,7 +53,8 @@ def provision_documented_env_copies(repo_dir: Path, log_cb: Optional[Callable[[s
                 continue
             data = source.read_bytes()
             if target.parent == repo_dir:  # kok `.env`: #521/#522 yer tutucu kurali burada da gecerli
-                data = env_placeholders.neutralize(data.decode("utf-8", errors="ignore"))[0].encode("utf-8")
+                text = env_placeholders.neutralize(data.decode("utf-8", errors="ignore"))[0]
+                data = local_secret.lengthen_samples(text, repo_dir)[0].encode("utf-8")  # Fix #843
             with open(target, "xb") as fh:
                 fh.write(data)
         except OSError:
