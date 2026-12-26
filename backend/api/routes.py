@@ -1337,6 +1337,19 @@ async def _try_gradle_memory_retry(run_id: str, request: RunRequest, target_dir:
         "paralelsiz sürdürülüyor.")
 
 
+async def _try_documented_certs_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                      stack_info, log) -> bool:
+    """Fix #844: eksik sertifikalar README'deki depo betigiyle kapsayicida uretilir (documented_certs_retry)."""
+    from types import SimpleNamespace
+
+    from backend.services import documented_certs_retry
+    rule = SimpleNamespace(RETRY_KEY=documented_certs_retry.RETRY_KEY, plan_retry=lambda run, lines, svc:
+                           documented_certs_retry.plan_retry(run, lines, svc, target_dir))
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, rule,
+        "[RETRY] Uygulama yerel sertifika dosyalarını arıyor (Fix #844, tek seferlik): README'deki betikle kapsayıcıda üretiliyor.")
+
+
 async def _try_spawn_shim_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                 stack_info, log) -> bool:
     """Fix #652: Windows'ta kabuksuz `spawn pnpm ENOENT` -> ayni komut yerelde, node yonlendirmesiyle (spawn_shim_retry)."""
@@ -1393,6 +1406,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_rejected_host_retry,  # Fix #799
         _try_gradle_memory_retry,  # Fix #813
         _try_private_file_mode_retry,  # Fix #818
+        _try_documented_certs_retry,  # Fix #844
         _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
     )
     for attempt in attempts:
