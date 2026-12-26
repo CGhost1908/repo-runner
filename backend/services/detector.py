@@ -9,7 +9,7 @@ from typing import Optional, List
 
 from backend.services.stack_info import (  # noqa: F401
     PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, iter_repo_files,
-    read_text_any, fix86_root_note, dockerfile_serves,
+    read_text_any, fix86_root_note, dockerfile_serves, runnable_example_project,
 )
 from backend.services.detector_gae import gae_signal
 from backend.services.detector_native import native_signal
@@ -129,7 +129,12 @@ _EXT_NAME = re.compile(r"^(flask|django|djangorestframework|drf|fastapi|starlett
 
 def _python_framework_extension(repo_dir: Path) -> bool:
     """Fix #127: paket adi bir web catisi eklentisi gibi (Flask-Security, django-*, streamlit-*) ya da PyPI
-    siniflandiricisi 'Topic :: Software Development :: Libraries' ise depo bir kutuphanedir."""
+    siniflandiricisi 'Topic :: Software Development :: Libraries' ise depo bir kutuphanedir.
+
+    Fix #823 (dj-bolt/django-bolt): README'sinde sunucu komutu belgelenen bir `example/` Django projesi varsa kutuphane
+    sayilmaz (runnable_example_project)."""
+    if runnable_example_project(repo_dir):
+        return False
     for name in ("pyproject.toml", "setup.cfg", "setup.py"):
         f = repo_dir / name
         if not f.is_file():

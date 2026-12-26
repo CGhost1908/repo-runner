@@ -185,6 +185,24 @@ _DOCKER_SERVER_CMD_RE = re.compile(
     r"|npm|yarn|pnpm|node|deno|bun|java|dotnet|streamlit|flask|django|gradio|python|ruby|php)", re.I)
 
 
+_EXAMPLE_DIRS = frozenset({"example", "examples", "demo", "demos", "sample", "samples"})
+_SERVE_DOC = re.compile(r"manage\.py\s+(?:run|serve)\w*", re.IGNORECASE)
+_NOT_EXAMPLE_PARTS = frozenset({"tests", "test", "node_modules", "docs"})
+
+
+def runnable_example_project(repo_dir: Path) -> Optional[str]:
+    """Fix #823 (dj-bolt/django-bolt): `example/` gibi bir dizinde, kendi README'sinde sunucu komutu (`manage.py runserver`,
+    `runbolt`) belgelenen Django projesi; dizinin goreli yolu ya da None. Yalniz test dizinindeki `manage.py` sayilmaz."""
+    managers = [m for pattern in ("*/manage.py", "*/*/manage.py", "*/*/*/manage.py") for m in sorted(repo_dir.glob(pattern))]
+    for manage in managers:
+        rel = manage.relative_to(repo_dir).parts[:-1]
+        if rel[-1].lower() not in _EXAMPLE_DIRS or any(p.lower() in _NOT_EXAMPLE_PARTS for p in rel):
+            continue
+        if any(_SERVE_DOC.search(read_text_any(readme)) for readme in manage.parent.glob("README*") if readme.is_file()):
+            return "/".join(rel)
+    return None
+
+
 def dockerfile_serves(repo_dir: Path) -> bool:
     """Fix #240: Dockerfile bir sunucu sinyali tasiyor mu? EXPOSE varsa ya da son CMD/ENTRYPOINT sunucu/calistirici
     sozcugu iceriyorsa True. EXPOSE'suz ve CMD'siz (yalniz test/lint/derleme asamali) ya da ENTRYPOINT'i tek basina bir
