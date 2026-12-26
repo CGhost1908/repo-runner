@@ -443,3 +443,11 @@ def test_madde_10bs_rules_include_788_for_terrakube_and_789_for_kroma():
     assert rules["#789"] == ("a5a1be1", ["kromatv/kroma"])
     assert {"#798", "#799"} <= set(rules)
     assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_madde_10ce_rules_include_787_and_840_from_the_same_commit():
+    rules = {fix: (commit, repos) for fix, commit, repos in phase_table.RULES}
+    assert rules["#787"][0] == rules["#840"][0] == "b9bd334"
+    assert {"OregonDigital/OD2", "capell-app/capell", "baotoq/micro-commerce"} <= set(rules["#787"][1])
+    assert "geoserver/geoserver-cloud" in rules["#787"][1] and rules["#840"][1] == ["geoserver/geoserver-cloud"]
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
