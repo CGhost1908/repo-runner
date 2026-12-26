@@ -674,6 +674,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#842", "00cd360", ["rajadilipkolli/spring-boot-microservices-series-v2"]),    # Maven derlemesi failsafe tumlestirme testlerini de atlar (-DskipITs)
     # Madde 10cg: #843 (yonetici, 4da253c) commit govdesinden
     ("#843", "4da253c", ["simonneutert/sinatras-skeleton"]),    # ornek sir sablonun istedigi uzunluktan kisaysa rastgele uretilir (rack-session >=64)
+    # Madde 10cg: #844 (yonetici, ae57e69) commit govdesinden
+    ("#844", "ae57e69", ["qarax/qarax"]),    # README'deki yerel sertifika betigi kapsayicida kosulur (anahtar ana makineye yazilmaz)
 ]
 
 

@@ -468,3 +468,9 @@ def test_madde_10cg_rules_include_843_from_4da253c():
     rules = {r[0]: (r[1], r[2]) for r in phase_table.RULES}
     assert rules["#843"] == ("4da253c", ["simonneutert/sinatras-skeleton"])
     assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_madde_10cg_rules_include_844_from_ae57e69():
+    rules = {r[0]: (r[1], r[2]) for r in phase_table.RULES}
+    assert rules["#844"] == ("ae57e69", ["qarax/qarax"])
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
