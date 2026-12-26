@@ -720,6 +720,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#857b", "7b38ce7", ["besidka/besidka"]),    # Node yigin siniri yalniz bos bellek yeni sinirin 2,5 katindan fazlaysa artirilir (e048d28 kosusu takas dosyasiyla C: diskini doldurdu)
     # Madde 10cs: kokte manage.py olmayan pakette example/ projesinin README sunucu komutu
     ("#875", "ef958e7", ["dj-bolt/django-bolt"]),    # README'de belgelenen `manage.py runbolt --port N` komutu kullanilir (kayit 1890 generic_python/unknown, komutsuz)
+    # Madde 10ct: #876 (rapor araci, kapanista kullanilir; repo kurali degil)
+    ("#876", "a153dad", []),    # report.py: statik hariç oran, statik oran/sayı ve kaynagı kapatılmış repo satırları (STATIC_FRAMEWORKS tek sabit)
 ]
 
 
