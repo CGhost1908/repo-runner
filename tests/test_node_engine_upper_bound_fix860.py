@@ -22,7 +22,7 @@ def _pkg(d, engines=None, **extra):
     (d / "package.json").write_text(json.dumps(data), encoding="utf-8")
 
 
-@pytest.mark.parametrize("spec,want", [(">=22 <23", 22), ("<23", 22), (">=20 <24", 23), ("<=22", 22), (">=18 <21", 20), (">= 20 < 22", 21)])
+@pytest.mark.parametrize("spec,want", [(">=22 <23", 22), (">=20 <24", 23), (">=18 <=22", 22), (">=18 <21", 20), (">= 20 < 22", 21)])
 def test_upper_bound_picks_highest_fitting_major(tmp_path, spec, want):
     _pkg(tmp_path, spec)
     assert node_engine_range.upper_bound_major(tmp_path, NATIVE) == want
@@ -52,7 +52,7 @@ def test_image_choice_uses_same_rule(tmp_path):
     assert node_engine_range.container_major([], tmp_path, NATIVE) == 22
 
 
-@pytest.mark.parametrize("spec", [">=18", ">=24", ">=20 <27", ">=24 <27", "^24", "24.x", "~22.1.0", "22", "*", "lts/*", "", ">=26 <28", "<14", "foo <23"])
+@pytest.mark.parametrize("spec", [">=18", ">=24", ">=20 <27", ">=24 <27", "^24", "24.x", "~22.1.0", "22", "*", "lts/*", "", ">=26 <28", "<14", "<23", "<=22", "<20", "foo <23"])
 def test_no_upper_bound_or_nothing_fits_keeps_old_behaviour(tmp_path, spec):
     _pkg(tmp_path, spec)
     assert node_engine_range.upper_bound_major(tmp_path, NATIVE) is None

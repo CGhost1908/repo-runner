@@ -47,9 +47,13 @@ def allows(spec: str, major: int) -> bool:
 _UPPER = re.compile(r"(?:^|[\s,|(])<=?\s*v?\d")
 
 
+_LOWER = re.compile(r"(?:^|[\s,|(])>=?\s*v?\d")
+
+
 def has_upper_bound(spec) -> bool:
-    """Fix #860: aralik acik bir ust sinir (`<23`, `<=22.x`) yaziyor mu; `^`, `~`, tam surum ve `>=` ust sinir sayilmaz."""
-    return isinstance(spec, str) and bool(_UPPER.search(spec))
+    """Fix #860: aralik hem alt (`>=22`) hem acik ust sinir (`<23`, `<=22.x`) yaziyor mu (bir pencere); `^`, `~`, tam surum,
+    yalniz `>=` ve yalniz `<` (#790: `<20` yerel Node'u degistirmez) pencere sayilmaz."""
+    return isinstance(spec, str) and bool(_UPPER.search(spec)) and bool(_LOWER.search(spec))
 
 
 def engines_spec(pkg_dir: Path) -> Optional[str]:
