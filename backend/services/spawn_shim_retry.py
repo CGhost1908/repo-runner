@@ -5,6 +5,8 @@ Windows kabuksuz cagrida yalniz .exe arar, pnpm/npm/yarn ise .cmd'dir. Yerel kur
 konteynerinde bastan kuruluyordu; 4c206d0'da 1085 paketi indirirken sure bitti, e7d2f80'de kurulumda bellekten durduruldu (137).
 Cozum: `NODE_OPTIONS=--require` ile yuklenen kucuk bir dosya bu adlari `node <arac>.js` cagrisina cevirir. Kabuk kullanilmaz,
 argumanlar aynen gecer, baska komuta ve depo dosyasina dokunulmaz. Kosu basina bir kez; yine duserse konteyner yolu surer.
+Fix #856 (openwaka 0162659): sarmalayici `util.promisify.custom` ozelligini dusuruyordu; `promisify(execFile)` nesne yerine metin
+dondurdu, eve derlemesi `JSON.parse(undefined)` ile dustu (`"undefined" is not valid JSON`).
 """
 import os
 import re
@@ -17,7 +19,7 @@ _SIGNATURE = re.compile(r"\bspawn(?:Sync)? (?:pnpm|npm|yarn|npx) ENOENT\b")
 _SCRIPT = """'use strict';
 // Repo Runner Fix #652: Windows'ta kabuksuz spawn('pnpm'|'yarn'|'npm'|'npx') -> node <arac>.js
 if (process.platform === 'win32') {
-  const cp = require('child_process'), fs = require('fs'), path = require('path');
+  const cp = require('child_process'), fs = require('fs'), path = require('path'), util = require('util');
   const modules = path.join(path.dirname(process.execPath), 'node_modules');
   const tools = {
     pnpm: ['corepack', 'dist', 'pnpm.js'], yarn: ['corepack', 'dist', 'yarn.js'],
@@ -25,14 +27,18 @@ if (process.platform === 'win32') {
   };
   for (const name of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
     const original = cp[name];
-    cp[name] = function (file, args, ...rest) {
+    const redirect = (file, args, ...rest) => {
       const list = Array.isArray(args) ? args : [];
       const options = Array.isArray(args) ? rest[0] : args;
       const tool = Object.hasOwn(tools, file) && !(options && options.shell) ? path.join(modules, ...tools[file]) : '';
-      if (!tool || !fs.existsSync(tool)) return original.call(this, file, args, ...rest);
+      if (!tool || !fs.existsSync(tool)) return [file, args, ...rest];
       const tail = Array.isArray(args) || args === undefined || args === null ? rest : [args, ...rest];
-      return original.call(this, process.execPath, [tool, ...list], ...tail);
+      return [process.execPath, [tool, ...list], ...tail];
     };
+    cp[name] = function (...given) { return original.apply(this, given.length ? redirect(...given) : given); };
+    // Fix #856: promisify(execFile) {stdout, stderr} dondurur; bu ozellik tasinmazsa yalniz metin doner
+    const promised = original[util.promisify.custom];
+    if (promised) Object.defineProperty(cp[name], util.promisify.custom, { value: (...given) => promised(...redirect(...given)) });
   }
   require('module').syncBuiltinESMExports();
 }
