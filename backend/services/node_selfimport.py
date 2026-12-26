@@ -172,6 +172,7 @@ _APP_BUILD_RE = re.compile(r"^(?:vp|vite|svelte-kit|next|nuxt|nuxi|astro|remix)\
 _SVELTE_PACKAGE_RE = re.compile(r"(?<![\w-])svelte-package(?![\w-])")
 _INSTALL_HOOKS = ("preinstall", "install", "postinstall", "prepare")
 _MAX_SIBLINGS = 3
+_BUILD_OUT_DIRS = frozenset({"dist", "build", "out"})
 _SAFE_LEAF = re.compile(r"^(?:\./)?[A-Za-z0-9_][A-Za-z0-9_./-]*$")
 
 
@@ -204,7 +205,9 @@ def _entries_missing(pkg_dir: Path, data: dict) -> bool:
         if not _SAFE_LEAF.match(rel) or ".." in rel.split("/"):
             return False
         rel = rel[2:] if rel.startswith("./") else rel
-        if rel.lower().endswith((".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte")):
+        # Fix #869: `dist/X.svelte` svelte-package CIKTISIDIR, kaynak degil; yalniz derleme cikti klasoru disindaki
+        # kaynak girisi (`src/Comp.svelte`) derleme ihtiyacini ortadan kaldirir.
+        if rel.lower().endswith((".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte")) and rel.split("/")[0] not in _BUILD_OUT_DIRS:
             return False
         if not (root / rel).exists():
             missing = True
