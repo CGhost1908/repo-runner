@@ -11,6 +11,9 @@ Kural yalniz kesin sinyalde calisir; belirsizlikte komut ayni kalir:
   * yasam dongusu betikleri (pre/postinstall, prepare, predev, prestart, prebuild ve calistirilan betigin kendisi) o betigi
     cagirmiyor.
 Komut `(<pm> run <betik> || echo WARNING...) && <komut>`: uretim basarisiz olsa da baslatma denenir (eskisinden kotu degil).
+Fix #858 (paoloviviani/Cerea): govdesi `paraglide-js compile` olan betik adindan bagimsiz adaydir; cikti dizini bayrakta ya da
+proje klasorundeki `paraglide.config.*` icinde yazar. Vite eklentisi ayni 9500 dosyayi izleyici acikken saniyede ~16 dosyayla
+yaziyordu ve port acilmiyordu; deponun kendi betigi 26 sn'de bitiyor, eklenti hazir ciktiyi kullaniyor.
 Yalniz komut dizesi uretilir; dosya sistemine yazilmaz, sistem programi kurulmaz.
 """
 import fnmatch
@@ -20,7 +23,10 @@ from pathlib import Path
 from typing import Optional
 
 _NAME = re.compile(r"^(?:(?:gen|generate|codegen|proto|protos|protobuf)(?:[:_-][\w:-]+)?|[\w-]+[:_-](?:gen|generate|codegen))$")
-_OUT_FLAG = re.compile(r"(?:^|\s)(?:--outDir|--out-dir|--output-dir|--out|--output|-o)(?:=|\s+)([\w@./-]+)(?=\s|$)")
+_OUT_FLAG = re.compile(r"(?:^|\s)(?:--outDir|--outdir|--out-dir|--output-dir|--out|--output|-o)(?:=|\s+)([\w@./-]+)(?=\s|$)")
+_PARAGLIDE = re.compile(r"(?:npx\s+)?paraglide-js compile\b")
+_PROJECT_FLAG = re.compile(r"\s--project(?:=|\s+)([\w@./-]+)")
+_CONFIG_OUTDIR = re.compile(r"^\s*outdir\s*:\s*['\"]([\w@./-]+)['\"]", re.MULTILINE)
 _BAD_CHARS = re.compile(r"[&|;<>`$()\n\"'\\]|^[A-Za-z_]\w*=")
 _LIFECYCLE = ("preinstall", "install", "postinstall", "prepare", "predev", "prestart", "prebuild")
 _PM_OK = ("npm", "yarn", "pnpm")
@@ -42,15 +48,26 @@ def _scripts(pkg_dir: Path) -> dict:
     return s if isinstance(s, dict) else {}
 
 
-def _codegen_candidates(scripts: dict) -> list[tuple[str, str]]:
+def _paraglide_outdir(pkg_dir: Path, body: str) -> list[str]:
+    """Fix #858: `paraglide-js compile` betiginin yapilandirmadaki cikti dizini ([] = yazmiyor)."""
+    project = _PROJECT_FLAG.search(body)
+    folder = pkg_dir / (project[1] if project else "project.inlang")
+    texts = (_read(folder / f"paraglide.config.{ext}") for ext in ("ts", "js", "mjs"))
+    return next((found for found in map(_CONFIG_OUTDIR.findall, texts) if found), [])
+
+
+def _codegen_candidates(scripts: dict, pkg_dir: Path) -> list[tuple[str, str]]:
     """[(betik adi, goreli cikti dizini)] -- adi uyan, tek basit komut ve acik cikti dizini olan betikler."""
     out = []
     for name, body in scripts.items():
-        if not isinstance(name, str) or not isinstance(body, str) or not _NAME.match(name):
+        if not isinstance(name, str) or not isinstance(body, str):
+            continue
+        paraglide = bool(_PARAGLIDE.match(body.strip()))
+        if not paraglide and not _NAME.match(name):
             continue
         if _BAD_CHARS.search(body.strip()):
             continue
-        flags = _OUT_FLAG.findall(body)
+        flags = _OUT_FLAG.findall(body) or (_paraglide_outdir(pkg_dir, body) if paraglide else [])
         if len(flags) != 1:
             continue
         rel = flags[0]
@@ -106,7 +123,7 @@ def with_codegen_script(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> Opti
         return run_cmd
     pkg_dir = pkg_path.parent
     scripts = _scripts(pkg_dir)
-    cands = _codegen_candidates(scripts)
+    cands = _codegen_candidates(scripts, pkg_dir)
     if len(cands) != 1:
         return run_cmd
     name, rel = cands[0]
