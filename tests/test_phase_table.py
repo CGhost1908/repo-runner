@@ -462,3 +462,9 @@ def test_madde_10cf_rules_include_842_from_00cd360():
     rules = {r[0]: (r[1], r[2]) for r in phase_table.RULES}
     assert rules["#842"] == ("00cd360", ["rajadilipkolli/spring-boot-microservices-series-v2"])
     assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_madde_10cg_rules_include_843_from_4da253c():
+    rules = {r[0]: (r[1], r[2]) for r in phase_table.RULES}
+    assert rules["#843"] == ("4da253c", ["simonneutert/sinatras-skeleton"])
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)

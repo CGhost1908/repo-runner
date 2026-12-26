@@ -672,6 +672,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#841", "652ae05", ["geoserver/geoserver-cloud"]),    # onizleme ozelligiyle derlenen Java projesi calisirken JAVA_TOOL_OPTIONS=--enable-preview alir
     # Madde 10cf: #842 (yonetici, 00cd360) commit govdesinden
     ("#842", "00cd360", ["rajadilipkolli/spring-boot-microservices-series-v2"]),    # Maven derlemesi failsafe tumlestirme testlerini de atlar (-DskipITs)
+    # Madde 10cg: #843 (yonetici, 4da253c) commit govdesinden
+    ("#843", "4da253c", ["simonneutert/sinatras-skeleton"]),    # ornek sir sablonun istedigi uzunluktan kisaysa rastgele uretilir (rack-session >=64)
 ]
 
 
