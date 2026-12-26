@@ -710,6 +710,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10co: RULES disi kalmis #857 (yonetici) ve kalan-32 ofis satirindan #872 (olcum bekliyor)
     ("#857", "e048d28", ["besidka/besidka"]),    # Node yigin sinirinda (Reached heap limit, cikis 134) dusen komut 1,5 kat sinirla bir kez yeniden denenir
     ("#872", "608115c", ["ugochukwudev/Node-API-LOGS"]),    # start = `node <main>` ve main kaynagi (goreli iceri aktardiklariyla) sunucu acmiyorsa paket kitaplik (kapsam disi)
+    # Madde 10cp: kalan-32 ofis satiri aozorasearch (olcum bekliyor)
+    ("#873", "62aa2dd", ["myokoym/aozorasearch"]),    # Gemfile.lock'ta yerel uzantili gem (rroonga) varsa konteynere libgroonga-dev kurulur (groonga >= 12.0.2 bulunamadi, cbbe641.log:190-194)
 ]
 
 
