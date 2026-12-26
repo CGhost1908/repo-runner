@@ -1360,6 +1360,16 @@ async def _try_spawn_shim_retry(run_id: str, request: RunRequest, target_dir: Pa
         "aynı komut yerelde yönlendirmeyle yeniden deneniyor; kurulum tekrarlanmıyor.")
 
 
+async def _try_drive_confirm_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                   stack_info, log) -> bool:
+    """Fix #849: Google Drive'in buyuk dosya onay sayfasinda dusen indirme (drive_confirm_retry)."""
+    from backend.services import drive_confirm_retry
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, drive_confirm_retry,
+        "[RETRY] Google Drive büyük dosya için onay sayfası gösterdi ve indirme düştü (Fix #849, tek seferlik): aynı dosya "
+        "onaylı adresten indiriliyor. Drive bu boyutta virüs taraması yapmaz.")
+
+
 async def _try_private_file_mode_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                        stack_info, log) -> bool:
     """Fix #818: uygulama gizli dosyasinin baskalarina kapali olmasini istiyor (private_file_mode_retry)."""
@@ -1407,6 +1417,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_gradle_memory_retry,  # Fix #813
         _try_private_file_mode_retry,  # Fix #818
         _try_documented_certs_retry,  # Fix #844
+        _try_drive_confirm_retry,  # Fix #849
         _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
     )
     for attempt in attempts:

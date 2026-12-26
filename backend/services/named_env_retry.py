@@ -15,6 +15,7 @@ bulundukca #524'e sira gelmiyor, her yayin kosulu ayri tur harcayip MAX_ROUNDS b
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Optional
@@ -233,4 +234,7 @@ def apply(cmd: list[str], extra_env: dict[str, str], retry_env: dict[str, str]) 
         given = {t.split("=", 1)[0] for i, t in enumerate(cmd) if i and cmd[i - 1] == "-e"}
         flags = [a for k, v in retry_env.items() if k not in given for a in ("-e", f"{k}={v}")]
         return [*cmd[:2], *flags, *cmd[2:]], extra_env
+    if "PYTHONPATH" in retry_env and extra_env.get("PYTHONPATH"):  # Fix #849: yol listesi; servisin kendi yollari da kalir
+        paths = f"{retry_env['PYTHONPATH']}{os.pathsep}{extra_env['PYTHONPATH']}".split(os.pathsep)
+        extra_env = {**extra_env, "PYTHONPATH": os.pathsep.join(dict.fromkeys(paths))}
     return cmd, {**retry_env, **{k: v for k, v in extra_env.items() if v or k not in retry_env}}  # kullanicinin degeri kalir
