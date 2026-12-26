@@ -683,6 +683,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#847", "8187493", ["euanwm/OpenWeightlifting"]),    # kaynak birimi Go ve alt klasordeki servisler icin de (go:embed binlerce CSV, bagli klasorde bellek hatasi)
     # Madde 10ch: #848 (yonetici, 64b28f2) commit govdesinden
     ("#848", "64b28f2", ["euanwm/OpenWeightlifting"]),    # kok klasorden servise kopyalanan veri birimde yeniden uretilir (22.301 CSV)
+    # Madde 10ci: #860 ve #862 (ofis, kalan-32.md); #861 icin kural yazilmadi (#613 hatayi zaten kapsiyor)
+    ("#860", "16fcbb8", ["shipkeepdev/shipkeep"]),    # engines hem alt hem ust sinir yazarsa ve yerel major disindaysa, araligi karsilayan en yuksek major (e056811: tek tarafli `<20` degil, pencere sart)
+    ("#862", "f125190", ["openwaka/openwaka"]),    # hata satirinin adlandirdigi `Run <arac> build` bir kez kosulur, sonra yalniz baslatma yeniden denenir
 ]
 
 
