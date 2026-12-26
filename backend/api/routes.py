@@ -1373,6 +1373,16 @@ async def _try_spawn_shim_retry(run_id: str, request: RunRequest, target_dir: Pa
         "aynı komut yerelde yönlendirmeyle yeniden deneniyor; kurulum tekrarlanmıyor.")
 
 
+async def _try_foreground_flag_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                     stack_info, log) -> bool:
+    """Fix #855: systemd disinda `--foreground` isteyen sunucu (foreground_flag_retry)."""
+    from backend.services import foreground_flag_retry
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, foreground_flag_retry,
+        "[RETRY] Uygulama systemd olmadan açılmak için `--foreground` istiyor (Fix #855, tek seferlik): aynı komut bu "
+        "seçenekle yeniden deneniyor.")
+
+
 async def _try_drive_confirm_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                    stack_info, log) -> bool:
     """Fix #849: Google Drive'in buyuk dosya onay sayfasinda dusen indirme (drive_confirm_retry)."""
@@ -1432,6 +1442,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_private_file_mode_retry,  # Fix #818
         _try_documented_certs_retry,  # Fix #844
         _try_drive_confirm_retry,  # Fix #849
+        _try_foreground_flag_retry,  # Fix #855
         _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
     )
     for attempt in attempts:
