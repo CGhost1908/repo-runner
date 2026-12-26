@@ -690,6 +690,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#827", "40b11cf", ["capell-app/capell"]),    # testbench.yaml `migrations:` bildirir ama build sqlite/goc kurmaz: sunucudan once create-sqlite-db + migrate --force (SchemaProbeFailedException)
     ("#863", "9b4ecb8", ["plotwist-app/plotwist"]),    # uygulamanin createEnv semasi: min(N) kendi sirri rastgele, zorunlu *_API_URL calisma alanindaki kendi arka ucun PORT'undan
     ("#864", "9265f66", ["shipkeepdev/shipkeep"]),    # kapsayicida `docker compose up` adimi, port yan servisimizde varsa bos gecilir (docker kapsayicida yok)
+    # Madde 10ck: #852 (WolfStack, b3a5fce) commit govdesinden
+    ("#852", "b3a5fce", ["intelligentwolf/WolfStack"]),    # rustc bellekten oldurulunce tek isle surdurme kurali `Caused by` satirindaki SIGKILL imzasini da tanir
 ]
 
 
