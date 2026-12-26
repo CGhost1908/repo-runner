@@ -71,6 +71,10 @@ BASE_REQUEST_TIMEOUT_S = 0.5
 SLOW_REQUEST_TIMEOUT_STEPS = (2.0, 8.0, 30.0, 120.0, 300.0)
 PATIENT_CONNECT_S = 3.0  # Fix #683: Windows'ta kapali yerel porta baglanti ~2 sn'de reddedilir
 PATIENT_RETRY_S = 5.0
+# Fix #837 (OregonDigital/OD2 ce89317): sabirli istek yanit beklerken ayni sayfaya yeni istekler yigiliyordu; gelistirme kipindeki
+# Rails es zamanli ilk isteklerde `could not obtain a connection from the pool` ve sinif yukleme hatasi verdi. Sabirli istek en cok
+# bu kadar yalniz birakilir; sonra oteki denetimler surer (ilk istegi hic bitmeyen uygulama kacirilmaz).
+PATIENT_ALONE_S = 120.0
 
 # Fix #172: yalniz https sunan gelistirme sunuculari (vite `server.https`, `Local: https://localhost:8301/`) http
 # sagligina yanit vermez; uygulamanin KENDI log satirinda bildirdigi yerel https adresi bu kume ile saglik
@@ -116,6 +120,7 @@ class ProcessRunner:
         self._envs: dict[str, dict[str, str]] = {}  # Fix #359: run key -> surecin son ortami (yerinde migrate icin)
         self._streamlit_keys: set[str] = set()  # Fix #467: betigi ayrica dogrulanacak kosular
         self._https_ports: dict[str, set[int]] = {}  # Fix #172: run key -> uygulamanin log'da bildirdigi yerel https portlari
+        self._patient_since: dict[str, float] = {}  # Fix #837: run key -> yanit bekleyen sabirli istegin baslangici
         self._last_statuses: dict[str, int] = {}  # Fix #683: run key -> portun son HTTP yanit kodu
         self._server_errors: dict[str, int] = {}  # Fix #131: run key -> sunucunun israrla dondurdugu HTTP 5xx
         self._app_containers: dict[str, Optional[str]] = {}  # Fix #682: run key -> uygulama kapsayicisinin adi
@@ -664,6 +669,9 @@ class ProcessRunner:
                 if run_id and run_id in self._processes:
                     if self._processes[run_id].poll() is not None:
                         return False
+                if run_id and self._patient_request_running(run_id, loop.time()):  # Fix #837
+                    await asyncio.sleep(0.25)
+                    continue
                 for url in urls:
                     try:
                         res = await client.get(url, timeout=self._request_timeout(slow_steps, timeout_seconds, loop.time() - start_time))
@@ -717,15 +725,22 @@ class ProcessRunner:
             self._server_errors[run_id] = 500
         return False
 
+    def _patient_request_running(self, run_id: str, now: float) -> bool:
+        since = self._patient_since.get(run_id)
+        return since is not None and now - since < PATIENT_ALONE_S
+
     async def wait_answer(self, port: int, run_id: str) -> bool:
         """Fix #683: tek istek, okuma suresi sinirsiz (cagiran iptal eder). Kabul olcutu check_health ile ayni: 2xx-4xx."""
         async with httpx.AsyncClient() as client:
             while True:
                 for url in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+                    self._patient_since[run_id] = asyncio.get_running_loop().time()
                     try:
                         res = await client.get(url, timeout=httpx.Timeout(None, connect=PATIENT_CONNECT_S))
                     except httpx.HTTPError:
                         continue
+                    finally:
+                        self._patient_since.pop(run_id, None)
                     if 200 <= res.status_code < 500:
                         return True
                     self._last_statuses[run_id] = res.status_code

@@ -2529,7 +2529,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             if proc.poll() is None and await _retry_while_alive(
                     run_id, request, target_dir, svc_work_dir, stack_info, log):
                 return
-            log(f"[INFO] Process spawned (PID active). Awaiting port response: http://localhost:{request.port}")
+            log(f"{late_health.SPAWNED_MARKER}: http://localhost:{request.port}")
 
             async def _late_watch() -> None:
                 # Fix #138: port acilinca basari, surec olunce/izleyici cokunce basarisizlik arka planda kaydedilir
