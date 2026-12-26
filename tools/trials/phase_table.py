@@ -655,6 +655,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#836", "2667a2c", ["OregonDigital/OD2", "baotoq/micro-commerce", "capell-app/capell", "intelligentwolf/WolfStack",
                          "geoserver/geoserver-cloud"]),  # dongu urunun verdigi ek bekleme sozunu (en cok N sn daha) tutar
     ("#837", "2667a2c", ["OregonDigital/OD2"]),            # sabirli istek beklerken yeni saglik istegi yigilmaz (Rails baglanti havuzu doldu)
+    # Madde 10cb: #838 (yonetici, d6b739b) commit govdesinin "Neden" satirindan
+    ("#838", "d6b739b", ["OregonDigital/OD2"]),            # ilk sayfasini hazirlayan sunucunun baglantisi kabul edilmis tek istegi en cok 600 sn beklenir (OD2 2667a2c)
 ]
 
 
