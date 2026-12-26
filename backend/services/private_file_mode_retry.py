@@ -16,7 +16,6 @@ from typing import Optional
 
 RETRY_KEY = "private_file_mode_retry"
 FILES_ENV = "REPO_RUNNER_PRIVATE_FILES"
-TAIL_LINES = 80
 ACL_TIMEOUT_S = 20
 _SYSTEM_SIDS = frozenset({"S-1-5-18", "S-1-5-32-544"})
 _SIGNATURE = re.compile(r"(?P<path>[^\s'\"`]+)['\"`]? (?:is|must not be|should not be) (?:readable|accessible) by (?:the )?(?:group|others|world)\b", re.I)
@@ -88,9 +87,12 @@ def write_script(folder: Optional[Path] = None) -> Path:
 
 
 def named_files(lines, repo_dir: Path) -> list[Path]:
-    """Iletinin andigi, depo icinde bulunan dosyalar (goreli yol depo kokune gore)."""
+    """Iletinin andigi, depo icinde bulunan dosyalar (goreli yol depo kokune gore).
+
+    Fix #819 (shipkeepdev/shipkeep 6da2257): ileti, Nest'in 280 satirlik yol dokumunden ONCE yazilmisti; son 80 satira bakan
+    tarama onu gormedi, #818 hic calismadi. Butun gunluk taranir (yalniz imza satirlari eslesir; dosya depoda olmali)."""
     root = repo_dir.resolve()
-    found = {(root / m.group("path")).resolve() for x in list(lines or [])[-TAIL_LINES:] if (m := _SIGNATURE.search(str(x)))}
+    found = {(root / m.group("path")).resolve() for x in (lines or []) if (m := _SIGNATURE.search(str(x)))}
     return sorted(p for p in found if p.is_file() and p.is_relative_to(root))
 
 
