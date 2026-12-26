@@ -44,6 +44,20 @@ _PRODUCTION_RULE = re.compile(r"\b(?:for|in) production\b", re.IGNORECASE)
 _LOCAL_MODE = {"production": "development", "prod": "dev"}
 
 
+# Fix #835 (hononeko/miru aea9372): `./gradlew run` uygulama ciktiktan sonra ~20 satirlik kendi ozetini yazar; uygulamanin
+# `AUTH_SESSION_SECRET: must be at least 32 characters` satiri TAIL_LINES penceresinin disinda kaliyordu.
+_GRADLE_EPILOGUE = re.compile(r"^FAILURE: Build (?:failed with an exception|completed with \d+ failures)\.\s*$")
+
+
+def without_epilogue(lines) -> list[str]:
+    """Gradle'in sondaki ozeti atilir; geriye uygulamanin kendi satirlari kalir. Ozet yoksa satirlar aynen doner."""
+    out = [str(x) for x in lines or []]
+    start = next((i for i in range(len(out) - 1, -1, -1) if _GRADLE_EPILOGUE.match(out[i])), None)
+    if start is None:
+        return out
+    return [x for x in out[:start] if x.strip()] or out
+
+
 def named_variables(lines, reserved: bool = False) -> list[str]:
     """Gunluk sonunda sikayet cumlesinin andigi degisken adlari, gorulus sirasiyla (`reserved`: `DB_PORT` gibi adlar da)."""
     out: list[str] = []
@@ -130,6 +144,7 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
     tried = run.get(RETRY_KEY, [])
     if len(tried) >= MAX_ROUNDS:
         return None
+    lines = without_epilogue(lines)  # Fix #835
     fresh = local_secret.replace_rejected(run, list(lines or [])[-TAIL_LINES:], repo_dir, sample_env_files(repo_dir, svc_dir))
     if fresh:  # Fix #621/#794: deger yer tutucu ya da kisa diye reddedildi; #441'in verdigi ayni ad da yeni degere birakilir
         if earlier := run.get(missing_env_retry.ENV_KEY):
