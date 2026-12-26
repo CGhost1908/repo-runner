@@ -1,5 +1,7 @@
 """Fix #230: port acik ama ilk yanit yavassa (php artisan serve: statamic, reviactyl/panel, project-real-estate)
-istek basina zaman asimi sinirli ve basamakli uzatilir; yanit veren/baglanti reddeden projelerde 0.5 sn kalir."""
+istek yanit gelene kadar bekler; baglanti reddeden projelerde baglanti suresi 0.5 sn kalir.
+Fix #840: eski basamakli (0.5/2/8 sn) iptal ve yeniden deneme TEK istege cevrildi (es zamanli ilk istek yok);
+okuma suresi kalan toplam sureyle ve son basamakla (300 sn) sinirli, kabul olcutu ayni. Eslesme: tests/test_health_single_request_fix840.py."""
 import asyncio
 
 import httpx
@@ -11,6 +13,9 @@ from backend.services import process_runner as pr
 class _Resp:
     def __init__(self, code):
         self.status_code = code
+
+
+connects: list = []
 
 
 def _client(behaviour, seen):
@@ -25,9 +30,10 @@ def _client(behaviour, seen):
             return False
 
         async def get(self, url, timeout=0.5):
-            seen.append((url, timeout))
+            seen.append((url, timeout.read))  # Fix #840: httpx.Timeout(read, connect=0.5)
+            connects.append(timeout.connect)
             _Client.n += 1
-            out = behaviour(timeout, _Client.n)
+            out = behaviour(timeout.read, _Client.n)
             if out is None:
                 raise httpx.ConnectError("refused")
             if out == "readtimeout":
@@ -55,11 +61,12 @@ def _run(coro_factory):
 
 def test_slow_first_response_gets_longer_per_request_timeout(fast, monkeypatch):
     seen = []
-    # uygulama ilk yaniti 2 sn'den uzun, sonra 5 sn civari verir: 0.5 ve 2 sn denemeleri ReadTimeout, 8 sn deneme 200
+    connects.clear()
+    # uygulama ilk yaniti 5 sn civari verir: tek istek yaniti bekler (0.5 ve 2 sn'de iptal edilip yeni istek yollanmaz)
     monkeypatch.setattr(pr.httpx, "AsyncClient", _client(lambda t, n: 200 if t >= 8.0 else "readtimeout", seen))
     ok = _run(lambda: pr.ProcessRunner().check_health(8301, timeout_seconds=900))
     assert ok is True
-    assert [t for _, t in seen] == [0.5, 2.0, 8.0]
+    assert len(seen) == 1 and seen[0][1] >= 8.0
 
 
 def test_timeout_is_capped_and_bounded_by_remaining_total(fast, monkeypatch):
@@ -86,17 +93,19 @@ def test_timeout_is_capped_and_bounded_by_remaining_total(fast, monkeypatch):
 
 def test_5xx_still_not_healthy_and_status_rule_unchanged(fast, monkeypatch):
     seen = []
+    connects.clear()
     monkeypatch.setattr(pr.httpx, "AsyncClient", _client(lambda t, n: 502, seen))
     assert _run(lambda: pr.ProcessRunner().check_health(8301, timeout_seconds=1.0)) is False
-    assert {t for _, t in seen} == {0.5}
+    assert set(connects) == {0.5}
 
 
 def test_unaffected_projects_keep_half_second_timeout(fast, monkeypatch):
     seen = []
+    connects.clear()
     # baglanti reddi (uygulama henuz acmadi) sonra 200: istek basina sure hep 0.5, url listesi ayni
     monkeypatch.setattr(pr.httpx, "AsyncClient", _client(lambda t, n: None if n <= 4 else 200, seen))
     assert _run(lambda: pr.ProcessRunner().check_health(8301, timeout_seconds=60)) is True
-    assert {t for _, t in seen} == {0.5}
+    assert set(connects) == {0.5}  # baglanti suresi 0.5 sn kaldi
     assert {u for u, _ in seen} == {"http://127.0.0.1:8301", "http://localhost:8301"}
 
 
@@ -119,6 +128,7 @@ def test_single_threaded_server_with_abandoned_requests_is_reached(monkeypatch, 
             return False
 
         async def get(self, url, timeout=0.5):
+            timeout = timeout.read
             clock["busy_until"] = max(clock["busy_until"], clock["now"]) + per_request  # sira bekler, iptal edilse de islenir
             if clock["busy_until"] - clock["now"] > timeout:
                 clock["now"] += timeout

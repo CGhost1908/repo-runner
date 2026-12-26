@@ -648,6 +648,16 @@ class ProcessRunner:
         step = SLOW_REQUEST_TIMEOUT_STEPS[min(slow_steps, len(SLOW_REQUEST_TIMEOUT_STEPS)) - 1]
         return max(BASE_REQUEST_TIMEOUT_S, min(step, total - elapsed))
 
+    @staticmethod
+    def _single_request_timeout(total: float, elapsed: float) -> httpx.Timeout:
+        """Fix #840 (OregonDigital/OD2 d6b739b): ilk sayfasini hazirlayan sunucuya yanit gelene kadar TEK istek gider.
+        Baglanti 0.5 sn'de kurulamazsa hata sayilir (kapali port hizli anlasilir); baglanti kurulduktan sonra yanit,
+        kalan toplam sure ve en cok son basamak (300 sn) kadar beklenir. Eskiden 0.5/2/8/30 sn'de iptal edilip yeni istek
+        yollaniyordu; iptal edilen istek sunucuda surdugunden gelistirme kipindeki Rails'te 3 es zamanli ilk istek sinif
+        yukleme yarisina (LoadError, 500) girdi. Toplam sure ve kabul olcutu (2xx-4xx) degismedi."""
+        read = min(SLOW_REQUEST_TIMEOUT_STEPS[-1], max(BASE_REQUEST_TIMEOUT_S, total - elapsed))
+        return httpx.Timeout(read, connect=BASE_REQUEST_TIMEOUT_S)
+
     async def check_health(self, port: int, timeout_seconds: float = 5.0, run_id: Optional[str] = None) -> bool:
         urls = [f"http://127.0.0.1:{port}", f"http://localhost:{port}"]
         # Fix #172: uygulama bu portu https olarak bildirdiyse (log satiri) yerel https adresleri de denenir;
@@ -659,7 +669,6 @@ class ProcessRunner:
         await asyncio.sleep(0.4)
 
         first_500: Optional[float] = None  # Fix #131: kesintisiz HTTP 500 serisinin baslangici
-        slow_steps = 0  # Fix #230: kac kez ReadTimeout goruldu (baglanti acik, yanit yok)
         slow_tls_steps = 0  # Fix #641: ayni basamaklar https icin (el sikisma da zaman asimina ugrayabilir)
         last_status: Optional[int] = None
         if run_id:
@@ -676,7 +685,7 @@ class ProcessRunner:
                     continue
                 for url in urls:
                     try:
-                        res = await client.get(url, timeout=self._request_timeout(slow_steps, timeout_seconds, loop.time() - start_time))
+                        res = await client.get(url, timeout=self._single_request_timeout(timeout_seconds, loop.time() - start_time))
                         last_status = res.status_code
                         if 200 <= res.status_code < 500:
                             if run_id and run_id in self._processes:
@@ -692,8 +701,7 @@ class ProcessRunner:
                         else:
                             first_500 = None
                     except httpx.ReadTimeout:
-                        slow_steps = min(slow_steps + 1, len(SLOW_REQUEST_TIMEOUT_STEPS))  # Fix #230
-                        break  # ayni anda ikinci adrese istek yigilmaz (tek is parcacikli sunucu)
+                        break  # Fix #840: istek tavana kadar beklendi; ayni anda ikinci adrese istek yigilmaz
                     except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError):
                         pass
                 # Fix #642: https bildirimi bekleme SIRASINDA da gelebilir (konteynerde goc bitince); her turda yeniden bakilir
