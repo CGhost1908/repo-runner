@@ -712,6 +712,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#872", "608115c", ["ugochukwudev/Node-API-LOGS"]),    # start = `node <main>` ve main kaynagi (goreli iceri aktardiklariyla) sunucu acmiyorsa paket kitaplik (kapsam disi)
     # Madde 10cp: kalan-32 ofis satiri aozorasearch (olcum bekliyor)
     ("#873", "62aa2dd", ["myokoym/aozorasearch"]),    # Gemfile.lock'ta yerel uzantili gem (rroonga) varsa konteynere libgroonga-dev kurulur (groonga >= 12.0.2 bulunamadi, cbbe641.log:190-194)
+    # Madde 10cq: nextmoe-infra (kok betik `bash <dosya>.sh` + docker compose)
+    ("#874", "27bb0ac", ["next-moe/nextmoe-infra"]),    # kapsayicida docker yok: kok betik compose isteyen bash dosyasiysa uye uygulama `pnpm --filter <paket> run <betik>` ile dogrudan acilir (62aa2dd.log:387-394)
 ]
 
 
