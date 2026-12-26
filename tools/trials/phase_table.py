@@ -679,6 +679,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10cg: #845 ve #846 (yonetici) commit govdelerinden
     ("#845", "b1f95c3", ["qarax/qarax"]),    # configuration/base.yaml duzenindeki veritabani yan servis olur
     ("#846", "9b88fc8", ["qarax/qarax"]),    # 'Starting server on 0.0.0.0:P' satiri da uygulamanin portudur
+    # Madde 10ch: #847 (yonetici, 8187493) commit govdesinden
+    ("#847", "8187493", ["euanwm/OpenWeightlifting"]),    # kaynak birimi Go ve alt klasordeki servisler icin de (go:embed binlerce CSV, bagli klasorde bellek hatasi)
 ]
 
 

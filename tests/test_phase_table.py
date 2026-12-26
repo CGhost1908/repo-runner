@@ -481,3 +481,9 @@ def test_madde_10cg_rules_include_845_846_for_qarax():
     assert rules["#845"] == ("b1f95c3", ["qarax/qarax"])
     assert rules["#846"] == ("9b88fc8", ["qarax/qarax"])
     assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+def test_madde_10ch_rules_include_847_for_openweightlifting():
+    rules = {r[0]: (r[1], r[2]) for r in phase_table.RULES}
+    assert rules["#847"] == ("8187493", ["euanwm/OpenWeightlifting"])
+    assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
