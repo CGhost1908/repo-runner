@@ -1087,6 +1087,7 @@ def remap_env(env: dict[str, str], moved: dict[int, int]) -> dict[str, str]:
             out[key] = str(moved[int(text)])
             continue
         new = loop.sub(lambda m: m.group(1) + str(moved.get(int(m.group(2)), m.group(2))), str(val))
+        new = _dotnet_remap_connection(new, moved) or new  # Fix #860
         if new != val:
             out[key] = new
     return out
@@ -1403,6 +1404,10 @@ _NOT_A_HOST = re.compile(r"(?:^|_|PG|DB)(?:USER(?:NAME)?|PASS(?:WORD|WD)?|NAME|D
                          re.IGNORECASE)
 
 
+# Fix #860 (EdiWang/Moonglade 92fbbb4): `Host=database;Port=5432;...` reached the host process unchanged -> `No such host is known`
+_ADO_HOST = re.compile(r"((?:^|;)\s*(?:Host|Server|Data Source|Address|Addr)\s*=\s*(?:tcp:)?)([^;,:=\s]+)(?=\s*(?:[;,:]|$))", re.IGNORECASE)
+
+
 def loopback_value(key: str, value: str, names: set[str]) -> Optional[str]:
     """`value` with the sidecar service name as host turned into 127.0.0.1; None when it names no sidecar host.
 
@@ -1411,6 +1416,8 @@ def loopback_value(key: str, value: str, names: set[str]) -> Optional[str]:
     text = str(value).strip().strip("\"'")
     if text in names:
         return None if _NOT_A_HOST.search(key) else LOOPBACK
+    if (ado := _ADO_HOST.search(text)) and ado.group(2) in names:
+        return f"{text[:ado.start(2)]}{LOOPBACK}{text[ado.end(2):]}"
     m = re.fullmatch(r"([A-Za-z][\w+.-]*://(?:[^@/]*@)?)([^:/?#@]+)(.*)", text)
     return f"{m.group(1)}{LOOPBACK}{m.group(3)}" if m and m.group(2) in names else None
 
