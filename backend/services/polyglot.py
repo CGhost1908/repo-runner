@@ -2186,6 +2186,10 @@ RUBY_GEM_APT_PACKAGES = {
     "ruby-vips": "libvips-dev",          # vips.so.42 (lylo/pagecord, yshmarov/moneygun, lobsters, alchemy_cms ...)
     "ffi-libarchive": "libarchive-dev",  # libarchive.so.13 (manyfold3d/manyfold)
     "libarchive": "libarchive-dev",
+    # Fix #873: rroonga yerel uzantisi groonga >= 12.0.2 ister; pkg-config bulamayinca kaynaktan derlemeye calisir ve
+    # `configuring... failed` ile duser (myokoym/aozorasearch cbbe641.log:190-194). bookworm'da libgroonga-dev 13.0.0 var
+    # (resmi ruby:3.3 imaji bookworm). Yeni yerel uzantili gem icin yalniz bu tabloya satir eklenir.
+    "rroonga": "libgroonga-dev",
     "execjs": "nodejs",                  # 'Could not find a JavaScript runtime' (ElixirTeSS/TeSS, openSUSE/osem)
 }
 _EMBEDDED_JS_GEMS = ("mini_racer", "therubyracer", "duktape", "therubyrhino")
