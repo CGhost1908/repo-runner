@@ -599,7 +599,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#763", "555d809", ["pretalx/pretalx"]),             # Java/.NET/ara npm ciktilari adli birimde (#764 ile ayni commit)
     # Madde 10bq: #798/#799 (8a606a8, 9912bec) 10bp'den sonra indi; repolar commit govdelerinin "Neden" satirindan.
     ("#798", "8a606a8", ["OpenReservation/OpenReservation"]),  # argumansiz CreateSlimBuilder: adres ASPNETCORE_URLS ile, launch profili kapali
-    ("#799", "9912bec", ["mx-space/core"]),               # uygulamanin tanimadigi --host secenegi olmadan bir kez yeniden denenir
+    ("#799", "9912bec", ["mx-space/core"]),               # uygulamanin tanimadigi --host secenegi olmadan bir kez yeniden denenir
     # Madde 10bs: #788/#789 10bq/10br'den sonra indi; repolar commit govdelerinin "Neden" satirindan.
     ("#788", "cbbe641", ["terrakube-io/terrakube"]),      # Maven derlemesi Docker imaji uretmez (build-image-no-fork docker.sock bulamadi)
     ("#789", "a5a1be1", ["kromatv/kroma"]),               # kok durumu tarayici basligiyla sorulur (yalniz root_status olcumu, basari karari degil)
@@ -651,6 +651,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#834", "ce89317", ["davefx/clipboardwire"]),         # kendi TLS sertifikasini ureten (yalniz TLS konusan) sunucuya https de sorulur
     # Madde 10bz: #835 (yonetici, cd91b17) commit govdesinin "Neden" satirindan
     ("#835", "cd91b17", ["hononeko/miru"]),                # Gradle kapanis ozeti eksik ayar satirini gizlemez; son 25 satirin disindaki AUTH_SESSION_SECRET sikayeti okunur
+    # Madde 10ca: #836/#837 (yonetici, 2667a2c) commit govdesinin "Neden" ve "Ayni sinirda kesilmis son kayitlar" satirlarindan
+    ("#836", "2667a2c", ["OregonDigital/OD2", "baotoq/micro-commerce", "capell-app/capell", "intelligentwolf/WolfStack",
+                         "geoserver/geoserver-cloud"]),  # dongu urunun verdigi ek bekleme sozunu (en cok N sn daha) tutar
+    ("#837", "2667a2c", ["OregonDigital/OD2"]),            # sabirli istek beklerken yeni saglik istegi yigilmaz (Rails baglanti havuzu doldu)
 ]
 
 
