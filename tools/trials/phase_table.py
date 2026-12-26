@@ -659,6 +659,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#838", "d6b739b", ["OregonDigital/OD2"]),            # ilk sayfasini hazirlayan sunucunun baglantisi kabul edilmis tek istegi en cok 600 sn beklenir (OD2 2667a2c)
     # Madde 10cb: #839 (yonetici, 341e0af) commit govdesinin "Neden" satirindan
     ("#839", "341e0af", ["capell-app/capell"]),            # HTTP 5xx sayfasinin soyledigi neden gunluge yazilir (karar degismez)
+    # Madde 10cc: #825/#826 (bu is, add31a1 ve aa918bb) commit govdelerinin "Why" satirlarindan
+    ("#825", "add31a1", ["OregonDigital/OD2"]),            # istenen konteyner portunu dinleyen uygulama ve yan uc (metrics) satiri listens_elsewhere sayilmaz (yalniz etiket)
+    ("#826", "aa918bb", ["baotoq/micro-commerce"]),        # uyarilari hata sayan .NET deposunda NU1901-NU1904 konteynerde yeniden uyari olur (denetim acik)
 ]
 
 
