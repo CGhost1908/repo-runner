@@ -1396,7 +1396,8 @@ class EnvManager:
         install_command: str,
         log_cb: Optional[Callable[[str], None]],
         run_id: str,
-        seen: Callable[[str], None] = lambda _line: None
+        seen: Callable[[str], None] = lambda _line: None,
+        pinned_too: bool = False
     ) -> bool:
         """Unpinned requirements resolve to versions published before the repo's last commit,
         so code written against an older API (e.g. starlette<1.0) keeps working."""
@@ -1404,15 +1405,16 @@ class EnvManager:
         if not req_match or not shutil.which("uv"):
             return False
         req_file = repo_dir / req_match.group(1)
-        if not self.has_unpinned_requirements(req_file):
+        if not req_file.is_file() or not (pinned_too or self.has_unpinned_requirements(req_file)):
             return False
         date = self.repo_commit_date(repo_dir)
         if not date or (time.time() - time.mktime(time.strptime(date, "%Y-%m-%d"))) < TEMPORAL_MIN_AGE_DAYS * 86400:
             return False
         cutoff = f"{date}T23:59:59Z"
         if log_cb:
-            log_cb(f"[ENV] Unpinned requirements: resolving versions as of last commit ({date})")
-        cmd = ["uv", "pip", "install", "--python", str(python_bin), *requested_args(install_command), "--exclude-newer", cutoff]
+            log_cb(f"[ENV] {'Transitive packages' if pinned_too else 'Unpinned requirements'}: resolving versions as of last commit ({date})")
+        cmd = ["uv", "pip", "install", "--python", str(python_bin), *requested_args(install_command), "--exclude-newer", cutoff,
+               *(["--upgrade"] if pinned_too else [])]  # Fix #877: kurulu yeni surumler korunmasin
 
         def tee(line: str) -> None:
             seen(line)

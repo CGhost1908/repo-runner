@@ -1403,6 +1403,20 @@ async def _try_drive_confirm_retry(run_id: str, request: RunRequest, target_dir:
         "onaylı adresten indiriliyor. Drive bu boyutta virüs taraması yapmaz.")
 
 
+async def _try_dated_packages_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                    stack_info, log) -> bool:
+    """Fix #877: kurulu paketin icinde surum uyumsuzlugu (dated_packages_retry)."""
+    from functools import partial
+    from types import SimpleNamespace
+    from backend.services import dated_packages_retry as rule
+    reinstall = rule.reinstaller(env_manager, svc_work_dir, stack_info.install_command, log, run_id)
+    planner = SimpleNamespace(RETRY_KEY=rule.RETRY_KEY, plan_retry=partial(rule.plan_retry, reinstall=reinstall))
+    return await _rerun_same_command(
+        run_id, request, target_dir, svc_work_dir, stack_info, log, planner,
+        "[RETRY] Uygulama kurulu bir paketin içinde sürüm uyumsuzluğuyla düştü (Fix #877, tek seferlik): paketler deponun son "
+        "commit tarihindeki sürümlere çekildi; aynı komut yeniden deneniyor.")
+
+
 async def _try_private_file_mode_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                        stack_info, log) -> bool:
     """Fix #818: uygulama gizli dosyasinin baskalarina kapali olmasini istiyor (private_file_mode_retry)."""
@@ -1454,6 +1468,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_drive_confirm_retry,  # Fix #849
         _try_foreground_flag_retry,  # Fix #855
         _try_node_heap_retry,  # Fix #857
+        _try_dated_packages_retry,  # Fix #877
         _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
     )
     for attempt in attempts:
