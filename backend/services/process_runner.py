@@ -80,6 +80,16 @@ _LOCAL_HOSTS = frozenset(("127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0", "
 _HTTPS_LOG_RE = re.compile(r"https://(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|\[::\]):(\d{2,5})\b", re.IGNORECASE)
 
 
+# Fix #834 (davefx/clipboardwire aea9372): `listening addr=0.0.0.0:8484` + `generated self-signed TLS cert for the hub`; adres
+# `https://` ile yazilmadigindan yalniz http soruluyor, TLS sunucusu yanit vermiyordu. Olcut gevsemez: https yalniz EK olarak sorulur.
+_TLS_CERT_RE = re.compile(r"\b(?:generat|creat|load|us)(?:ed|ing)\b.{0,40}\b(?:self[- ]signed|tls|ssl)\b.{0,20}\bcert", re.IGNORECASE)
+
+
+def serves_own_certificate(line: str) -> bool:
+    """Sunucu kendi TLS sertifikasini urettigini/yukledigini bildiriyor mu?"""
+    return bool(_TLS_CERT_RE.search(_ANSI_RE.sub("", line or "")))
+
+
 def https_ports_from_log_line(line: str) -> set[int]:
     """Log satirindaki yerel `https://host:PORT` adreslerinin portlari (uzak ana makineler yok sayilir)."""
     text = _ANSI_RE.sub("", line or "")
@@ -538,9 +548,10 @@ class ProcessRunner:
                     if forwarder is not None:
                         forwarder.feed(line)
                     found = https_ports_from_log_line(line)
-                    if found and not host_of:  # Fix #640: yan servisli kosuda yayim pod'dadir; docker'a yalniz https gorulunce sorulur
+                    own_tls = serves_own_certificate(line)
+                    if (found or own_tls) and not host_of:  # Fix #640: yan servisli kosuda yayim pod'dadir; docker'a yalniz https gorulunce sorulur
                         host_of.update(sidecars.joined_pod_ports(actual_cmd))
-                    found = found | {host_of[p] for p in found if p in host_of}
+                    found = found | {host_of[p] for p in found if p in host_of} | (set(host_of.values()) if own_tls else set())
                     if found:
                         self._https_ports.setdefault(run_id, set()).update(found)
                     log_cb(line.rstrip())

@@ -25,6 +25,10 @@ _WEB_ADDR = re.compile(r"(?:(?<=Network: )|(?=\S+//(?:0\.0\.0\.0|\[::\])))(https
 # Fix #610 (MQEnergy/go-skeleton: port `--port` bayragindan, varsayilan 9527): Go Fiber acilis kutusu adresi 127.0.0.1 yazar,
 # gercek bagi alt satirda bildirir: `(bound on host 0.0.0.0 and port 7000)`.
 _FIBER_BOUND = re.compile(r"\(bound on host (?:0\.0\.0\.0|\[?::\]?) and port (\d{2,5})\)")
+# Fix #833 (OregonDigital/OD2 aea9372): `Starting Yabeda Prometheus metrics exporter on http://0.0.0.0:9396/metrics` uygulama degil
+# olcum ucudur; port oraya cevrilince olcum sunucusunun 404'u "basari" sayilmisti.
+_METRICS = re.compile(r"/metrics\b|\b(?:metrics|prometheus|exporter)\b", re.IGNORECASE)
+_LISTENING = re.compile(r"\blistening on (?:tcp|http|https)://(?:0\.0\.0\.0|\[::\]):(\d{2,5})\b", re.IGNORECASE)
 _PUBLISH = re.compile(r"(?<!\S)-p\s+(\d{2,5}):(\d{2,5})(?=\s|$)")
 _PORT_ENV = re.compile(r"(?<!\S)-e\s+PORT=(\d{2,5})(?=\s|$)")
 
@@ -33,6 +37,8 @@ def web_ports_from_log(lines) -> dict[int, str]:
     """Gunlukte `http(s)://0.0.0.0:P` olarak bildirilen port -> sema (https tercih edilir)."""
     out: dict[int, str] = {}
     for line in lines or ():
+        if _METRICS.search(str(line)):
+            continue
         for m in _WEB_ADDR.finditer(_ANSI.sub("", str(line))):
             port = int(m.group(2))
             if 1 <= port <= 65535:
@@ -51,6 +57,8 @@ def plan_retry(run: dict, lines, svc: dict) -> Optional[tuple[dict, int]]:
     if len(pubs) != 1 or len(envs) != 1 or pubs[0][1] != envs[0]:
         return None
     host, cont = pubs[0]
+    if any(m.group(1) == cont for line in lines or () for m in _LISTENING.finditer(_ANSI.sub("", str(line)))):
+        return None  # Fix #833: uygulama istenen portu zaten dinliyor (Puma); oteki adres yan uctur
     ports = {p for p in web_ports_from_log(lines) if p != int(cont)}
     if len(ports) != 1:
         return None
