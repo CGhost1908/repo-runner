@@ -6,6 +6,8 @@ ayni durumu yalniz `.env` icin cozuyordu.
 Kural (hepsi birden): compose yok; ayar dosyasi gelistirme (dev/local/development) ya da eksiz ayar dosyasi; o turdeki TUM
 adresler loopback ve standart portta; bolum kapali (`enabled: false`) degil; bagimlilik dosyasi o istemciyi iceriyor. Kullanici,
 parola ve veritabani dosyadaki degerlerdir, uydurulmaz. `database/<veritabani adi>.sql` dokumu varsa bos sunucuya yuklenir.
+Fix #845 (qarax/qarax ae57e69): `configuration/base.yaml` duzeni; `database:` bolumu tur yazmaz, turu standart portu
+(5432/3306) soyler, ad `database_name` anahtarindadir. Gunluk: `Failed to run migrations: ... Connection refused`.
 """
 import json
 import re
@@ -16,8 +18,8 @@ from urllib.parse import unquote
 
 import yaml
 
-_DIRS = ("", "config", "configs", "conf", "etc")
-_STEMS = ("config", "app", "application", "settings", "default")
+_DIRS = ("", "config", "configs", "conf", "etc", "configuration")
+_STEMS = ("config", "app", "application", "settings", "default", "base")
 _ROLES = (".dev", ".local", ".development", "-dev", "-local", "")  # tercih sirasi; prod/test dosyasi okunmaz
 _EXTS = (".yaml", ".yml", ".toml", ".json")
 _MANIFESTS = ("go.mod", "package.json", "requirements.txt", "pyproject.toml", "Cargo.toml", "composer.json", "Gemfile")
@@ -95,12 +97,14 @@ def _from_section(section: str, node: dict) -> Optional[dict]:
     low = {str(k).lower().replace("-", "").replace("_", ""): v for k, v in node.items() if not isinstance(v, (dict, list))}
     label = str(low.get("driver") or low.get("type") or low.get("dialect") or section).lower()
     kind = next((k for k, rx in _CLIENT.items() if rx.search(label)), None)
+    if kind is None and section in ("database", "db"):  # Fix #845
+        kind = next((k for k in ("postgres", "mysql") if str(low.get("port")) == str(_PORT[k])), None)
     host = str(low.get("host") or low.get("addr") or low.get("address") or "").strip()
     if kind is None or not host or "://" in host or "(" in host:
         return None
     host, _, tail = host.partition(":") if host.count(":") == 1 else (host, "", "")
     return {"kind": kind, "host": host, "port": tail or low.get("port"), "user": low.get("username") or low.get("user"),
-            "pw": low.get("password") or low.get("pass"), "db": low.get("dbname") or low.get("database") or low.get("name")}
+            "pw": low.get("password") or low.get("pass"), "db": low.get("dbname") or low.get("database") or low.get("databasename") or low.get("name")}
 
 
 def declared(data: dict) -> dict[str, dict]:
@@ -150,6 +154,9 @@ def services(repo_dir: Path, existing: list[dict]) -> list[dict]:
     if data is None:
         return []
     manifest = "\n".join((repo_dir / n).read_text(encoding="utf-8", errors="ignore") for n in _MANIFESTS if (repo_dir / n).is_file())
+    if "[workspace]" in manifest:  # Fix #845: Cargo calisma alaninda istemci uye pakette yazar
+        members = sorted([*repo_dir.glob("*/Cargo.toml"), *repo_dir.glob("crates/*/Cargo.toml")])[:40]
+        manifest += "\n".join(f.read_text(encoding="utf-8", errors="ignore") for f in members)
     out = []
     for kind, login in declared(data).items():
         same = ("mysql", "mariadb") if kind == "mysql" else (kind,)
