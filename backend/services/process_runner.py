@@ -74,7 +74,7 @@ PATIENT_RETRY_S = 5.0
 # Fix #837 (OregonDigital/OD2 ce89317): sabirli istek yanit beklerken ayni sayfaya yeni istekler yigiliyordu; gelistirme kipindeki
 # Rails es zamanli ilk isteklerde `could not obtain a connection from the pool` ve sinif yukleme hatasi verdi. Sabirli istek en cok
 # bu kadar yalniz birakilir; sonra oteki denetimler surer (ilk istegi hic bitmeyen uygulama kacirilmaz).
-PATIENT_ALONE_S = 120.0
+PATIENT_ALONE_S = 300.0
 
 # Fix #172: yalniz https sunan gelistirme sunuculari (vite `server.https`, `Local: https://localhost:8301/`) http
 # sagligina yanit vermez; uygulamanin KENDI log satirinda bildirdigi yerel https adresi bu kume ile saglik
@@ -728,6 +728,11 @@ class ProcessRunner:
     def _patient_request_running(self, run_id: str, now: float) -> bool:
         since = self._patient_since.get(run_id)
         return since is not None and now - since < PATIENT_ALONE_S
+
+    def preparing_page(self, run_id: str, limit_s: float) -> bool:
+        """Fix #838: sunucu sabirli istegin baglantisini kabul etti, yaniti henuz hazirliyor (en cok `limit_s`)."""
+        since = self._patient_since.get(run_id)
+        return since is not None and PATIENT_CONNECT_S < asyncio.get_running_loop().time() - since < limit_s
 
     async def wait_answer(self, port: int, run_id: str) -> bool:
         """Fix #683: tek istek, okuma suresi sinirsiz (cagiran iptal eder). Kabul olcutu check_health ile ayni: 2xx-4xx."""

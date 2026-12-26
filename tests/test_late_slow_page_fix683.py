@@ -48,8 +48,8 @@ def _watch(delay, status=200, budget=6.0, proc=ALIVE):
 
 
 def test_page_slower_than_the_window_is_accepted():
-    out, _, healthy, cut, _ = _watch(delay=2.5)
-    assert cut, "pencere istegi keser (hatanin kaniti)"
+    # Fix #837'den beri sabirli istek beklerken pencere istegi gonderilmez; kesilen istek artik kosul degil
+    out, _, healthy, _, _ = _watch(delay=2.5)
     assert out == "healthy" and healthy == [1]
 
 

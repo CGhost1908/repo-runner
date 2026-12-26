@@ -14,6 +14,9 @@ from backend.services.early_verdict import crashed_reloader, workers_keep_dying
 
 LATE_HEALTH_S = 300.0  # ilk kontrolden sonra ek izleme suresi
 CHECK_WINDOW_S = 10.0
+# Fix #838 (OregonDigital/OD2 2667a2c): sunucu sure dolmadan 160 sn once acildi, istegi kabul edip ilk sayfayi hazirliyordu (Rails
+# gelistirme kipi varliklari ilk istekte derler). Baglanti kabul edilmis tek istek en cok bu kadar beklenir; sure ondan once bitmez.
+FIRST_PAGE_S = 600.0
 EXIT0_PORT_GRACE_S = 60.0  # 0 ile cikan baslatici (start /b, -d) icin portun acilmasini bekleme suresi
 CRASH_WAITING = re.compile(
     r"app crashed - waiting for file changes|Application startup failed\. Exiting\."
@@ -78,7 +81,10 @@ def answer_hooks(runner, run_id: str) -> dict:
     """`watch` icin Fix #683 argumanlari; calistirici desteklemiyorsa bos (davranis ayni)."""
     if not hasattr(runner, "wait_answer"):
         return {}
-    return {"answer": lambda port: runner.wait_answer(port, run_id), "last_status": lambda: runner.last_status(run_id)}
+    hooks = {"answer": lambda port: runner.wait_answer(port, run_id), "last_status": lambda: runner.last_status(run_id)}
+    if hasattr(runner, "preparing_page"):
+        hooks["preparing"] = lambda: runner.preparing_page(run_id, FIRST_PAGE_S)
+    return hooks
 
 
 async def watch(
@@ -99,6 +105,7 @@ async def watch(
     answer: Optional[Callable[[int], Awaitable[bool]]] = None,
     last_status: Optional[Callable[[], Optional[int]]] = None,
     on_server_error: Optional[Callable[[], Awaitable[bool]]] = None,
+    preparing: Optional[Callable[[], bool]] = None,
 ) -> str:
     """Sonuc: 'healthy' | 'crashed' | 'exited' | 'exited0' | 'timeout' | 'stopped'.
 
@@ -117,7 +124,7 @@ async def watch(
     patient = asyncio.create_task(answer(port)) if answer is not None else None
     try:
         return await _watch(run, run_id, proc, port, check_health, log, on_healthy, on_failed, budget_s, window_s, clock,
-                            discover, on_port, serves_page, patient, last_status, on_server_error)
+                            discover, on_port, serves_page, patient, last_status, on_server_error, preparing)
     finally:
         if patient is not None:
             patient.cancel()
@@ -125,7 +132,7 @@ async def watch(
 
 async def _watch(run, run_id, proc, port, check_health, log, on_healthy, on_failed, budget_s, window_s, clock, discover,
                  on_port, serves_page, patient: Optional[asyncio.Task], last_status,
-                 on_server_error=None) -> str:
+                 on_server_error=None, preparing: Optional[Callable[[], bool]] = None) -> str:
     clock = clock or asyncio.get_running_loop().time
     started = clock()
     deadline = started + budget_s
@@ -158,7 +165,8 @@ async def _watch(run, run_id, proc, port, check_health, log, on_healthy, on_fail
                       "The server's worker processes keep exiting at start-up.")
             return "crashed"
         progress.observe()
-        if (code is None and deadline - clock() <= build_progress.STEP_S and progress.active()
+        if (code is None and deadline - clock() <= build_progress.STEP_S
+                and (progress.active() or (preparing is not None and preparing()))  # Fix #838
                 and deadline - started + build_progress.STEP_S <= build_progress.BUILD_CAP_S):
             deadline += build_progress.STEP_S
             log(f"{build_progress.EXTEND_MARKER}: {int(clock() - started)} sn geçti, bekleme uzatılıyor (en çok "
