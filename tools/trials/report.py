@@ -23,15 +23,53 @@ from tools.trials.loop import counted_superclass, stage_of  # noqa: E402
 
 DATA = ROOT / "docs" / "trial-runs"
 
+# Fix #876: statik site cercevelerinin TEK listesi (final_framework degerleri). Detector'da statik cikti ureten baska
+# cerceve yok (grep: yalniz static_html); jekyll/hugo Docker ile sunulur ama icerik olarak statik sitedir.
+STATIC_FRAMEWORKS = ("static_html", "jekyll_docker", "hugo_docker")
 
-def load(path: Path) -> list[dict]:
-    recs = []
+# Fix #876: kaydin harness_note metninde bu parcalar varsa kaynak sonradan kapatilmis/silinmistir (kucuk harf, ascii).
+CLOSED_NOTE_MARKERS = ("erisime kapatilmis", "kapatilmis kaynak", "silinmis kaynak", "depo silinmis")
+
+
+def _read_raw(path: Path) -> list[dict]:
+    raw = []
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
             rec = json.loads(line)
         except ValueError:
             continue
         rec["repo"] = rec["repo"].lstrip("\ufeff")  # 2026-12-17 00:16 BOM'lu kuyruk satiri (duzeltildi)
+        raw.append(rec)
+    return raw
+
+
+def _ascii_lower(text: str) -> str:
+    return text.translate(str.maketrans("ıİşŞğĞüÜöÖçÇ", "iisSgGuUoOcC")).lower()
+
+
+def closed_sources(raw: list[dict], recs: Optional[list[dict]] = None) -> list[str]:
+    """Kaynagi kapatilmis/silinmis repolar (Fix #876); yalniz kayittaki alanlara dayanir.
+
+    (1) Reponun SON ham kaydinin harness_note'u kapatilmis/silinmis kaynak diyorsa (load() bu kayitlari gecersiz
+    sayip eler, bu yuzden ham kayit okunur); (2) son gecerli kaydi detect asamasinda clone_failed ise.
+    """
+    names: dict[str, str] = {}
+    last_raw: dict[str, dict] = {}
+    for r in raw:
+        last_raw[r["repo"].lower()] = r
+    for k, r in last_raw.items():
+        note = _ascii_lower(r.get("harness_note") or "")
+        if any(m in note for m in CLOSED_NOTE_MARKERS):
+            names[k] = r["repo"]
+    for k, r in latest(recs if recs is not None else [r for r in raw if not r.get("harness_note")]).items():
+        if r.get("stage") == "detect" and r.get("class") == "clone_failed":
+            names.setdefault(k, r["repo"])
+    return sorted(names.values(), key=str.lower)
+
+
+def load(path: Path) -> list[dict]:
+    recs = []
+    for rec in _read_raw(path):
         if rec.get("harness_note"):  # duzenek kaynakli gecersiz deneme (gunlukte aciklandi); repo yeniden denenir
             continue
         recs.append(rec)
@@ -108,7 +146,29 @@ def timeout_rows(last: dict[str, dict]) -> list[list]:
             for k, v in sorted(by_reason.items(), key=lambda kv: -len(kv[1]))]
 
 
-def render(recs: list[dict]) -> str:
+def split_rows(last: dict[str, dict], human: set, closed: list[str]) -> list[list]:
+    """Fix #876: mevcut oranlara EK satirlar (statik hariç / statik / kapatilmis kaynak). Ayni 'insansiz' tanimi:
+    insan girdisi gereken repolar paydadan cikar. Kapatilmis kaynaklar oranlardan cikarilmaz, yalniz ayrica sayilir."""
+    def part(static: bool) -> tuple[int, int, int]:
+        sel = {k: r for k, r in last.items() if (r.get("final_framework") in STATIC_FRAMEWORKS) == static}
+        tried = sum(1 for k, r in sel.items() if r["verdict"] in ("success", "fail") and k not in human)
+        ok = sum(1 for r in sel.values() if r["verdict"] == "success")
+        return ok, tried, len(sel)
+    ok_n, tried_n, _ = part(False)
+    ok_s, tried_s, repos_s = part(True)
+    return [
+        ["Başarı oranı, insansız, statik siteler hariç (#876)", f"{pct(ok_n, tried_n)} ({ok_n}/{tried_n})"],
+        ["Başarı oranı, insansız, yalnız statik siteler (#876)", f"{pct(ok_s, tried_s)} ({ok_s}/{tried_s})"],
+        ["Statik site repo sayısı (#876)", repos_s],
+        ["Statik çerçeveler (#876)", ", ".join(STATIC_FRAMEWORKS)],
+        ["Kaynağı kapatılmış/silinmiş repo (oranlardan çıkarılmadı, #876)", len(closed)],
+        ["Kaynağı kapatılmış/silinmiş repolar (#876)", ", ".join(closed) or "-"],
+    ]
+
+
+def render(recs: list[dict], closed: Optional[list[str]] = None) -> str:
+    if closed is None:
+        closed = closed_sources(recs, recs)
     last = latest(recs)
     init = first(r for r in recs if r.get("source") == "sample")
     s = summary(recs)
@@ -144,6 +204,7 @@ def render(recs: list[dict]) -> str:
             ["Başarı oranı (son durum, tümü)", s["rate"]],
             ["Başarı oranı (ilk deneme)", f"{pct(init_ok, init_tried)} ({init_ok}/{init_tried})"],
             ["Medyan çalıştırma süresi (sn)", run_times[len(run_times) // 2] if run_times else "-"],
+            *split_rows(last, human, closed),
         ]),
         "## Ekosisteme göre (son durum)",
         table(["Ekosistem", "Repo", "Kapsam dışı", "Belirsiz", "Çalıştırıldı", "Başarılı", "Oran"],
@@ -240,7 +301,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--results", type=Path, default=DATA / "results.jsonl")
     ap.add_argument("--out", type=Path, default=None)
     a = ap.parse_args(argv)
-    text = render(load(a.results))
+    text = render(load(a.results), closed_sources(_read_raw(a.results), load(a.results)))
     if a.out:
         a.out.write_text(text, encoding="utf-8")
     else:
