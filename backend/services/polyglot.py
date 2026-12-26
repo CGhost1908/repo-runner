@@ -1118,6 +1118,15 @@ _PHP_DB_DRIVER_EXT = {"mysql": "pdo_mysql", "mariadb": "pdo_mysql", "pgsql": "pd
 _PHP_DB_CONNECTION = re.compile(r"^\s*DB_CONNECTION\s*=\s*['\"]?([A-Za-z]+)['\"]?\s*(?:#.*)?$", re.MULTILINE)
 
 
+def _php_compose_driver_ext(repo_dir: Path) -> Optional[str]:
+    """Fix #854 (capell-app/capell b3a5fce): surucu yalniz compose'un uygulama ortaminda (`DB_CONNECTION: ${DB_CONNECTION:-mysql}`).
+    Ayni ortam kapsayiciya verildigi icin eklentisiz goc `could not find driver` ile duser."""
+    from backend.services import sidecars
+    value = sidecars.compose_app_env(repo_dir).get("DB_CONNECTION")
+    resolved = sidecars.resolve_vars(value, sidecars.compose_variables(repo_dir)) if value else None
+    return _PHP_DB_DRIVER_EXT.get(str(resolved or "").lower())
+
+
 def _php_db_driver_ext(repo_dir: Path) -> Optional[str]:
     for name in (".env", ".env.example"):
         path = repo_dir / name
@@ -1126,6 +1135,8 @@ def _php_db_driver_ext(repo_dir: Path) -> Optional[str]:
         m = _PHP_DB_CONNECTION.search(read_text_any(path))
         if m:
             return _PHP_DB_DRIVER_EXT.get(m.group(1).lower())
+    if declared := _php_compose_driver_ext(repo_dir):
+        return declared
     from backend.services import laravel_db_sidecar  # Fix #493: surucu yalniz config/database.php varsayilaninda
     return _PHP_DB_DRIVER_EXT.get(laravel_db_sidecar.implicit_driver(repo_dir) or "")
 
@@ -1137,6 +1148,8 @@ def _php_missing_exts(repo_dir: Path) -> list[str]:
     implicit = laravel_db_sidecar.implicit_driver(repo_dir)
     if implicit:  # Fix #493: composer:2 imajinda pdo_mysql/redis yok, `package:discover` "could not find driver" ile duser
         missing |= {_PHP_DB_DRIVER_EXT[implicit]}
+    elif not any((repo_dir / n).is_file() for n in (".env", ".env.example")) and (declared := _php_compose_driver_ext(repo_dir)):
+        missing |= {declared}  # Fix #854
     if laravel_db_sidecar.needs_phpredis(repo_dir):  # Fix #493, #616
         missing |= {"redis"}
     if not missing:
