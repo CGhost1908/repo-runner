@@ -133,6 +133,33 @@ GENERIC_BY_STAGE = {
 
 NPM_WARN_LINE = re.compile(r"\s*npm warn\b", re.IGNORECASE)
 
+# Fix #825: "listens_elsewhere" yalniz uygulamanin ISTENEN portun DISINDA dinledigini gosteren satirla kurulur.
+# (1) Yan uc (metrics/prometheus/exporter/healthcheck) satiri uygulamanin dinleme kanitidir diye sayilmaz.
+# (2) Docker kosusunda `-p H:C` konteyner portu C'dir; uygulama C'yi dinliyorsa tam istenen yerde dinliyordur
+#     (OD2 2667a2c: "Listening on tcp://0.0.0.0:8308", `-p 8308:8308`; sorun dinlememek degil yanit vermemekti).
+LISTEN_SIDE_ENDPOINT = re.compile(r"metrics|prometheus|exporter|health[-_ ]?check|/healthz?\b|/status\b", re.IGNORECASE)
+DOCKER_PORT_MAP = re.compile(r"\bdocker run\b[^\n]*?\s-p\s+(?:[\d.]+:)?\d+:(\d+)")
+
+
+def _listens_elsewhere_matches(pattern: re.Pattern[str], tail: str, all_lines: list[str]) -> bool:
+    """Gercek 'baska portta dinliyor' kaniti var mi: yan uc satirlari ve Docker'in istedigi konteyner portu sayilmaz."""
+    container_ports: set[str] = set()
+    for ln in all_lines:
+        m = DOCKER_PORT_MAP.search(ln)
+        if m:
+            container_ports = {m.group(1)}  # son docker run satiri gecerli
+    for m in pattern.finditer(tail):
+        line_start = tail.rfind("\n", 0, m.start()) + 1
+        line_end = tail.find("\n", m.end())
+        line = tail[line_start:line_end if line_end != -1 else len(tail)]
+        if LISTEN_SIDE_ENDPOINT.search(line):
+            continue
+        port = re.search(r":(\d+)(?!.*:\d)", m.group(0))
+        if port and port.group(1) in container_ports:
+            continue
+        return True
+    return False
+
 
 def classify_log(lines: list[str], stage: Optional[str]) -> str:
     """Gunluk satirlarindan sinif. Son satirlar once taranir: en son hata kok nedene en yakindir."""
@@ -142,6 +169,10 @@ def classify_log(lines: list[str], stage: Optional[str]) -> str:
     fatal_text = "\n".join(ln for ln in lines[-250:] if not NPM_WARN_LINE.match(ln))
     for name, pattern in PATTERNS:
         if name in INSTALL_ONLY and stage is not None and stage != "install":
+            continue
+        if name == "listens_elsewhere":
+            if _listens_elsewhere_matches(pattern, text, lines):
+                return name
             continue
         if pattern.search(fatal_text if name == "npm_peer_conflict" else text):
             return name
