@@ -698,6 +698,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#853", "0162659", ["openwaka/openwaka"]),    # compose'un DOCKER_HOST'u ve adli birim yollari yerel surece verilmez (yalniz kapsayicida anlamli)
     ("#854", "1ae2a95", ["capell-app/capell"]),    # veritabani surucusu (DB_CONNECTION) yalniz docker-compose.yml'deyse oradan okunur, imaja pdo_mysql secilir
     ("#868", "3067b38", ["shipkeepdev/shipkeep"]),    # yerel MIGRATION_DATABASE_URL farkli kullanici bildiriyorsa postgres yan servisi o sahip rolle kurulur (prisma migrate P1010)
+    # Madde 10cm: RULES disi kalmis #849, #851, #855, #856 (yonetici); kanit repolari commit govdelerinin ilk satirlarindan
+    ("#849", "3d5efa0", ["Mukosame/Anime2Sketch"]),    # Google Drive buyuk dosya onay sayfasinda dusen indirme bir kez onayli adresten denenir
+    ("#851", "3683f1f", ["openstax/openstax-cms"]),    # vector uzantisini kuran depoya pgvector imaji verilir
+    ("#855", "812aa37", ["intelligentwolf/WolfStack"]),    # systemd disinda --foreground isteyen sunucu o secenekle bir kez yeniden denenir (3067b38 kosusu: yardim metni ile cikti)
+    ("#856", "cd77dd7", ["openwaka/openwaka"]),    # spawn yonlendirmesi util.promisify.custom sonucunu korur (eve derlemesi JSON.parse(undefined))
 ]
 
 
