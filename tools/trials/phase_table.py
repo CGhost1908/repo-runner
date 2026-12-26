@@ -686,6 +686,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10ci: #860 ve #862 (ofis, kalan-32.md); #861 icin kural yazilmadi (#613 hatayi zaten kapsiyor)
     ("#860", "16fcbb8", ["shipkeepdev/shipkeep"]),    # engines hem alt hem ust sinir yazarsa ve yerel major disindaysa, araligi karsilayan en yuksek major (e056811: tek tarafli `<20` degil, pencere sart)
     ("#862", "f125190", ["openwaka/openwaka"]),    # hata satirinin adlandirdigi `Run <arac> build` bir kez kosulur, sonra yalniz baslatma yeniden denenir
+    # Madde 10cj: #827, #863 ve #864 (ofis, kalan-32.md)
+    ("#827", "40b11cf", ["capell-app/capell"]),    # testbench.yaml `migrations:` bildirir ama build sqlite/goc kurmaz: sunucudan once create-sqlite-db + migrate --force (SchemaProbeFailedException)
+    ("#863", "9b4ecb8", ["plotwist-app/plotwist"]),    # uygulamanin createEnv semasi: min(N) kendi sirri rastgele, zorunlu *_API_URL calisma alanindaki kendi arka ucun PORT'undan
+    ("#864", "9265f66", ["shipkeepdev/shipkeep"]),    # kapsayicida `docker compose up` adimi, port yan servisimizde varsa bos gecilir (docker kapsayicida yok)
 ]
 
 
