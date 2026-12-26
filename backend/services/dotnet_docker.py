@@ -29,7 +29,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from backend.services import aspire_apphost, dotnet_builder_args
+from backend.services import aspire_apphost, dotnet_builder_args, dotnet_nuget_audit
 from backend.services.stack_info import StackInfo, iter_repo_files, read_text_any
 
 SDK_IMAGE = "mcr.microsoft.com/dotnet/sdk:{major}.0"
@@ -337,6 +337,8 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
     # Fix #334: csproj npm/yarn cagiriyorsa (SDK imajinda Node yok) derlemeden once konteynerde Node kurulur.
     node_notes: list[str] = []
     shared = shares_project_reference(repo_dir, [p[2] for p in plans if p[2]])
+    # Fix #826: uyarilari hata sayan depoda NU1901-NU1904 yeniden uyari olur (denetim acik kalir, depo dosyasi degismez)
+    container_env = (*DOTNET_CONTAINER_ENV, *dotnet_nuget_audit.warning_env(repo_dir))
     services, images = [], []
     for svc, port, project, image, _need in plans:
         if project is None:  # Fix #223: dotnet olmayan servis aynen kalir
@@ -346,7 +348,7 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
         images.append(image)
         own_env = dotnet_builder_args.container_env(repo_dir / project, port)  # Fix #798: `--urls` okunmuyor
         profile = " --no-launch-profile" if own_env else ""
-        extra_env = (*DOTNET_CONTAINER_ENV, *(f"{k}={v}" for k, v in (own_env or {}).items()))
+        extra_env = (*container_env, *(f"{k}={v}" for k, v in (own_env or {}).items()))
         cmd = f"dotnet run --project {project}{profile} --urls http://0.0.0.0:{port}"
         install = None
         pre = ""
@@ -361,7 +363,7 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
         if shared:
             cmd = f"dotnet run --no-build --project {project}{profile} --urls http://0.0.0.0:{port}{aspire}"
             install = _containerize(repo_dir, port, image, None, f"dotnet build {project}",
-                                    extra_env=DOTNET_CONTAINER_ENV, app_port=port, volumes=volumes, **({"pre": pre} if pre else {}))
+                                    extra_env=container_env, app_port=port, volumes=volumes, **({"pre": pre} if pre else {}))
         services.append({**svc, "framework": "dotnet_docker", "install_command": install,
                          "run_command": _containerize(repo_dir, port, image, None, cmd, extra_env=extra_env,
                                                       app_port=port, volumes=volumes, **({"pre": pre} if pre else {}))})
