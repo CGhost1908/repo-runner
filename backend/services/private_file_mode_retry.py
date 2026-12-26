@@ -16,7 +16,7 @@ from typing import Optional
 
 RETRY_KEY = "private_file_mode_retry"
 FILES_ENV = "REPO_RUNNER_PRIVATE_FILES"
-TAIL_LINES = 80
+TAIL_LINES = 1000  # cokusten sonra da satir basilir (shipkeep 6da2257: 278 rota satiri); dosya adi ve depo siniri yanlis eslesmeyi onler
 ACL_TIMEOUT_S = 20
 _SYSTEM_SIDS = frozenset({"S-1-5-18", "S-1-5-32-544"})
 _SIGNATURE = re.compile(r"(?P<path>[^\s'\"`]+)['\"`]? (?:is|must not be|should not be) (?:readable|accessible) by (?:the )?(?:group|others|world)\b", re.I)

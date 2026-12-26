@@ -66,3 +66,8 @@ def test_other_messages_and_containers_are_left_alone(repo):
 def test_rule_is_wired_into_the_retry_chain():
     from backend.api import routes
     assert "_try_private_file_mode_retry,  # Fix #818" in inspect.getsource(routes)
+
+
+def test_message_is_found_behind_later_output(repo):
+    later = ['{"level":30,"context":"RouterExplorer","msg":"Mapped"}'] * 300  # shipkeep 6da2257: 278 satir
+    assert [p.name for p in rule.named_files([LINE, *later], repo)] == ["kek"]

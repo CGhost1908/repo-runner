@@ -55,6 +55,17 @@ def named_variables(lines, reserved: bool = False) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def spoken_names(lines, env_files) -> list[str]:
+    """Fix #820: sikayet degiskenin adini degil sozcuklerini soyluyor (mateaix/mateclaw `JWT secret must be configured and
+    non-blank`); ornek .env'de bu sozcuklerden olusan BOS degisken varsa (`JWT_SECRET=`) adi odur."""
+    said = [str(x) for x in list(lines or [])[-TAIL_LINES:] if _COMPLAINT.search(str(x)) and not str(x).lstrip().startswith("[")]
+    if not said:
+        return []
+    blank = [k for f in env_files for k, v in sidecars.read_dotenv(f).items() if not _clean(v) and k.count("_") and not _RESERVED.match(k)]
+    return [n for n in dict.fromkeys(blank)
+            if any(re.search(rf"(?<![\w-]){re.escape(n).replace('_', '[ -]')}(?![\w-])", x, re.IGNORECASE) for x in said)]
+
+
 def _clean(value: str) -> str:
     """`deger   # aciklama` -> `deger`; tirnakli deger zaten read_dotenv'de acildi."""
     return re.split(r"\s+#", value, maxsplit=1)[0].strip().strip("'\"")
@@ -140,7 +151,8 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
     if mode := _local_mode(lines, repo_dir, svc_dir, given):  # Fix #524/#570
         run[RETRY_KEY] = [*tried, list(mode)]
         return mode, "yerel koşu için geliştirme kipi"
-    wanted = [n for n in named_variables(lines) if n not in given and not any(n in t for t in tried)]
+    names = named_variables(lines) or spoken_names(lines, sample_env_files(repo_dir, svc_dir))  # Fix #820
+    wanted = [n for n in names if n not in given and not any(n in t for t in tried)]
     if not wanted:
         return _prefixed(run, lines, repo_dir, svc_dir, given)
     for path in sample_env_files(repo_dir, svc_dir):
