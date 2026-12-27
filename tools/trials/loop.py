@@ -204,6 +204,8 @@ def root_statuses(st: dict, fallback_port: int) -> dict[str, Optional[int]]:
                 if out[port] is None or code < 400:
                     out[port] = code
                 # Fix #890: kullaniciya `localhost` adresi verilir; Host basligini denetleyen uygulama 127.0.0.1'e 404 doner
+                if out[port] == 400:  # Fix #895: Go'nun TLS sunucusu http istegine 400 doner; https de sorulur
+                    continue
                 if out[port] != 404 or base != "http://127.0.0.1":
                     break
             except httpx.HTTPError:

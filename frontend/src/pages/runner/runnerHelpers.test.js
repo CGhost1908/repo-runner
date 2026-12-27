@@ -146,6 +146,8 @@ test("backend's open port and path win once, then the user's choice is kept", ()
   assert.equal(nextActivePort(8301, state, null), 5173);
   assert.equal(nextActivePort(8301, state, 5173), 8301);
   assert.equal(normalizeRunStatusState({ is_healthy: true, open_path: "//evil\"x" }).runMeta.open_path, "");
+  assert.equal(normalizeRunStatusState({ is_healthy: true, open_scheme: "https" }).runMeta.open_scheme, "https");
+  assert.equal(normalizeRunStatusState({ is_healthy: true, open_scheme: "javascript" }).runMeta.open_scheme, "http");
 });
 
 test("normalizeRunStatusState maps failed, stopped, processing, and malformed payloads safely", () => {

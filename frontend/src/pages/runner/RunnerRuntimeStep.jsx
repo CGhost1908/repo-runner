@@ -281,6 +281,7 @@ export function RunnerRuntimeStep({ activePort, blueprint, handleAnalyzeRepo, ha
                 <Preview
                   activePort={activePort}
                   openPath={runMeta?.open_path || ""}
+                  openScheme={runMeta?.open_scheme || "http"}
                   isHealthy={isHealthy}
                   onRefreshToast={(msg) => toast.show(msg)}
                   onManualCheck={handleManualCheck}

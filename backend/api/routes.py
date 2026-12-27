@@ -16,6 +16,7 @@ from backend.models import (
     CommandsAssessRequest,
 )
 from backend.services import command_risk, path_guard, recipes
+from backend.services import root_verdict
 from backend.services.config_templates import provision_config_templates
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
@@ -1006,8 +1007,9 @@ async def _django_migrate_in_place(run_id: str, request: RunRequest, target_dir:
     if healthy:
         request.port = live_port
         run["port"] = live_port
+        run["open_scheme"] = await asyncio.to_thread(root_verdict.local_scheme, live_port)  # Fix #895
         run["is_healthy"] = True
-        log(f"[SUCCESS] Application is live at http://localhost:{request.port}")
+        log(f"[SUCCESS] Application is live at {run['open_scheme']}://localhost:{request.port}")
         ProjectMetaManager.record_run_result(
             repo_dir=target_dir, status="SUCCESS", repo_url=request.repo_url,
             recipe={"framework": stack_info.framework, "install_command": stack_info.install_command,
@@ -1836,7 +1838,6 @@ def _backend_down_behind_frontend(outcomes: list[tuple[str, bool]]) -> bool:
 
 async def _broken_page(outcomes: list[tuple], log: Callable[[str], None]) -> bool:
     """Fix #779: (servis, saglikli, surec anahtari); arka uc olmayan bir servisin koku kalici 5xx ise True."""
-    from backend.services import root_verdict
     last = getattr(process_runner, "last_status", None)  # sahte calistiricilarda olmayabilir
     for svc, status in root_verdict.suspects(outcomes, last) if last else []:
         if code := await asyncio.to_thread(root_verdict.lasting_error, svc.port, status):
@@ -2577,11 +2578,13 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             if active_runs[run_id].get("status") == StatusEnum.STOPPED:
                 return
             await _attach_frontend(run_id, request, target_dir, svc_work_dir, log)  # Fix #555
-            _record_success()
+            scheme = await asyncio.to_thread(root_verdict.local_scheme, request.port)  # Fix #895
+            _record_success(scheme)
 
-        def _record_success() -> None:
+        def _record_success(scheme: str) -> None:
+            active_runs[run_id]["open_scheme"] = scheme
             active_runs[run_id]["is_healthy"] = True
-            log(f"[SUCCESS] Application is live at http://localhost:{request.port}")
+            log(f"[SUCCESS] Application is live at {scheme}://localhost:{request.port}")
             if stack_info.framework != "generic_http":
                 ProjectMetaManager.record_run_result(
                     repo_dir=target_dir,

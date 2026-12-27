@@ -31,6 +31,23 @@ def ask(port: int) -> Optional[tuple[int, str]]:
     return None
 
 
+def local_scheme(port: int) -> str:
+    """Fix #895: kullaniciya verilen adresin semasi. Sunucu yalniz TLS konusuyorsa (http baglantisi kopar ya da Go gibi 400
+    "HTTP request to an HTTPS server" doner; snowmerak/dbsc-go, davefx/clipboardwire) `https`, yoksa `http`."""
+    for scheme in ("http", "https"):
+        try:
+            res = httpx.get(f"{scheme}://localhost:{port}/", timeout=httpx.Timeout(ASK_TIMEOUT_S, connect=0.5), verify=False)
+        except httpx.ReadTimeout:
+            return scheme
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            return "http"  # port kapali ya da TLS de yok
+        except httpx.HTTPError:
+            continue
+        if scheme == "https" or res.status_code != 400:
+            return scheme
+    return "http"
+
+
 def lasting_error(port: int, known: int) -> Optional[int]:
     """Kok hala 5xx mi (kod), yoksa None. `known`: son gorulen 5xx; yeniden sorguda yanit gelmezse o gecerli kalir."""
     status = known
