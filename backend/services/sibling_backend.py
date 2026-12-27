@@ -155,7 +155,7 @@ def sibling_backend_service(repo_dir: Path, frontend: dict) -> Optional[dict]:
     rel = backend_dir.relative_to(repo_dir.resolve()).as_posix()
     if via_go:
         note = (f"Fix #916b: ön yüz localhost:{port} adresine bağlanıyor; '{rel}' tek Go modülü ve HTTP'yi yalnız "
-                "bir cmd paketi dinliyor, arka uç ön yüzle birlikte açılır (göç/tohum eklenmez, yalnız başlatma).")
+                "bir cmd paketi dinliyor, arka uç ön yüzle birlikte açılır (deponun kendi göç/tohum paketleri varsa API'den önce Fix #917 ile çalışır).")
     else:
         note = (f"Fix #411: ön yüz betiği localhost:{port} adresine bağlanıyor; {_compose_name(repo_dir)} bu portu "
                 f"'{rel}' klasöründen yayımlıyor, arka uç ön yüzle birlikte açılır.")

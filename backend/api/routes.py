@@ -504,7 +504,10 @@ async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, targ
     if pod not in getattr(process_runner, "_containers", {}).get(run_key, []):
         return
     step = await asyncio.to_thread(schema_step.plan, raw_cmd, target_dir, svc_dir)
-    if step is None or command_risk.gate([step.command], approved_risky):
+    if step is None:
+        await _go_schema_step(pod, raw_cmd, svc_dir, target_dir, extra_env, approved_risky, log, server_cmd)  # Fix #917
+        return
+    if command_risk.gate([step.command], approved_risky):
         return
     declared = {**sidecars.read_dotenv(target_dir / ".env"), **sidecars.read_dotenv(svc_dir / ".env"), **extra_env}
     declared = placeholder_login.declared_with(declared, server_cmd or [])  # Fix #608
@@ -524,6 +527,32 @@ async def _schema_step(run_key: str, raw_cmd: Optional[str], svc_dir: Path, targ
         return
     if code != 0:
         log(f"[WARNING] şema göçü başarısız (çıkış {code}); sunucu yine de başlatılıyor.")
+
+
+async def _go_schema_step(pod: str, raw_cmd: Optional[str], svc_dir: Path, target_dir: Path, extra_env: dict[str, str],
+                          approved_risky, log: Callable[[str], None], server_cmd: Optional[list] = None) -> None:
+    """Fix #917: Go API'nin kendi `cmd/migrate` (+ `cmd/seed`) paketleri, API'den once ayni dizinde bir kez; adresler `.env.example`
+    yerel degerleri, portlari bu kosunun pod'unun gercek portlari. Kosullar go_schema_step modulunde; basarisizlik yalniz uyari."""
+    from backend.services import go_schema_step
+    steps = await asyncio.to_thread(go_schema_step.plan, raw_cmd, target_dir, svc_dir)
+    if not steps or command_risk.gate([s.command for s in steps], approved_risky):
+        return
+    declared = {**go_schema_step.local_env(svc_dir), **sidecars.read_dotenv(svc_dir / ".env"), **extra_env, **os.environ}
+    declared = placeholder_login.declared_with(declared, server_cmd or [])
+    pinned = go_schema_step.pinned_env(declared, await asyncio.to_thread(sidecars.pod_host_ports, pod))
+    if pinned is None:
+        return
+    env = {**go_schema_step.local_env(svc_dir), **os.environ, **extra_env, **pinned}
+    for step in steps:
+        log(f"[MIGRATE] Fix #917: `{step.command}` yan servis veritabanında API'den önce bir kez çalışıyor.")
+        try:
+            code = await asyncio.to_thread(step_stream.run, step.command.split(), cwd=str(svc_dir), env=env, timeout=600, cap=900, log=log)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log(f"[WARNING] Go {step.name} çalıştırılamadı: {type(exc).__name__}")
+            return
+        if code != 0:
+            log(f"[WARNING] Go {step.name} başarısız (çıkış {code}); sunucu yine de başlatılıyor.")
+            return
 
 
 async def _ef_step(run_key: str, raw_cmd: Optional[str], target_dir: Path, extra_env: dict[str, str], approved_risky,
