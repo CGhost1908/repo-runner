@@ -755,6 +755,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#903", "6bdd96a", ["lylo/pagecord"]),    # dis yonlendirmede 127.0.0.1 yaninda localhost adresi de sorulur; pagecord 127.0.0.1'i ozel alan adi sanip localhost:3000'e yolluyordu
     # Madde 10dg: bildirilmemis dogrudan ice aktarim ayni adli dagitim olarak kurulur
     ("#905", "a3b9163", ["shlokchorge/Fine-Tuning-QWEN2vl"]),
+    # Madde 10dh: #905'in 06:45 yonetici sinirina uyumu (tablo disi ad kurulmaz, yalniz oneri)
+    ("#906", "cdfee33", ["shlokchorge/Fine-Tuning-QWEN2vl"]),    # keyfi ayni adli pip kaldirildi; yalniz elle dogrulanmis COMMON_IMPORT_TO_PIP (editdistance dahil) tek ek turda kurulur, her paket icin 'depo bu paketi bildirmemis, eklendi' logu
     # Madde 10de: #904a (bcba1fb)
     ("#904a", "bcba1fb", ["opennavo/OpenNavo"]),    # ops/ altindaki dev compose ve cok asamali build hedefleri gorunur
 ]
