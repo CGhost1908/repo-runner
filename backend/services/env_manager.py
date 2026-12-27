@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Optional
 
-from backend.services import docker_rust_profile, path_guard
+from backend.services import docker_rust_profile, node_public_mirror, path_guard
 from backend.services import native_tools
 from backend.services.distro_requirements import has_distro_version
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
@@ -1122,6 +1122,14 @@ class EnvManager:
                     log_cb(line)
 
             returncode = self._run_pip_cmd(node_cmd, repo_dir, _tee, run_id=run_id)
+            if returncode > 0 and node_public_mirror.public_mirror_retry(tokens, "\n".join(seen)):  # Fix #920
+                with node_public_mirror.npm_lockfile(repo_dir) as locked:
+                    if locked:
+                        if log_cb:
+                            log_cb("[RETRY] npm aynası kimlik istiyor: kilitteki aynı sürümler asıl npm deposundan kuruluyor "
+                                   "(Fix #920; kilit dosyası sonra eski haline döner).")
+                        returncode = self._run_pip_cmd(resolve_node_cmd([*tokens, f"--registry={node_public_mirror.NPM_REGISTRY}"]),
+                                                       repo_dir, log_cb, run_id=run_id)
             if returncode > 0:
                 retry = self._node_install_retry_tokens(tokens, repo_dir, "\n".join(seen), log_cb)
                 if retry:  # Fix #161/#162: tek, sinirli yeniden deneme; baska durumda komut degismez
