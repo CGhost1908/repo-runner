@@ -3448,6 +3448,9 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
             if calm := gradle_memory.prelude(repo_dir, container_memory.engine_memory()):
                 docker_pre = f"{calm}; {docker_pre}" if docker_pre else calm
                 found_markers = list(found_markers) + [gradle_memory.NOTE]
+        if plan["framework"] == "java_maven":  # Fix #914
+            from backend.services import maven_build
+            docker_pre = f"{maven_build.OPTS_PRELUDE}; {docker_pre}" if docker_pre else maven_build.OPTS_PRELUDE
         if plan["framework"] in ("java_gradle", "java_maven"):  # Fix #841
             from backend.services import java_preview
             if preview := java_preview.prelude(repo_dir):

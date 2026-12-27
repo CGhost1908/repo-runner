@@ -28,6 +28,9 @@ _NO_IMAGE = "-Dspring-boot.build-image.skip=true -Djib.skip=true"
 _NO_STALL = "-Daether.connector.requestTimeout=60000 -Daether.transport.http.requestTimeout=60000"
 BUILD_FLAGS = ("-B -DskipTests -DskipITs -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=warn "
                f"{_NO_IMAGE} {_NO_STALL}")
+# Fix #914: deponun kendi `make deps` / betigi Maven'i bayraksiz cagirir (geoserver-cloud 9b083c7: orada 10 dk 37 sn dondu); ayni
+# sure kapsayicidaki butun Maven'lere MAVEN_OPTS ile ulasir. Deponun `.mvn/jvm.config`i etkilenmez.
+OPTS_PRELUDE = f'export MAVEN_OPTS="${{MAVEN_OPTS:-}} {_NO_STALL}"'
 # Fix #796: `<version>${revision}</version>` olan cok modullu projede `install` ust POM'u degisken adiyla yazar; ayri kosan
 # `spring-boot:run` kardes modulu cozemez (terrakube cbbe641: "terrakube-platform:pom:${revision} (absent)"). Maven'in belgedeki
 # cozumu flatten eklentisidir; repo onu kullanmiyorsa ayni kosuda komut satirindan eklenir.
