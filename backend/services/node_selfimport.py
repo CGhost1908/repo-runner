@@ -102,6 +102,22 @@ _GENERATED_TSCONFIG = re.compile(r"(?:^|/)\.nuxt/tsconfig(?:\.[\w-]+)?\.json$")
 _PREPARE_BODY = re.compile(r"(?<![\w-])(?:nuxi|nuxt)\s+prepare\b|nuxt-module-build\s+prepare\b")
 
 
+# Fix #884 (nuxt-content/docus 6e808fa): `cd docs && nuxt dev --extends ../layer`; katmanin tsconfig'i `references` ile kendi
+# `.nuxt/tsconfig.app.json`una bakiyor. `nuxt dev` yalniz docs/.nuxt'u uretir, katmaninki icin `dev:prepare` gerekir (sayfa 500).
+_LAYER_DEV = re.compile(r"(?:\bcd\s+([\w./-]+)\s*&&[^&|;]*)?\bnux(?:t|i)\s+dev\b[^&|;]*?\s--extends[=\s]+(\.{1,2}/[\w./-]+|[\w-][\w./-]*)")
+
+
+def _layer_misses_generated_tsconfig(pkg_dir: Path, scripts: dict) -> bool:
+    for folder, layer in (found for body in scripts.values() if isinstance(body, str) for found in _LAYER_DEV.findall(body)):
+        base = (pkg_dir / folder / layer).resolve()
+        if not base.is_relative_to(pkg_dir.resolve()):
+            continue
+        refs = re.findall(r'"(\.?/?\.nuxt/tsconfig(?:\.[\w-]+)?\.json)"', _read(base / "tsconfig.json"))
+        if any(not (base / ref).is_file() for ref in refs):
+            return True
+    return False
+
+
 def _tsconfig_extends(pkg_dir: Path) -> list[str]:
     text = re.sub(r"(?m)^\s*//[^\n]*$", "", _read(pkg_dir / "tsconfig.json"))
     try:
@@ -117,7 +133,7 @@ def tsconfig_prepare_script(pkg_dir: Path) -> Optional[str]:
     missing = [e for e in _tsconfig_extends(pkg_dir)
                if _GENERATED_TSCONFIG.search(e.replace("\\", "/")) and not (pkg_dir / e).is_file()]
     scripts = _pkg(pkg_dir).get("scripts")
-    if not missing or not isinstance(scripts, dict):
+    if not isinstance(scripts, dict) or not (missing or _layer_misses_generated_tsconfig(pkg_dir, scripts)):
         return None
     if isinstance(scripts.get("dev:prepare"), str) and scripts["dev:prepare"].strip():
         return "dev:prepare"
