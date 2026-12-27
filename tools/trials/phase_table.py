@@ -735,6 +735,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#890", "d74b9b4", ["code4romania/redirectioneaza"]),    # APEX_DOMAIN=localhost:8080 kosunun portuna cevrilir; olcum kullaniciya verilen localhost adresini de dener
     ("#891", "d74b9b4", ["ItsPatrq/minimal-categorized"]),    # _config.yml baseurl yerelde uygulanmaz (--baseurl=), site kokte acilir
     ("#892", "d74b9b4", ["damienbod/AngularWebpackVisualStudio"]),    # arayuz derlemesi node-sass surumunun destekledigi Node ile kosar
+    # Madde 10cx: 3xx basarilarinda yonlendirme hedefinin kodu log'a yazilir (hedef kodu 8 kayitta yoktu, leftovers 10cw)
+    ("#893", "6729ecf", ["geoserver/geoserver-cloud", "kanishka-linux/reminiscence", "letsrevel/revel-backend", "lylo/pagecord",
+                     "mCaptcha/mCaptcha", "ossf/best-practices-badge", "reviactyl/panel", "una-ui/una-ui"]),    # `[HEALTH] redirect <kok> -> <yol> -> <kod>`; yayimlanmamis/dis hedefe istek atilmaz
 ]
 
 
