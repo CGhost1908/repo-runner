@@ -782,6 +782,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#925", "a67aa52", ["ChurtLabs/FlintTrade"]),    # README kaynak yolunda Rust isteyen depoya rustup kurulur
     ("#922", "c9500ce", ["ChurtLabs/FlintTrade"]),    # Dockerfile yolu deponun hatasiyla dusunce README kaynak yolu (tek deneme, 127.0.0.1); tetiklenen baska repo yok: shopasource make, vivliostyle/netpulse baslik ya da dizi yok
     ("#924", "fe1dda8", ["ChurtLabs/FlintTrade", "paoloviviani/Cerea"]),    # classify: exec-not-found+127 -> module_not_found; .env.example'da degersiz "X not set" -> missing_env_or_secret; yalniz etiket, davranis ayni
+    ("#926", "d51e756", []),    # report.py: >900 sn suren basarilar ayri kanit satiri (slow_success_rows); yalniz rapor, davranis ve oranlar ayni; belirli repo yok
 ]
 
 
