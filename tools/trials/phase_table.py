@@ -789,6 +789,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#930", "fc66ff2", []),    # phase_table.py: tek git rev-list --parents ata cizgesi + onbellekli commit cozumu (--closing 44 sn -> ~20 sn, cikti ayni); yalniz arac, davranis ayni; belirli repo yok
     ("#931", "bc648f9", []),    # phase_table.py --closing: 105 ici 'cozuldu' temiz/supheli dokumu (report.suspect_success_rows #928 yeniden kullanildi); kategori/oran/tablo ayni; yalniz arac, belirli repo yok; #931 sonraki bos numaraydi (git log/RULES)
     ("#932", "b30d195", ["ChurtLabs/FlintTrade"]),    # yan servis pod'una katilan uygulamada LoopbackForwarder pod aginda (yalniz uygulamanin kendi cport'lari) + kesin port yedek socat'i degistirir (L2290); #932 sonraki bos numaraydi (git log/RULES)
+    ("#933", "45a0408", ["ChurtLabs/FlintTrade"]),    # ic port yonlendiricisi sirayla baslar, kesin (yayimlanan) port kazanir; iki baslatmanin ayni anda imaj indirme yarisi (yonetici 12:04)
+    ("#934", "e41d30a", ["blaizio/blaizio"]),    # dotnet: bilesen kitapliginin docs sitesi CLI araci yuzunden elenmez (blaizio yanlis proje Blaizio.Cli, #549 yan etkisi; yonetici 12:07)
 ]
 
 
