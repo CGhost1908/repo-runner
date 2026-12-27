@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { getTerminalLineClass } from "./terminalLineClass.js";
 
 export function Terminal({ logs, onClear, onCopy }) {
   const terminalViewRef = useRef(null);
@@ -79,14 +80,6 @@ export function Terminal({ logs, onClear, onCopy }) {
     }
   };
 
-  const getLineClass = (text) => {
-    if (text.includes("--> Step") || text.startsWith("$ ") || text.includes("[INFO]")) return "line-info";
-    if (text.includes("[SUCCESS]") || text.includes("[OK]") || text.includes("live at") || text.includes("Success") || text.includes("✅")) return "line-success";
-    if (text.includes("[WARN]") || text.includes("[RETRY]") || text.includes("WARNING") || text.includes("⚠️")) return "line-warning";
-    if (text.includes("[ERROR]") || text.includes("[Hata]") || text.includes("Critical Error") || text.includes("Failed") || text.includes("❌")) return "line-error";
-    return "";
-  };
-
   return (
     <div className="panel-box terminal-box">
       <div className="panel-box-header">
@@ -124,7 +117,7 @@ export function Terminal({ logs, onClear, onCopy }) {
           </>
         ) : (
           logs.map((log, index) => (
-            <div key={index} className={`terminal-line ${getLineClass(log)}`}>
+            <div key={index} className={`terminal-line ${getTerminalLineClass(log)}`}>
               {log}
             </div>
           ))

@@ -1,31 +1,42 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
+import {
+  buildDirectRunPayload,
+  buildProjectsUrl,
+  buildRunnerUrl,
+  filterProjects,
+  formatFramework,
+  formatProjectsError,
+  formatTimestamp,
+  getStatusMeta,
+  normalizeProjectList,
+  sortProjects,
+} from "./projectsHelpers.js";
 
 export function Projects() {
   const navigate = useNavigate();
   const { toast, onRefreshStats } = useOutletContext();
   const [projects, setProjects] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState("recent");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [loadError, setLoadError] = useState("");
 
   const fetchProjects = async () => {
-    setIsLoading(true);
+    setLoadError("");
     try {
-      const params = new URLSearchParams({ sort_by: sortBy });
-      if (statusFilter !== "all") {
-        params.append("status", statusFilter);
-      }
-      const res = await fetch(`/api/projects?${params.toString()}`);
+      const res = await fetch(buildProjectsUrl({ sortBy, statusFilter }));
       if (res.ok) {
         const data = await res.json();
-        setProjects(data);
+        setProjects(normalizeProjectList(data));
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setLoadError(formatProjectsError("fetch", { status: res.status, statusText: res.statusText, data: errData }));
       }
     } catch (err) {
       console.error("Fetch projects error:", err);
-    } finally {
-      setIsLoading(false);
+      const msg = formatProjectsError("fetch", { error: err });
+      if (msg) setLoadError(msg);
     }
   };
 
@@ -44,27 +55,28 @@ export function Projects() {
         if (onRefreshStats) onRefreshStats();
       } else {
         const errData = await res.json().catch(() => ({}));
-        alert(errData.detail || "Could not delete project.");
+        alert(formatProjectsError("delete", { status: res.status, statusText: res.statusText, data: errData }));
       }
     } catch (err) {
-      alert("Delete error: " + err.message);
+      alert(formatProjectsError("delete", { error: err }));
     }
   };
 
   const handleLaunch = (projectPath) => {
-    navigate(`/runner?path=${encodeURIComponent(projectPath)}`);
+    navigate(buildRunnerUrl(projectPath));
     toast.show("Project loaded into Runner.");
   };
 
   const handleDirectRun = async (project) => {
-    const targetPort = project.saved_recipe?.port || 8000;
+    const payload = buildDirectRunPayload(project);
+    const targetPort = payload.port;
     try {
       const checkRes = await fetch(`/api/ports/check/${targetPort}`);
       if (checkRes.ok) {
         const checkData = await checkRes.json();
         if (checkData.in_use) {
           toast.show(`Port ${targetPort} is currently occupied. Please free it or switch ports first.`);
-          navigate(`/runner?path=${encodeURIComponent(project.path)}&port=${targetPort}`);
+          navigate(buildRunnerUrl(project.path, { port: targetPort }));
           return;
         }
       }
@@ -73,13 +85,6 @@ export function Projects() {
     toast.show(`Starting '${project.name}' with saved instructions...`);
 
     try {
-      const payload = {
-        local_path: project.path,
-        port: targetPort,
-        custom_run_command: project.saved_recipe?.run_command,
-        custom_install_command: project.saved_recipe?.install_command
-      };
-
       const res = await fetch("/api/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -88,54 +93,21 @@ export function Projects() {
 
       if (res.ok) {
         const data = await res.json();
-        navigate(`/runner?path=${encodeURIComponent(project.path)}&run_id=${data.run_id}&port=${targetPort}`);
+        navigate(buildRunnerUrl(project.path, { runId: data.run_id, port: targetPort }));
       } else {
         const errData = await res.json().catch(() => ({}));
-        alert(errData.detail || "Failed to start execution.");
+        alert(formatProjectsError("run", { status: res.status, statusText: res.statusText, data: errData }));
       }
     } catch (err) {
-      alert("Error: " + err.message);
+      alert(formatProjectsError("run", { error: err }));
     }
   };
 
-  const filteredProjects = projects.filter((p) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    const nameMatch = (p.name || "").toLowerCase().includes(q);
-    const ownerMatch = (p.owner || "").toLowerCase().includes(q);
-    const pathMatch = (p.path || "").toLowerCase().includes(q);
-    return nameMatch || ownerMatch || pathMatch;
-  });
+  const filteredProjects = sortProjects(filterProjects(projects, searchQuery), sortBy);
 
   const renderStatusBadge = (status) => {
-    switch (status) {
-      case "SUCCESS":
-        return <span className="status-tag status-tag-success">Success</span>;
-      case "FAILED":
-        return <span className="status-tag status-tag-failed">Failed</span>;
-      case "RUNNING":
-        return <span className="status-tag status-tag-running">Running</span>;
-      case "STOPPED":
-        return <span className="status-tag status-tag-stopped">Stopped</span>;
-      default:
-        return <span className="status-tag status-tag-never">Never Run</span>;
-    }
-  };
-
-  const formatTimestamp = (ts) => {
-    if (!ts || ts <= 0) return "Never run";
-    try {
-      const d = new Date(ts * 1000);
-      return d.toLocaleDateString("en-US", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit"
-      });
-    } catch {
-      return "Unknown";
-    }
+    const meta = getStatusMeta(status);
+    return <span className={meta.className}>{meta.label}</span>;
   };
 
   return (
@@ -199,6 +171,19 @@ export function Projects() {
         </div>
       </div>
 
+      {/* Load Error Banner */}
+      {loadError && (
+        <div
+          role="alert"
+          className="empty-state"
+          style={{ padding: "14px 18px", marginBottom: "16px", borderColor: "var(--error-color, #f43f5e)" }}
+        >
+          <p className="empty-text" style={{ color: "var(--error-color, #f43f5e)", margin: 0 }}>
+            {loadError}
+          </p>
+        </div>
+      )}
+
       {/* Projects Grid */}
       <div className="projects-grid">
         {filteredProjects.length === 0 ? (
@@ -215,10 +200,10 @@ export function Projects() {
                 {/* Header: Project Name & Framework */}
                 <div
                   className="project-card-header"
-                  style={{ cursor: "pointer" }}
+                  style={{ cursor: "pointer", minWidth: 0 }}
                   onClick={() => navigate(`/projects/${encodeURIComponent(p.id)}`)}
                 >
-                  <div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <span className="project-title" style={{ fontSize: "1.05rem" }}>
                       {p.name}
                     </span>
@@ -240,7 +225,7 @@ export function Projects() {
                     </div>
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px" }}>
-                    <span className="project-badge">{(p.framework || "GENERIC").toUpperCase()}</span>
+                    <span className="project-badge">{formatFramework(p.framework)}</span>
                     {renderStatusBadge(p.last_run_status)}
                   </div>
                 </div>

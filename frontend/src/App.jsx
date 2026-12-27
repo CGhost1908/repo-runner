@@ -7,6 +7,7 @@ import { Projects } from "./pages/Projects.jsx";
 import { ProjectDetail } from "./pages/ProjectDetail.jsx";
 import { ActivePorts } from "./pages/ActivePorts.jsx";
 import { Settings } from "./pages/Settings.jsx";
+import { Discover } from "./pages/Discover.jsx";
 import { NotFound } from "./pages/NotFound.jsx";
 
 export default function App() {
@@ -31,6 +32,7 @@ export default function App() {
         <Route path="/" element={<Layout toast={toast} isLive={isLive} />}>
           <Route index element={<Home />} />
           <Route path="runner" element={<Runner setIsLive={setIsLive} />} />
+          <Route path="discover" element={<Discover />} />
           <Route path="projects" element={<Projects />} />
           <Route path="projects/:id" element={<ProjectDetail />} />
           <Route path="ports" element={<ActivePorts />} />

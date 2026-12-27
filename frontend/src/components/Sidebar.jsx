@@ -55,6 +55,17 @@ export function Sidebar({
           {isLive && <span className="nav-pill">Live</span>}
         </NavLink>
 
+        <NavLink
+          to="/discover"
+          className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
+        >
+          <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <span className="nav-label">Discover</span>
+        </NavLink>
+
         <div className="nav-section-label" style={{ marginTop: "10px" }}>// Inventory & Telemetry</div>
 
         <NavLink

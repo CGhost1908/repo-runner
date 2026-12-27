@@ -1,5 +1,19 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
+import {
+  validatePortInput,
+  normalizePortList,
+  normalizeRunningRepoList,
+  sortPortItems,
+  filterPorts,
+  formatPortLabel,
+  formatProcessBadge,
+  formatAddresses,
+  formatPreFlightStatus,
+  formatPortCheckError,
+  isProtectedPort,
+  getPortProtectionReason
+} from "./activePortsHelpers.js";
 
 export function ActivePorts() {
   const navigate = useNavigate();
@@ -9,50 +23,62 @@ export function ActivePorts() {
   const [searchQuery, setSearchQuery] = useState("");
   const [customPort, setCustomPort] = useState("");
   const [customCheck, setCustomCheck] = useState(null);
+  const [checkError, setCheckError] = useState("");
   const [checking, setChecking] = useState(false);
 
   useEffect(() => {
     if (onRefreshPorts) onRefreshPorts();
   }, []);
 
-  const runningRepos = portsData?.running_repos || [];
-  const allPorts = portsData?.ports || [];
+  const runningRepos = sortPortItems(normalizeRunningRepoList(portsData?.running_repos));
+  const allPorts = sortPortItems(normalizePortList(portsData?.ports));
   const suggestedFreePort = portsData?.suggested_free_port || 8000;
 
   const handleInspectPort = async (e) => {
     e.preventDefault();
-    const num = parseInt(customPort, 10);
-    if (!num || num < 1 || num > 65535) {
-      if (toast) toast.show("Please enter a valid port number between 1 and 65535.");
+    const validation = validatePortInput(customPort);
+    if (!validation.valid) {
+      setCustomCheck(null);
+      setCheckError(validation.error);
+      if (toast) toast.show(validation.error);
       return;
     }
+    setCheckError("");
     setChecking(true);
     try {
-      const res = await fetch(`/api/ports/check/${num}`);
-      if (res.ok) {
-        setCustomCheck(await res.json());
+      const res = await fetch(`/api/ports/check/${validation.port}`);
+      const rawText = await res.text();
+      let payload = null;
+      if (rawText) {
+        try {
+          payload = JSON.parse(rawText);
+        } catch (parseErr) {
+          if (res.ok) throw parseErr;
+        }
       }
-    } catch (_) {
+      if (!res.ok) {
+        const msg = formatPortCheckError(res.status, payload?.detail ?? (rawText || null));
+        setCustomCheck(null);
+        setCheckError(msg);
+        if (toast) toast.show(msg);
+        return;
+      }
+      setCustomCheck(payload);
+    } catch (err) {
+      const msg = formatPortCheckError(err);
+      setCustomCheck(null);
+      setCheckError(msg);
+      if (toast) toast.show(msg);
     } finally {
       setChecking(false);
     }
   };
 
-  const filteredPorts = allPorts.filter((item) => {
-    if (filterCategory !== "all" && item.category !== filterCategory) {
-      return false;
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const matchPort = String(item.port).includes(q);
-      const matchProc = (item.process_name || "").toLowerCase().includes(q);
-      const matchRepo = (item.repo_name || "").toLowerCase().includes(q);
-      const matchOwner = (item.repo_owner || "").toLowerCase().includes(q);
-      const matchPid = String(item.pid || "").includes(q);
-      return matchPort || matchProc || matchRepo || matchOwner || matchPid;
-    }
-    return true;
+  const filteredPorts = filterPorts(allPorts, {
+    category: filterCategory,
+    query: searchQuery
   });
+  const preFlightStatus = formatPreFlightStatus(customCheck);
 
   return (
     <div className="page-view active">
@@ -135,42 +161,70 @@ export function ActivePorts() {
             {checking ? "Checking..." : "Check Port Availability"}
           </button>
 
-          {customCheck && (
+          {checkError && (
+            <div
+              role="alert"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "12px",
+                background: "rgba(239, 68, 68, 0.12)",
+                border: "1px solid rgba(239, 68, 68, 0.35)",
+                borderRadius: "8px",
+                padding: "8px 14px",
+                fontSize: "0.84rem",
+                color: "#fca5a5",
+                fontWeight: 700
+              }}
+            >
+              {checkError}
+            </div>
+          )}
+
+          {preFlightStatus && (
             <div
               style={{
                 display: "flex",
                 alignItems: "center",
                 gap: "12px",
-                background: customCheck.in_use ? "rgba(245, 158, 11, 0.12)" : "rgba(16, 185, 129, 0.12)",
-                border: customCheck.in_use ? "1px solid rgba(245, 158, 11, 0.35)" : "1px solid rgba(16, 185, 129, 0.35)",
+                background: preFlightStatus.inUse ? "rgba(245, 158, 11, 0.12)" : "rgba(16, 185, 129, 0.12)",
+                border: preFlightStatus.inUse ? "1px solid rgba(245, 158, 11, 0.35)" : "1px solid rgba(16, 185, 129, 0.35)",
                 borderRadius: "8px",
                 padding: "8px 14px"
               }}
             >
-              {customCheck.in_use ? (
+              {preFlightStatus.inUse ? (
                 <>
                   <span style={{ fontSize: "0.84rem", color: "#fbbf24", fontWeight: 700 }}>
-                    Port {customCheck.port} is IN USE by{" "}
-                    {customCheck.processes?.map((p) => `${p.process_name} (PID ${p.pid})`).join(", ")}
+                    {preFlightStatus.message}
                   </span>
-                  {!customCheck.is_protected && (
+                  {preFlightStatus.canFree && (
                     <button
                       type="button"
                       className="btn btn-danger btn-sm"
-                      disabled={freeingPortNum === customCheck.port}
+                      disabled={freeingPortNum === preFlightStatus.port}
                       onClick={async () => {
-                        await onFreePort(customCheck.port);
-                        const res = await fetch(`/api/ports/check/${customCheck.port}`);
-                        if (res.ok) setCustomCheck(await res.json());
+                        await onFreePort(preFlightStatus.port);
+                        try {
+                          const res = await fetch(`/api/ports/check/${preFlightStatus.port}`);
+                          if (res.ok) {
+                            setCustomCheck(await res.json());
+                            setCheckError("");
+                          } else {
+                            setCheckError(formatPortCheckError(res.status));
+                          }
+                        } catch (err) {
+                          setCheckError(formatPortCheckError(err));
+                        }
                       }}
                     >
-                      Free Port {customCheck.port}
+                      Free Port {preFlightStatus.port}
                     </button>
                   )}
                 </>
               ) : (
                 <span style={{ fontSize: "0.84rem", color: "#10b981", fontWeight: 700 }}>
-                  Port {customCheck.port} is AVAILABLE for new applications
+                  {preFlightStatus.message}
                 </span>
               )}
             </div>
@@ -225,8 +279,8 @@ export function ActivePorts() {
                 <div className="project-card-body">
                   <h3 className="project-card-title">{repo.repo_name}</h3>
                   <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "8px" }}>
-                    Owner: <strong style={{ color: "var(--accent-primary)" }}>{repo.repo_owner || "Local"}</strong>
-                    {" · "}Process: <strong style={{ color: "#e2e8f0" }}>{repo.process_name} (PID {repo.pid})</strong>
+                    Owner: <strong style={{ color: "var(--accent-primary)" }}>{repo.repo_owner}</strong>
+                    {" · "}Process: <strong style={{ color: "#e2e8f0" }}>{formatProcessBadge(repo)}</strong>
                   </div>
                   <p className="project-card-path" title={repo.command_line || repo.workspace_path}>
                     {repo.command_line || repo.workspace_path}
@@ -359,7 +413,9 @@ export function ActivePorts() {
                     ? "3px solid #f59e0b"
                     : item.is_managed
                     ? "3px solid #00e599"
-                    : "3px solid #38bdf8"
+                    : "3px solid #38bdf8",
+                  borderTopLeftRadius: 0,
+                  borderBottomLeftRadius: 0
                 }}
               >
                 <div style={{ minWidth: "260px", flex: 1 }}>
@@ -375,7 +431,7 @@ export function ActivePorts() {
                       :{item.port}
                     </span>
                     <span style={{ fontWeight: 700, fontSize: "0.94rem", color: "#fff" }}>
-                      {item.repo_name ? `${item.repo_name}` : item.label}
+                      {formatPortLabel(item)}
                     </span>
                     <span
                       style={{
@@ -387,10 +443,10 @@ export function ActivePorts() {
                         fontFamily: "var(--font-mono)"
                       }}
                     >
-                      {item.process_name} · PID {item.pid}
+                      {formatProcessBadge(item)}
                     </span>
                     <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                      Bind: {item.addresses?.join(", ")}
+                      Bind: {formatAddresses(item.addresses)}
                     </span>
                   </div>
 
@@ -420,7 +476,7 @@ export function ActivePorts() {
                     Open (:{item.port})
                   </a>
 
-                  {!item.is_protected ? (
+                  {!isProtectedPort(item) ? (
                     <button
                       type="button"
                       className="btn btn-danger btn-sm"
@@ -439,7 +495,7 @@ export function ActivePorts() {
                         padding: "4px 10px"
                       }}
                     >
-                      System Protected
+                      {getPortProtectionReason(item) || "System Protected"}
                     </span>
                   )}
                 </div>

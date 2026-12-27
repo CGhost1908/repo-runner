@@ -1,5 +1,5 @@
 from backend.config import get_settings
-from backend.models import RunRequest, RunStatus, LogMessage
+from backend.models import RunRequest
 
 def test_settings_default_values():
     settings = get_settings()

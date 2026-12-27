@@ -1,34 +1,51 @@
 import React, { useState, useEffect } from "react";
 import { useOutletContext } from "react-router-dom";
+import {
+  DEFAULT_SETTINGS,
+  formatAltPortsInput,
+  formatSettingsError,
+  maskApiKey,
+  normalizeSettings,
+  validateAndBuildSettingsPayload,
+} from "./settingsHelpers.js";
 
 export function Settings() {
   const { toast, onRefreshStats } = useOutletContext();
-  const [settings, setSettings] = useState({
-    default_ai_engine: "ollama",
-    ollama_url: "http://localhost:11434",
-    openai_key: "",
-    gemini_key: "",
-    default_port: 8000,
-    alt_ports: [8001, 8002, 3000, 5000],
-    preferred_env: "venv",
-    workspace_dir: ""
-  });
-  const [altPortsInput, setAltPortsInput] = useState("8001, 8002, 3000, 5000");
+  const [settings, setSettings] = useState(() => normalizeSettings(DEFAULT_SETTINGS));
+  const [altPortsInput, setAltPortsInput] = useState(() =>
+    formatAltPortsInput(DEFAULT_SETTINGS.alt_ports)
+  );
   const [isSaving, setIsSaving] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [saveError, setSaveError] = useState("");
 
   useEffect(() => {
     const fetchSettings = async () => {
+      setLoadError("");
       try {
         const res = await fetch("/api/settings");
         if (res.ok) {
           const data = await res.json();
-          setSettings(data);
-          if (data.alt_ports) {
-            setAltPortsInput(data.alt_ports.join(", "));
-          }
+          const normalized = normalizeSettings(data);
+          setSettings(normalized);
+          setAltPortsInput(formatAltPortsInput(normalized.alt_ports));
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          const msg = formatSettingsError("fetch", {
+            status: res.status,
+            statusText: res.statusText,
+            data: errData,
+          });
+          setLoadError(msg);
+          toast?.show?.(msg, "error");
         }
       } catch (err) {
         console.error("Fetch settings error:", err);
+        const msg = formatSettingsError("fetch", { error: err });
+        if (msg) {
+          setLoadError(msg);
+          toast?.show?.(msg, "error");
+        }
       }
     };
     fetchSettings();
@@ -36,36 +53,51 @@ export function Settings() {
 
   const handleSave = async (e) => {
     e.preventDefault();
+    setSaveError("");
+
+    const validation = validateAndBuildSettingsPayload(settings, altPortsInput);
+    if (!validation.valid) {
+      setSaveError(validation.error);
+      toast?.show?.(validation.error, "error");
+      return;
+    }
+
     setIsSaving(true);
-
-    const parsedAltPorts = altPortsInput
-      .split(",")
-      .map((s) => parseInt(s.trim(), 10))
-      .filter((n) => !isNaN(n));
-
-    const payload = {
-      ...settings,
-      alt_ports: parsedAltPorts
-    };
-
     try {
       const res = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(validation.payload),
       });
       if (res.ok) {
-        toast.show("Settings saved successfully.");
+        setSettings(validation.payload);
+        setAltPortsInput(formatAltPortsInput(validation.payload.alt_ports));
+        toast?.show?.("Settings saved successfully.");
         if (onRefreshStats) onRefreshStats();
       } else {
-        alert("Could not save settings.");
+        const errData = await res.json().catch(() => ({}));
+        const msg = formatSettingsError("save", {
+          status: res.status,
+          statusText: res.statusText,
+          data: errData,
+        });
+        setSaveError(msg);
+        toast?.show?.(msg, "error");
       }
     } catch (err) {
-      alert("Save error: " + err.message);
+      const msg = formatSettingsError("save", { error: err });
+      if (msg) {
+        setSaveError(msg);
+        toast?.show?.(msg, "error");
+      }
     } finally {
       setIsSaving(false);
     }
   };
+
+  const activeError = saveError || loadError;
+  const maskedOpenAiKey = maskApiKey(settings.openai_key);
+  const maskedGeminiKey = maskApiKey(settings.gemini_key);
 
   return (
     <div className="page-view active">
@@ -78,6 +110,18 @@ export function Settings() {
           {isSaving ? "Saving..." : "Save Changes"}
         </button>
       </div>
+
+      {activeError && (
+        <div
+          role="alert"
+          className="empty-state"
+          style={{ padding: "14px 18px", marginBottom: "16px", borderColor: "var(--error-color, #f43f5e)" }}
+        >
+          <p className="empty-text" style={{ color: "var(--error-color, #f43f5e)", margin: 0 }}>
+            {activeError}
+          </p>
+        </div>
+      )}
 
       <form onSubmit={handleSave}>
         <div className="settings-form-grid">
@@ -123,6 +167,9 @@ export function Settings() {
                 value={settings.openai_key}
                 onChange={(e) => setSettings({ ...settings, openai_key: e.target.value })}
               />
+              {maskedOpenAiKey && (
+                <span className="field-hint">Configured key: {maskedOpenAiKey}</span>
+              )}
             </div>
 
             <div className="form-row">
@@ -135,6 +182,9 @@ export function Settings() {
                 value={settings.gemini_key}
                 onChange={(e) => setSettings({ ...settings, gemini_key: e.target.value })}
               />
+              {maskedGeminiKey && (
+                <span className="field-hint">Configured key: {maskedGeminiKey}</span>
+              )}
             </div>
           </div>
 
@@ -152,7 +202,7 @@ export function Settings() {
                 type="number"
                 className="text-input"
                 value={settings.default_port}
-                onChange={(e) => setSettings({ ...settings, default_port: parseInt(e.target.value, 10) || 8000 })}
+                onChange={(e) => setSettings({ ...settings, default_port: e.target.value })}
               />
             </div>
 

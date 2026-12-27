@@ -1,7 +1,8 @@
-import os
 from pathlib import Path
-from typing import Optional
 from backend.services.detector import StackInfo
+from backend.services.stack_info import REPO_SKIP_DIRS, iter_repo_files
+
+STATIC_PAGE_DIRS = ("site", "docs", "public", "www", "web", "dist", "build")
 
 class AIPlanner:
     """
@@ -17,10 +18,31 @@ class AIPlanner:
 
         # Check README.md
         readme_path = repo_dir / "README.md"
-        readme_content = ""
         if readme_path.exists():
-            readme_content = readme_path.read_text(encoding="utf-8", errors="ignore")[:2000].lower()
             decision_logs.append("📄 README.md analyzed.")
+
+        # Check .NET (C# / F# / ASP.NET Core)
+        csproj_files = list(
+            iter_repo_files(repo_dir, (".csproj",), skip_dirs=REPO_SKIP_DIRS | {"test"})
+        )
+        if csproj_files or list(repo_dir.glob("*.sln")):
+            target_proj = csproj_files[0].relative_to(repo_dir).as_posix() if csproj_files else "."
+            decision_logs.append(f"✨ [AI Diagnosis] .NET / ASP.NET Core project detected ({target_proj}).")
+            decision_logs.append(f"💡 [AI Decision] Building and launching via dotnet CLI on port {port}.")
+            proj_arg = f'"{target_proj}"' if any(c.isspace() for c in target_proj) else target_proj
+            run_cmd = (
+                f"dotnet run --project {proj_arg} --no-launch-profile --urls http://0.0.0.0:{port}"
+                if target_proj != "."
+                else f"dotnet run --no-launch-profile --urls http://0.0.0.0:{port}"
+            )
+            return StackInfo(
+                framework="dotnet",
+                is_standard=True,
+                install_command=f'dotnet build "{target_proj}"' if target_proj != "." else "dotnet build",
+                run_command=run_cmd,
+                has_dockerfile=(repo_dir / "Dockerfile").exists(),
+                entrypoint=target_proj
+            ), decision_logs
 
         # Check Static Web
         if (repo_dir / "index.html").exists():
@@ -80,19 +102,34 @@ class AIPlanner:
             return StackInfo(
                 framework="docker_native",
                 is_standard=False,
-                install_command=None,
-                run_command=f"docker build -t repo_runner_app . && docker run -p {port}:{port} repo_runner_app",
+                # Fix #57: argv'de '&&' kabuk zinciri degil; build kurulum adimi, run baslatma adimi
+                install_command="docker build -t repo_runner_app .",
+                run_command=f"docker run -p {port}:{port} repo_runner_app",
                 has_dockerfile=True,
                 entrypoint="Dockerfile"
             ), decision_logs
 
-        # Fallback: Static file server
-        decision_logs.append("⚠️ [AI Warning] No custom server structure found; serving root directory via HTTP server.")
+        # Fallback: a page under a conventional folder (project site, docs, build output)
+        page_dir = next((d for d in STATIC_PAGE_DIRS if (repo_dir / d / "index.html").is_file()), None)
+        if page_dir:
+            decision_logs.append(f"⚠️ [AI Warning] No server found; serving the static page in {page_dir}/ "
+                                 "(may be the project's website, not the app itself).")
+            return StackInfo(
+                framework="static_html",
+                is_standard=False,
+                install_command=None,
+                run_command=f"python -m http.server {port} --directory {page_dir}",
+                has_dockerfile=False,
+                entrypoint=f"{page_dir}/index.html"
+            ), decision_logs
+
+        # A raw directory listing is never the app: say so instead of reporting it as live
+        decision_logs.append("⚠️ [AI Warning] No custom server structure or index.html found; nothing to serve.")
         return StackInfo(
-            framework="generic_http",
+            framework="no_web_entry",
             is_standard=False,
             install_command=None,
-            run_command=f"python -m http.server {port}",
+            run_command=None,
             has_dockerfile=False,
             entrypoint=None
         ), decision_logs

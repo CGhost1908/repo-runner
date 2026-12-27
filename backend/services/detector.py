@@ -1,22 +1,155 @@
-from dataclasses import dataclass, field
+import ast
 import json
+import logging
 import re
+import shlex
+import tomllib
 from pathlib import Path
 from typing import Optional, List
 
-@dataclass
-class StackInfo:
-    framework: str
-    is_standard: bool
-    install_command: Optional[str]
-    run_command: Optional[str]
-    has_dockerfile: bool
-    entrypoint: Optional[str] = None
-    detected_files: List[str] = field(default_factory=list)
-    services: List[dict] = field(default_factory=list)
-    env_vars: List[dict] = field(default_factory=list)
+from backend.services.stack_info import (  # noqa: F401
+    PY_PROJECT_FILES, PY_SERVICE_DIRS, StackInfo, find_python_service_dir, find_requirements, iter_repo_files,
+    read_text_any, fix86_root_note, dockerfile_serves, runnable_example_project,
+)
+from backend.services.detector_gae import gae_signal
+from backend.services.detector_native import native_signal
+from backend.services.detector_node import NodeInspectMixin
+from backend.services.detector_env import EnvScanMixin
+from backend.services.detector_ai import AiScanMixin
+from backend.services.detector_langs import LanguageAnalyzeMixin, _FIX75_NOTE, jvm_go_non_web
 
-class StackDetector:
+
+_SHELL_ONLY_BINS = frozenset({"bash", "/bin/bash", "sh", "/bin/sh", "zsh", "/bin/zsh"})
+_IMPORT_SCAN_CHARS = 300_000
+_WEB_ENTRY_CMDS = ("uvicorn", "gunicorn", "flask", "django", "streamlit", "gradio", "chainlit")
+
+
+logger = logging.getLogger(__name__)
+
+
+def _dockerfile_is_shell_only(path: Path) -> bool:
+    """Return True when Dockerfile has no EXPOSE and its last CMD/ENTRYPOINT is an interactive shell."""
+    if not path.is_file():
+        return False
+    instructions: List[str] = []
+    buf = ""
+    for raw in read_text_any(path).splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.endswith("\\"):
+            buf = f"{buf} {stripped[:-1]}".strip()
+            continue
+        line = f"{buf} {stripped}".strip() if buf else stripped
+        buf = ""
+        instructions.append(line)
+    if buf:
+        instructions.append(buf)
+
+    last_cmd_or_entry: Optional[str] = None
+    for inst in instructions:
+        if re.match(r"^EXPOSE\b", inst, re.I):
+            return False
+        m = re.match(r"^(?:CMD|ENTRYPOINT)\s+(.+)$", inst, re.I)
+        if m:
+            last_cmd_or_entry = m.group(1).strip()
+
+    if not last_cmd_or_entry:
+        return False
+
+    tokens: Optional[List[str]] = None
+    if last_cmd_or_entry.startswith("["):
+        try:
+            parsed = json.loads(last_cmd_or_entry)
+            if isinstance(parsed, list) and all(isinstance(x, str) for x in parsed):
+                tokens = parsed
+        except ValueError:
+            tokens = None
+    if tokens is None:
+        try:
+            tokens = shlex.split(last_cmd_or_entry)
+        except ValueError:
+            tokens = last_cmd_or_entry.split()
+
+    if not tokens or tokens[0].strip() not in _SHELL_ONLY_BINS:
+        return False
+    return all(
+        arg.startswith("-") and (arg.startswith("--") or "c" not in arg[1:])
+        for arg in tokens[1:]
+    )
+
+
+def _is_nonempty_scripts_expr(expr: ast.AST) -> bool:
+    if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        return len(expr.elts) > 0
+    if isinstance(expr, ast.ListComp) and expr.generators:
+        it = expr.generators[0].iter
+        if isinstance(it, (ast.List, ast.Tuple, ast.Set)):
+            return len(it.elts) > 0
+        return True
+    return False
+
+
+def _setup_py_has_scripts(repo_dir: Path) -> bool:
+    """Return True when setup.py defines a non-empty scripts=[...] list or assignment."""
+    setup_py = repo_dir / "setup.py"
+    if not setup_py.is_file():
+        return False
+    try:
+        tree = ast.parse(read_text_any(setup_py))
+    except (SyntaxError, ValueError, OSError):
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func_name = node.func.id if isinstance(node.func, ast.Name) else (
+                node.func.attr if isinstance(node.func, ast.Attribute) else None
+            )
+            if func_name == "setup":
+                for kw in node.keywords:
+                    if kw.arg == "scripts" and _is_nonempty_scripts_expr(kw.value):
+                        return True
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "scripts":
+                    if _is_nonempty_scripts_expr(node.value):
+                        return True
+    return False
+
+
+def _has_go_main(repo_dir: Path) -> bool:
+    """Return True when the repo has a root or non-skipped subdirectory main.go."""
+    if (repo_dir / "main.go").is_file():
+        return True
+    return any(p.name == "main.go" for p in iter_repo_files(repo_dir, (".go",), max_files=200))
+
+
+_EXT_NAME = re.compile(r"^(flask|django|djangorestframework|drf|fastapi|starlette|streamlit|gradio|sanic|pyramid"
+                       r"|tornado|quart|litestar|wagtail)[-_.]", re.IGNORECASE)
+
+
+def _python_framework_extension(repo_dir: Path) -> bool:
+    """Fix #127: paket adi bir web catisi eklentisi gibi (Flask-Security, django-*, streamlit-*) ya da PyPI
+    siniflandiricisi 'Topic :: Software Development :: Libraries' ise depo bir kutuphanedir.
+
+    Fix #823 (dj-bolt/django-bolt): README'sinde sunucu komutu belgelenen bir `example/` Django projesi varsa kutuphane
+    sayilmaz (runnable_example_project)."""
+    if runnable_example_project(repo_dir):
+        return False
+    for name in ("pyproject.toml", "setup.cfg", "setup.py"):
+        f = repo_dir / name
+        if not f.is_file():
+            continue
+        text = read_text_any(f)
+        if "Topic :: Software Development :: Libraries" in text:
+            return True
+        m = re.search(r"""^\s*name\s*[=:]\s*["']?([\w.-]+)""", text, re.MULTILINE) or \
+            re.search(r"""\bname\s*=\s*["']([\w.-]+)["']""", text)
+        if m and _EXT_NAME.match(m.group(1)):
+            return True
+    return False
+
+
+class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyzeMixin):
     def _find_entrypoint(self, repo_dir: Path, candidates: List[str]) -> Optional[str]:
         # 1. Check root directory first
         for name in candidates:
@@ -31,288 +164,495 @@ class StackDetector:
                         return f"{sub}/{name}"
         return None
 
-    def _inspect_package_json(self, pkg_path: Path, default_port: int) -> dict:
-        """
-        Inspects a package.json file to determine whether it is a Frontend or Backend Node service,
-        its framework (vite, nextjs, react, vue, express, node), and optimal install/run commands.
-        """
-        try:
-            data = json.loads(pkg_path.read_text(encoding="utf-8", errors="ignore"))
-        except Exception:
-            data = {}
-
-        scripts = data.get("scripts") or {}
-        deps = {}
-        if isinstance(data.get("dependencies"), dict):
-            deps.update(data["dependencies"])
-        if isinstance(data.get("devDependencies"), dict):
-            deps.update(data["devDependencies"])
-
-        dep_keys = {k.lower() for k in deps.keys()}
-        dev_script = str(scripts.get("dev") or "")
-        start_script = str(scripts.get("start") or "")
-
-        is_vite = "vite" in dep_keys or "vite" in dev_script
-        is_next = "next" in dep_keys or "next" in dev_script
-        is_cra = "react-scripts" in dep_keys
-        is_vue = "@vue/cli-service" in dep_keys or "vue" in dep_keys
-        is_astro = "astro" in dep_keys
-        is_express = any(k in dep_keys for k in ("express", "fastify", "@nestjs/core", "koa"))
-
-        if is_vite:
-            return {
-                "role": "frontend",
-                "name": "Frontend Client (Vite)",
-                "framework": "vite",
-                "install_command": "npm install",
-                "run_command": f"npm run dev -- --host 0.0.0.0 --port {default_port}",
-                "port": default_port
-            }
-        if is_next:
-            return {
-                "role": "frontend",
-                "name": "Frontend Web (Next.js)",
-                "framework": "nextjs",
-                "install_command": "npm install",
-                "run_command": f"npm run dev -- -p {default_port}",
-                "port": default_port
-            }
-        if is_cra:
-            return {
-                "role": "frontend",
-                "name": "Frontend Client (React)",
-                "framework": "react",
-                "install_command": "npm install",
-                "run_command": f"PORT={default_port} npm start",
-                "port": default_port
-            }
-        if is_astro:
-            return {
-                "role": "frontend",
-                "name": "Frontend Client (Astro)",
-                "framework": "astro",
-                "install_command": "npm install",
-                "run_command": f"npm run dev -- --host 0.0.0.0 --port {default_port}",
-                "port": default_port
-            }
-        if is_vue:
-            return {
-                "role": "frontend",
-                "name": "Frontend Client (Vue)",
-                "framework": "vue",
-                "install_command": "npm install",
-                "run_command": f"npm run dev -- --port {default_port}" if "dev" in scripts else f"npm run serve -- --port {default_port}",
-                "port": default_port
-            }
-        if is_express and "react" not in dep_keys:
-            run_cmd = "npm run dev" if "dev" in scripts else f"PORT={default_port} npm start"
-            return {
-                "role": "backend",
-                "name": "Backend API (Node.js)",
-                "framework": "node",
-                "install_command": "npm install",
-                "run_command": run_cmd,
-                "port": default_port
-            }
-
-        # Fallback Node package.json
-        run_cmd = f"PORT={default_port} npm start"
-        if "dev" in scripts and "start" not in scripts:
-            run_cmd = f"npm run dev -- --port {default_port}"
-        return {
-            "role": "frontend" if ("react" in dep_keys or "vite" in dev_script) else "backend",
-            "name": "Node.js Service",
-            "framework": "node",
-            "install_command": "npm install",
-            "run_command": run_cmd,
-            "port": default_port
-        }
-
-    def _detect_frontend_subservice(self, repo_dir: Path, fe_port: int) -> Optional[dict]:
-        """Checks common frontend subdirectories or root package.json for a frontend tier."""
-        for sub in ["frontend", "client", "web", "ui"]:
-            pkg = repo_dir / sub / "package.json"
-            if pkg.exists():
-                info = self._inspect_package_json(pkg, fe_port)
-                info["id"] = "frontend"
-                info["role"] = "frontend"
-                info["working_dir"] = sub
-                return info
-
-        root_pkg = repo_dir / "package.json"
-        if root_pkg.exists():
-            info = self._inspect_package_json(root_pkg, fe_port)
-            info["id"] = "frontend"
-            info["role"] = "frontend"
-            info["working_dir"] = "."
-            return info
-
+    def _find_importing_file(self, repo_dir: Path, needles: tuple, preferred: List[str]) -> Optional[str]:
+        """Python file that imports a UI framework (streamlit/gradio): preferred names first, then any root/src *.py."""
+        found = self._find_entrypoint(repo_dir, preferred)
+        if found:
+            return found
+        for sub in ("", "src", "app"):
+            d = repo_dir / sub if sub else repo_dir
+            if not d.is_dir():
+                continue
+            for f in sorted(d.glob("*.py")):
+                try:
+                    # Fix #122: tek dosyalik uygulamalarda import fonksiyon icinde, dosyanin derinlerinde olabilir
+                    # (job_hunter_agent.py: 129 KB, 'import streamlit' 94. KB'ta). Sinir 20 KB -> 300 KB.
+                    head = f.read_text(encoding="utf-8", errors="ignore")[:_IMPORT_SCAN_CHARS]
+                except OSError:
+                    continue
+                if any(n in head for n in needles):
+                    return f.relative_to(repo_dir).as_posix()
         return None
 
-    def scan_env_variables(self, repo_dir: Path) -> List[dict]:
-        """
-        Scans .env.example, .env, Python config/source files, and Frontend JS/TS files
-        for API keys, credentials, and environment variables.
-        """
-        IGNORED_KEYS = {
-            "PATH", "PYTHONPATH", "HOME", "USERPROFILE", "PORT", "HOST",
-            "NODE_ENV", "VITE_DEV_SERVER_URL", "FLASK_HOST", "FLASK_PORT",
-            "FLASK_DEBUG", "DEBUG", "CI", "PYTEST_CURRENT_TEST", "VIRTUAL_ENV"
-        }
-        PLACEHOLDER_VALUES = {
-            "", "none", "null", "your_api_key", "your_api_key_here", "your_key_here",
-            "your-key-here", "changeme", "replace_me", "xxx", "todo"
-        }
-
-        def _is_placeholder(val: str) -> bool:
-            v = (val or "").strip().strip('"').strip("'").lower()
-            if v in PLACEHOLDER_VALUES:
-                return True
-            if v.startswith("your_") or v.startswith("<") or v.endswith("_here"):
-                return True
-            return False
-
-        def _is_secret_key(k: str) -> bool:
-            ku = k.upper()
-            return any(tok in ku for tok in ("KEY", "SECRET", "TOKEN", "PASSWORD", "CREDENTIAL", "AUTH"))
-
-        # 1. Read existing .env values across root and common subdirs
-        existing_env: dict[str, str] = {}
-        env_line_re = re.compile(r"^\s*(?:export\s+)?([A-Z][A-Z0-9_]{1,})\s*=\s*(.*)$")
-
-        for sub in [".", "backend", "frontend", "client", "server", "api"]:
-            env_file = repo_dir / sub / ".env" if sub != "." else repo_dir / ".env"
-            if env_file.exists() and env_file.is_file():
-                try:
-                    for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-                        clean = line.strip()
-                        if not clean or clean.startswith("#"):
-                            continue
-                        m = env_line_re.match(clean)
-                        if m:
-                            k, v = m.group(1), m.group(2).split("#")[0].strip().strip('"').strip("'")
-                            if k not in IGNORED_KEYS and not _is_placeholder(v):
-                                existing_env[k] = v
-                except Exception:
-                    pass
-
-        discovered: dict[str, dict] = {}
-
-        def _register_var(key: str, default_val: str, source_label: str):
-            if not key or key in IGNORED_KEYS or len(key) < 3:
-                return
-            clean_def = (default_val or "").strip().strip('"').strip("'")
-            if _is_placeholder(clean_def):
-                clean_def = ""
-            current_val = existing_env.get(key, "")
-            is_empty = not bool(current_val or clean_def)
-
-            if key not in discovered:
-                discovered[key] = {
-                    "key": key,
-                    "value": current_val,
-                    "default_value": clean_def,
-                    "is_secret": _is_secret_key(key),
-                    "is_empty": is_empty,
-                    "source": source_label
-                }
-            else:
-                if clean_def and not discovered[key]["default_value"]:
-                    discovered[key]["default_value"] = clean_def
-                    discovered[key]["is_empty"] = not bool(discovered[key]["value"] or clean_def)
-
-        # 2. Scan .env.example / .env.sample / .env.template / .env
-        for sub in [".", "backend", "frontend", "client", "server", "api"]:
-            base = repo_dir / sub if sub != "." else repo_dir
-            for fname in [".env.example", ".env.sample", ".env.template", ".env"]:
-                fpath = base / fname
-                if fpath.exists() and fpath.is_file():
-                    rel_label = f"{sub}/{fname}" if sub != "." else fname
-                    try:
-                        for line in fpath.read_text(encoding="utf-8", errors="ignore").splitlines():
-                            clean = line.strip()
-                            if not clean or clean.startswith("#"):
-                                continue
-                            m = env_line_re.match(clean)
-                            if m:
-                                k, v = m.group(1), m.group(2).split("#")[0].strip()
-                                _register_var(k, v, rel_label)
-                    except Exception:
-                        pass
-
-        # 3. Scan Python files for os.getenv / os.environ.get and Pydantic BaseSettings fields
-        py_getenv_re = re.compile(
-            r"""os\.(?:getenv|environ\.get)\(\s*['"]([A-Z][A-Z0-9_]{2,})['"](?:\s*,\s*['"]([^'"]*)['"])?\s*\)"""
-        )
-        py_environ_bracket_re = re.compile(r"""os\.environ\[\s*['"]([A-Z][A-Z0-9_]{2,})['"]\s*\]""")
-        pydantic_field_re = re.compile(
-            r"""^\s*([A-Z][A-Z0-9_]{2,})\s*:\s*(?:Optional\[)?str(?:\])?\s*=\s*['"]([^'"]*)['"]""",
-            re.MULTILINE
-        )
-        INTERESTING_KEYWORDS = (
-            "KEY", "TOKEN", "SECRET", "PASSWORD", "URL", "URI", "API",
-            "SUPABASE", "FIREBASE", "OPENAI", "GEMINI", "GROQ", "ANTHROPIC",
-            "STEAM", "DATABASE", "MODEL", "PROVIDER", "OLLAMA", "HUGGINGFACE"
-        )
-
-        SKIP_DIRS = {".venv", "venv", "env", "node_modules", "__pycache__", ".git", "dist", "build", "tests", "docs"}
-        py_count = 0
-        try:
-            for py_file in repo_dir.rglob("*.py"):
-                if {p.lower() for p in py_file.parts} & SKIP_DIRS:
-                    continue
-                py_count += 1
-                if py_count > 65:
-                    break
-                rel_path = py_file.relative_to(repo_dir).as_posix()
-                content = py_file.read_text(encoding="utf-8", errors="ignore")
-
-                for m in py_getenv_re.finditer(content):
-                    k, def_v = m.group(1), m.group(2) or ""
-                    if any(w in k for w in INTERESTING_KEYWORDS):
-                        _register_var(k, def_v, rel_path)
-
-                for m in py_environ_bracket_re.finditer(content):
-                    k = m.group(1)
-                    if any(w in k for w in INTERESTING_KEYWORDS):
-                        _register_var(k, "", rel_path)
-
-                if "BaseSettings" in content or "config" in py_file.name.lower():
-                    for m in pydantic_field_re.finditer(content):
-                        k, def_v = m.group(1), m.group(2) or ""
-                        if any(w in k for w in INTERESTING_KEYWORDS):
-                            _register_var(k, def_v, rel_path)
-        except Exception:
-            pass
-
-        # 4. Scan Frontend JS/TS files for import.meta.env.VITE_* and process.env.REACT_APP_* / NEXT_PUBLIC_*
-        fe_env_re = re.compile(
-            r"""(?:import\.meta\.env\.|process\.env\.)((?:VITE_|REACT_APP_|NEXT_PUBLIC_)[A-Z0-9_]+)"""
-        )
-        fe_count = 0
-        try:
-            for ext in ("*.js", "*.jsx", "*.ts", "*.tsx"):
-                for fe_file in repo_dir.rglob(ext):
-                    if {p.lower() for p in fe_file.parts} & SKIP_DIRS:
-                        continue
-                    fe_count += 1
-                    if fe_count > 80:
-                        break
-                    rel_path = fe_file.relative_to(repo_dir).as_posix()
-                    content = fe_file.read_text(encoding="utf-8", errors="ignore")
-                    for m in fe_env_re.finditer(content):
-                        _register_var(m.group(1), "", rel_path)
-        except Exception:
-            pass
-
-        results = list(discovered.values())
-        # Sort: empty secrets first, then other empty vars, then secrets, then alphabetical
-        results.sort(key=lambda item: (not item["is_empty"], not item["is_secret"], item["key"]))
-        return results
 
     def analyze(self, repo_dir: Path, port: int = 8000) -> StackInfo:
+        try:
+            return self._analyze_checked(repo_dir, port)
+        except Exception as exc:  # Fix #169: algilayici hatasi 500 olmaz; traceback gunluge yazilir
+            logger.exception("Yigin algilama basarisiz: %s", repo_dir)
+            note = f"algilanamadi: {type(exc).__name__}: {exc}"
+            return StackInfo(framework="unknown", is_standard=False, install_command=None, run_command=None,
+                             has_dockerfile=False, detected_files=[note], services=[], env_vars=[])
+
+    def analyze_root_package(self, repo_dir: Path, port: int) -> StackInfo:
+        """Fix #790: baska yigin secilse de yalniz kokteki package.json'un servisi (Node surumu uymuyorsa kapsayicida)."""
+        pkg = self._inspect_package_json(repo_dir / "package.json", port)
+        service = {"id": "frontend", "role": "frontend", "name": pkg["name"], "framework": pkg["framework"], "working_dir": ".",
+                   "install_command": pkg["install_command"], "run_command": pkg["run_command"],
+                   "port": pkg.get("port") or port, "enabled": True}
+        info = StackInfo(framework="node", is_standard=True, install_command=service["install_command"],
+                         run_command=service["run_command"], has_dockerfile=False, detected_files=["package.json"],
+                         services=[service] if service["run_command"] else [], env_vars=[])
+        return self._apply_node_era(info, repo_dir)
+
+    def _analyze_checked(self, repo_dir: Path, port: int) -> StackInfo:
+        backstage = self._detect_backstage(repo_dir)
+        if backstage:
+            return backstage
+        node_cli_reason = self._node_cli_reason(repo_dir)
+        if node_cli_reason:
+            return StackInfo(framework="cli", is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=False, detected_files=[node_cli_reason],
+                             services=[], env_vars=[])
+        if self._is_node_library(repo_dir):
+            return StackInfo(framework="library", is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=(repo_dir / "Dockerfile").exists(), detected_files=["package.json"],
+                             services=[], env_vars=[])
+        gae_reason = gae_signal(repo_dir)
+        if gae_reason:
+            return StackInfo(framework="gae_platform", is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=(repo_dir / "Dockerfile").exists(),
+                             detected_files=[f"gae: {gae_reason}"], services=[], env_vars=[])
+        native = native_signal(repo_dir)
+        if native:
+            return StackInfo(framework=native[0], is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=False, detected_files=[native[1]], services=[], env_vars=[])
+        self._fix68_notes = []
+        info = self._analyze_raw(repo_dir, port)
+        from backend.services.dotnet_docker import maybe_containerize
+        info = maybe_containerize(info, repo_dir)  # Fix #135: kurulu olmayan .NET SDK ana surumu -> resmi imaj
+        fix86 = fix86_root_note(repo_dir)  # Fix #86: kök araç-yalnız requirements.txt atlandı notu
+        for note in self._fix68_notes + ([fix86] if fix86 else []):  # Fix #68: atlanan .NET projesi notu
+            if note not in info.detected_files:
+                info.detected_files = list(info.detected_files or []) + [note]
+        ext_reason = self._browser_extension_signal(repo_dir, info)
+        if ext_reason:
+            return StackInfo(framework="browser_extension", is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=(repo_dir / "Dockerfile").exists(),
+                             detected_files=[ext_reason], services=[], env_vars=[])
+        if (
+            info.framework == "generic_python"
+            and not (repo_dir / "Dockerfile").exists()
+            and _FIX75_NOTE in (info.detected_files or ())
+        ):
+            return StackInfo(framework="cli", is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=False, detected_files=info.detected_files, services=[], env_vars=[])
+        desktop_reason = self._python_desktop_reason(repo_dir, info)
+        if desktop_reason:
+            notes = list(info.detected_files or [])
+            if desktop_reason not in notes:
+                notes.append(desktop_reason)
+            return StackInfo(
+                framework="desktop",
+                is_standard=True,
+                install_command=None,
+                run_command=None,
+                has_dockerfile=info.has_dockerfile,
+                entrypoint=info.entrypoint,
+                detected_files=notes,
+                services=[],
+                env_vars=info.env_vars,
+                ai_requirements=info.ai_requirements,
+            )
+        non_web = jvm_go_non_web(repo_dir, info.framework) if len(info.services or []) <= 1 else None
+        if non_web:  # Fix #168
+            return StackInfo(framework=non_web[0], is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=False, detected_files=[non_web[1]], services=[], env_vars=[])
+        from backend.services.scope_evidence import not_a_server
+        tool = not_a_server(repo_dir, info)
+        if tool:  # Fix #947-#949
+            return StackInfo(framework=tool[0], is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=info.has_dockerfile, detected_files=[*(info.detected_files or []), tool[1]],
+                             services=[], env_vars=[])
+        from backend.services import compose_published_app, documented_entry, image_with_ui, no_command_rules
+        web_ui = no_command_rules.web_ui_script(repo_dir, port, info)  # Fix #540
+        if web_ui:
+            return web_ui
+        if self._is_python_library(repo_dir, info):
+            return StackInfo(framework="library", is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=False, detected_files=info.detected_files, services=[], env_vars=[])
+        if self._is_python_cli(repo_dir, info):
+            return StackInfo(framework="cli", is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=False, detected_files=info.detected_files, services=[], env_vars=[])
+        info = documented_entry.wrapped_asgi(repo_dir, port, info)  # Fix #557
+        info = image_with_ui.prefer_image(repo_dir, port, info)  # Fix #562
+        info = compose_published_app.prefer_image(repo_dir, port, info)  # Fix #651
+        info = no_command_rules.apply(repo_dir, port, info)  # Fix #540+: komutsuz biten algilama
+        return self._apply_node_era(info, repo_dir)
+
+    EXT_MANIFEST_DIRS = ("", "app", "src", "public", "extension")
+    EXT_MANIFEST_KEYS = (
+        "permissions", "host_permissions", "background", "content_scripts",
+        "browser_action", "page_action", "action", "chrome_url_overrides",
+        "devtools_page", "omnibox",
+    )
+    NODE_WEB_SERVERS = frozenset(("express", "fastify", "next", "@nestjs/core", "koa"))
+
+    @classmethod
+    def _has_web_server(cls, repo_dir: Path, info: StackInfo) -> bool:
+        """True when the repo contains a Node, Python, Go, Rust, or .NET web server."""
+        for rel in ("package.json", "server/package.json", "backend/package.json", "api/package.json"):
+            pkg = repo_dir / rel
+            if not pkg.is_file():
+                continue
+            try:
+                data = json.loads(read_text_any(pkg))
+            except (ValueError, OSError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            for section in ("dependencies", "devDependencies"):
+                deps = data.get(section)
+                if isinstance(deps, dict) and any(k.lower() in cls.NODE_WEB_SERVERS for k in deps):
+                    return True
+        if info.framework in ("unknown", "static_html", "node"):
+            return any((s.get("framework") or "") in ("express", "fastify", "nextjs", "nestjs", "koa")
+                       for s in (info.services or []))
+        if info.framework == "generic_python":
+            deps = cls._python_deps_text(repo_dir)
+            return any(re.search(rf"[\"'\s]{d}\b", deps) for d in cls.PY_WEB_DEPS)
+        return True
+
+    # Fix #303: kok paketi bir web uygulama catisi + dev/start betigi tasiyorsa alt klasordeki manifest.json
+    # (PWA/dagitim varligi, test yardimcisi) eklenti kaniti degildir; eklenti araci varsa bu kural devreye girmez.
+    WEB_APP_FRAMEWORK_DEPS = frozenset((
+        "@sveltejs/kit", "vite", "nuxt", "astro", "@remix-run/dev", "@remix-run/react", "@remix-run/node",
+        "@react-router/dev",
+    ))
+    EXT_TOOLING_DEPS = frozenset((
+        "@crxjs/vite-plugin", "vite-plugin-web-extension", "@samrum/vite-plugin-web-extension", "wxt", "plasmo",
+        "webextension-polyfill", "@types/chrome", "@types/webextension-polyfill", "web-ext", "crx",
+    ))
+
+    @classmethod
+    def _root_is_web_app(cls, repo_dir: Path) -> bool:
+        pkg = repo_dir / "package.json"
+        if not pkg.is_file():
+            return False
+        try:
+            data = json.loads(read_text_any(pkg))
+        except (ValueError, OSError):
+            return False
+        if not isinstance(data, dict):
+            return False
+        names: set = set()
+        for section in ("dependencies", "devDependencies"):
+            deps = data.get(section)
+            if isinstance(deps, dict):
+                names.update(k.lower() for k in deps)
+        if not (names & cls.WEB_APP_FRAMEWORK_DEPS) or (names & cls.EXT_TOOLING_DEPS):
+            return False
+        scripts = data.get("scripts")
+        return isinstance(scripts, dict) and any(
+            isinstance(scripts.get(k), str) and scripts[k].strip() for k in ("dev", "start")
+        )
+
+    @classmethod
+    def _browser_extension_signal(cls, repo_dir: Path, info: StackInfo) -> Optional[str]:
+        """Chrome/Firefox extension manifest (MV2/MV3) with no web server framework."""
+        if cls._has_web_server(repo_dir, info):
+            return None
+        web_app = cls._root_is_web_app(repo_dir)
+        for sub in cls.EXT_MANIFEST_DIRS:
+            if sub and web_app:
+                continue
+            cand = (repo_dir / sub / "manifest.json") if sub else (repo_dir / "manifest.json")
+            if not cand.is_file():
+                continue
+            try:
+                data = json.loads(read_text_any(cand))
+            except (ValueError, OSError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            mv = data.get("manifest_version")
+            if not (isinstance(mv, int) and not isinstance(mv, bool) and mv in (2, 3)):
+                continue
+            matched = [k for k in cls.EXT_MANIFEST_KEYS if k in data]
+            if not matched:
+                continue
+            rel = cand.relative_to(repo_dir).as_posix()
+            return f"browser_extension: {rel} (manifest_version={mv}, {', '.join(matched)})"
+        return None
+
+    @staticmethod
+    def _pyproject_deps_text(path: Path) -> str:
+        """Extract lowercased runtime dependency strings from pyproject.toml, ignoring metadata."""
+        raw = read_text_any(path)
+        try:
+            data = tomllib.loads(raw)
+        except (tomllib.TOMLDecodeError, ValueError):
+            return raw.lower()
+        if not isinstance(data, dict):
+            return ""
+        items: List[str] = []
+        proj = data.get("project")
+        if isinstance(proj, dict):
+            deps = proj.get("dependencies")
+            if isinstance(deps, list):
+                items.extend(d.lower() for d in deps if isinstance(d, str))
+        tool = data.get("tool")
+        if isinstance(tool, dict):
+            poetry = tool.get("poetry")
+            if isinstance(poetry, dict):
+                p_deps = poetry.get("dependencies")
+                if isinstance(p_deps, dict):
+                    items.extend(k.lower() for k in p_deps if isinstance(k, str) and k.lower() != "python")
+            flit = tool.get("flit")
+            if isinstance(flit, dict):
+                meta = flit.get("metadata")
+                if isinstance(meta, dict):
+                    reqs = meta.get("requires")
+                    if isinstance(reqs, list):
+                        items.extend(r.lower() for r in reqs if isinstance(r, str))
+        return (" " + " ".join(items)) if items else ""
+
+    @classmethod
+    def _python_deps_text(cls, repo_dir: Path) -> str:
+        parts = []
+        for f in ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"):
+            p = repo_dir / f
+            if not p.exists():
+                continue
+            parts.append(cls._pyproject_deps_text(p) if f == "pyproject.toml" else read_text_any(p).lower())
+        return " ".join(parts)
+
+    @classmethod
+    def _is_python_cli(cls, repo_dir: Path, info: StackInfo) -> bool:
+        """Komut satiri araci (prtabs): console script tanimli, web catisi yok. --port verilip HTTP beklenmez."""
+        dockerfile = repo_dir / "Dockerfile"
+        if dockerfile.exists() and not _dockerfile_is_shell_only(dockerfile):
+            return False
+        if info.framework.startswith("generic_python"):
+            deps = cls._python_deps_text(repo_dir)
+            pyproject = repo_dir / "pyproject.toml"
+            raw_toml = read_text_any(pyproject).lower() if pyproject.exists() else ""
+            has_scripts = (
+                re.search(r"^\[(project\.scripts|tool\.poetry\.scripts)\]", raw_toml, re.M)
+                or "console_scripts" in deps
+                or _setup_py_has_scripts(repo_dir)
+            )
+            has_web_dep = any(re.search(rf"[\"'\s]{d}\b", deps) for d in cls.PY_WEB_DEPS)
+            run_low = (info.run_command or "").lower()
+            has_web_entry = any(k in run_low for k in _WEB_ENTRY_CMDS)
+            return bool(has_scripts) and not has_web_dep and not has_web_entry
+        if info.framework != "unknown":
+            return False
+        # Paket tanimi olmayan tek betik: argparse/click/typer kullaniyor, hicbir kok betik sunucu acmiyor.
+        texts = [read_text_any(f)[:50000] for f in sorted(repo_dir.glob("*.py"))[:20]]
+        cli = any(re.search(r"^\s*(import argparse|import click|import typer|from (click|typer) import)", t, re.M)
+                  for t in texts)
+        web = any(re.search(rf"\b({'|'.join(cls.PY_WEB_DEPS)}|http\.server|socketserver)\b", t) for t in texts)
+        return cli and not web
+
+    PY_WEB_DEPS = ("flask", "django", "fastapi", "streamlit", "gradio", "uvicorn", "aiohttp", "tornado",
+                   "dash", "starlette", "sanic", "bottle", "panel", "chainlit")
+    PY_GUI_DEPS = ("tkinter", "pyqt5", "pyqt6", "pyside2", "pyside6", "customtkinter", "wxpython", "kivy")
+    _PY_GUI_IMPORT_RE = re.compile(
+        r"\b(tkinter|PyQt5|PyQt6|PySide2|PySide6|customtkinter|wxPython|kivy)\b"
+        r"|\bwx\.App\b|^\s*(?:import\s+wx\b|from\s+wx\b)",
+        re.M,
+    )
+    _PY_CV2_IMSHOW_RE = re.compile(r"\bcv2\.imshow\s*\(")
+    _PY_WEB_CODE_RE = re.compile(
+        r"\b(" + "|".join(PY_WEB_DEPS) + r"|http\.server|socketserver)\b",
+        re.I,
+    )
+
+    @classmethod
+    def _python_desktop_reason(cls, repo_dir: Path, info: StackInfo) -> Optional[str]:
+        """Python desktop GUI app (PyInstaller .spec, GUI toolkit, or cv2.imshow) with no web server."""
+        if info.framework not in ("generic_python", "unknown"):
+            return None
+
+        deps = cls._python_deps_text(repo_dir)
+        req_name = find_requirements(repo_dir)
+        if req_name and req_name != "requirements.txt" and (repo_dir / req_name).is_file():
+            deps = f"{deps} {read_text_any(repo_dir / req_name).lower()}".strip()
+
+        if any(re.search(rf"(?:^|[\"'\s=<>~,;\[]){re.escape(d)}\b", deps) for d in cls.PY_WEB_DEPS):
+            return None
+        run_low = (info.run_command or "").lower()
+        if any(k in run_low for k in _WEB_ENTRY_CMDS):
+            return None
+
+        py_texts: List[str] = []
+        if info.entrypoint:
+            work_sub = (info.services[0].get("working_dir") if info.services else None) or "."
+            base_dir = (repo_dir / work_sub) if work_sub != "." else repo_dir
+            ep = base_dir / info.entrypoint
+            if ep.is_file():
+                py_texts.append(read_text_any(ep)[:50000])
+        if not py_texts:
+            for sub in ("", "src"):
+                d = repo_dir / sub if sub else repo_dir
+                if d.is_dir():
+                    for f in sorted(d.glob("*.py"))[:20]:
+                        py_texts.append(read_text_any(f)[:50000])
+
+        if any(cls._PY_WEB_CODE_RE.search(t) for t in py_texts):
+            return None
+
+        signals: List[str] = []
+        specs = [p.name for p in sorted(repo_dir.glob("*.spec")) if p.is_file()]
+        if specs:
+            signals.append(specs[0])
+        for lib in cls.PY_GUI_DEPS:
+            if re.search(rf"(?:^|[\"'\s=<>~,;\[]){re.escape(lib)}\b", deps):
+                signals.append(lib)
+                break
+        for t in py_texts:
+            m_gui = cls._PY_GUI_IMPORT_RE.search(t)
+            if m_gui:
+                sig = m_gui.group(1) or m_gui.group(0).strip()
+                if sig not in signals:
+                    signals.append(sig)
+                break
+        if any(cls._PY_CV2_IMSHOW_RE.search(t) for t in py_texts):
+            signals.append("cv2.imshow")
+
+        if not signals:
+            return None
+        return f"desktop: Python GUI ({', '.join(signals)})"
+
+    @classmethod
+    def _is_python_library(cls, repo_dir: Path, info: StackInfo) -> bool:
+        """Installable package the detector found no entry point for, with no web framework dependency."""
+        if info.framework != "generic_python" or info.run_command or (repo_dir / "Dockerfile").exists():
+            return False
+        if not any((repo_dir / f).exists() for f in ("pyproject.toml", "setup.py", "setup.cfg")):
+            return False
+        if _setup_py_has_scripts(repo_dir):
+            return False
+        if _python_framework_extension(repo_dir):  # Fix #127: Flask/Django/Streamlit eklentisi web catisina bagimlidir
+            return True
+        deps = cls._python_deps_text(repo_dir)
+        return not any(re.search(rf"[\"'\s]{d}\b", deps) for d in cls.PY_WEB_DEPS)
+
+    @staticmethod
+    def _is_node_library(repo_dir: Path) -> bool:
+        """Publishable package with nothing to serve: no start/dev/serve script, but main/exports/files."""
+        pkg = repo_dir / "package.json"
+        if not pkg.exists() or (repo_dir / "Dockerfile").exists():
+            return False
+        try:
+            data = json.loads(read_text_any(pkg))
+        except ValueError:
+            return False
+        if not isinstance(data, dict):  # Fix #158: gecerli JSON ama sozluk degil
+            return False
+        scripts = data.get("scripts") if isinstance(data.get("scripts"), dict) else {}
+        runnable = any(k in scripts for k in ("start", "dev", "serve", "preview", "develop"))
+        publishable = any(k in data for k in ("main", "module", "exports", "files")) and not data.get("private")
+        if not publishable and isinstance(data.get("workspaces"), list):
+            # library monorepo: workspace root and every workspace package lack a runnable script
+            pkgs = [p for pat in data["workspaces"] for p in repo_dir.glob(f"{pat}/package.json")]
+            publishable = bool(pkgs) and not any(
+                re.search(r'"(start|dev|serve|preview|develop)"\s*:', read_text_any(p)) for p in pkgs)
+        return publishable and not runnable
+
+    NODE_CLI_WEB_FRAMEWORKS = frozenset((
+        "react", "vue", "svelte", "next", "nuxt", "vite", "astro",
+        "@angular/core", "@angular/cli", "express", "fastify", "koa",
+        "@nestjs/core", "hono", "@hono/node-server", "gatsby",
+        "webpack-dev-server", "electron", "@backstage/cli",
+        "react-scripts", "@vue/cli-service",
+    ))
+    NODE_CLI_DEV_SCRIPTS = ("dev", "serve", "preview", "develop")
+    NODE_SUB_SERVICE_DIRS = ("frontend", "backend", "server", "client", "web", "api")
+    NODE_SUB_SERVICE_MARKERS = (
+        "package.json", "requirements.txt", "pyproject.toml",
+        "main.py", "app.py", "go.mod", "Cargo.toml",
+    )
+
+    @classmethod
+    def _node_cli_reason(cls, repo_dir: Path) -> Optional[str]:
+        """Node CLI package with non-empty bin and no web framework, dev script, Dockerfile, or sub-service."""
+        pkg = repo_dir / "package.json"
+        if not pkg.is_file() or (repo_dir / "Dockerfile").exists():
+            return None
+        try:
+            data = json.loads(read_text_any(pkg))
+        except (ValueError, OSError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        bin_val = data.get("bin")
+        if isinstance(bin_val, str):
+            if not bin_val.strip():
+                return None
+            bin_desc = f"bin={bin_val.strip()}"
+        elif isinstance(bin_val, dict):
+            bins = [k.strip() for k, v in bin_val.items()
+                    if isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()]
+            if not bins:
+                return None
+            bin_desc = f"bin={','.join(bins[:3])}"
+        else:
+            return None
+        if data.get("workspaces"):
+            return None
+        if any((repo_dir / sub / marker).is_file()
+               for sub in cls.NODE_SUB_SERVICE_DIRS
+               for marker in cls.NODE_SUB_SERVICE_MARKERS):
+            return None
+        scripts = data.get("scripts")
+        if isinstance(scripts, dict) and any(k in scripts for k in cls.NODE_CLI_DEV_SCRIPTS):
+            return None
+        for section in ("dependencies", "devDependencies"):
+            deps = data.get(section)
+            if isinstance(deps, dict) and any(
+                isinstance(k, str) and k.lower() in cls.NODE_CLI_WEB_FRAMEWORKS for k in deps
+            ):
+                return None
+        return f"node_cli: package.json ({bin_desc})"
+
+    def _apply_node_era(self, info: StackInfo, repo_dir: Path) -> StackInfo:
+        """Old JS projects (node-sass, ts-node loaders, webpack 4) break on a much newer Node: containerize them."""
+        from backend.services.env_manager import EnvManager
+        from backend.services.node_pm import (CONTAINERIZE_BEHIND_MAJORS, containerize_node_service,
+                                              docker_node_tag_exists, native_node_major, newer_node_major,
+                                              node_image_tag, node_sass_container_major, required_node_major)
+        native = native_node_major()
+        date = EnvManager.repo_commit_date(repo_dir)
+        changed = []
+        for svc in info.services or []:
+            if not svc.get("run_command"):  # Fix #158: komutsuz servis konteynerlenmez
+                continue
+            if not (svc.get("install_command") or "").split()[:1] in (["npm"], ["yarn"], ["pnpm"]):
+                continue
+            pkg_dir = (repo_dir / (svc.get("working_dir") or ".")).resolve()
+            need = required_node_major(pkg_dir, date)
+            if need and (native is None or native - need >= CONTAINERIZE_BEHIND_MAJORS):
+                svc.update(containerize_node_service(svc, repo_dir, need))
+                changed.append(svc)
+            elif (sass := node_sass_container_major(pkg_dir, native)) and docker_node_tag_exists(str(sass)):
+                # Fix #209: node-sass has no binding for the local Node major: build inside node:<newest supported>
+                svc.update(containerize_node_service(svc, repo_dir, sass))
+                changed.append(svc)
+            elif (newer := newer_node_major(pkg_dir, native)) and docker_node_tag_exists(node_image_tag(pkg_dir, newer)):
+                # Fix #224: declared Node major (strictly read) is NEWER than the local one: use node:<declared>
+                svc.update(containerize_node_service(svc, repo_dir, newer))
+                changed.append(svc)
+        if len(info.services or []) == 1 and changed:
+            info.install_command, info.run_command = changed[0]["install_command"], changed[0]["run_command"]
+            info.framework = changed[0]["framework"]
+        return info
+
+    def _analyze_raw(self, repo_dir: Path, port: int = 8000) -> StackInfo:
         has_dockerfile = (repo_dir / "Dockerfile").exists() or (repo_dir / "docker-compose.yml").exists()
         detected_env_vars = self.scan_env_variables(repo_dir)
+        detected_ai_reqs = self.scan_ai_requirements(repo_dir)
 
         common_markers = [
             "requirements.txt", "pyproject.toml", "Pipfile", "setup.py",
@@ -325,19 +665,34 @@ class StackDetector:
         ]
         found_markers = [m for m in common_markers if (repo_dir / m).exists()]
 
-        req_txt = repo_dir / "requirements.txt"
-        pyproject = repo_dir / "pyproject.toml"
-        backend_req = repo_dir / "backend" / "requirements.txt"
-        backend_pyproject = repo_dir / "backend" / "pyproject.toml"
+        # 1. Check Python Backend (root or a conventional service subfolder)
+        py_sub = find_python_service_dir(repo_dir)
 
-        # 1. Check Python Backend (root or backend/ subfolder)
-        has_python_root = req_txt.exists() or pyproject.exists()
-        has_python_sub = backend_req.exists() or backend_pyproject.exists()
-
-        if has_python_root or has_python_sub:
-            py_dir = repo_dir if has_python_root else (repo_dir / "backend")
-            py_working_dir = "." if has_python_root else "backend"
+        if py_sub:
+            py_dir = (repo_dir / py_sub).resolve() if py_sub != "." else repo_dir
+            py_working_dir = py_sub
             py_stack = self._analyze_python(py_dir, port, has_dockerfile, found_markers)
+
+            # Fix #111: Entry-point'siz generic_python (run_command=None) kök go.mod + main.go'yu gölgelemesin.
+            if (
+                py_stack.framework == "generic_python"
+                and py_stack.run_command is None
+                and (repo_dir / "go.mod").is_file()
+                and _has_go_main(repo_dir)
+            ):
+                from backend.services.polyglot import analyze_polyglot
+                poly_stack = analyze_polyglot(repo_dir, port, found_markers, detected_env_vars)
+                if (
+                    poly_stack
+                    and poly_stack.framework in ("go", "go_docker")
+                    and poly_stack.run_command
+                    and poly_stack.services
+                ):
+                    note = "Python yalnız yardımcı (giriş noktası yok) → go.mod seçildi"
+                    if note not in poly_stack.detected_files:
+                        poly_stack.detected_files = list(poly_stack.detected_files) + [note]
+                    poly_stack.ai_requirements = detected_ai_reqs
+                    return poly_stack
 
             services = [
                 {
@@ -348,60 +703,157 @@ class StackDetector:
                     "working_dir": py_working_dir,
                     "install_command": py_stack.install_command,
                     "run_command": py_stack.run_command,
-                    "port": port,
+                    "port": py_stack.port or port,
                     "enabled": True
                 }
             ]
 
             # Check if there is ALSO a Frontend service (e.g. frontend/package.json or root package.json)
             fe_default_port = 5173 if port != 5173 else 3000
-            fe_service = self._detect_frontend_subservice(repo_dir, fe_default_port)
-            if fe_service:
-                services.append({
-                    "id": "frontend",
-                    "role": "frontend",
-                    "name": fe_service["name"],
-                    "framework": fe_service["framework"],
-                    "working_dir": fe_service["working_dir"],
-                    "install_command": fe_service["install_command"],
-                    "run_command": fe_service["run_command"],
-                    "port": fe_service["port"],
-                    "enabled": True
-                })
+            fe_notes: list = []
+            fe_svc = self._frontend_service_entry(self._detect_frontend_subservice(repo_dir, fe_default_port), fe_notes)
+            if fe_svc:
+                from backend.services.vite_backend_outdir import plan_build_service
+                # Fix #339: Vite outDir arka uc paketine derleniyorsa on yuz ayri servis degil, bir kez derlenir
+                services.append(plan_build_service(repo_dir, fe_svc, py_dir) or fe_svc)
+            elif fe_notes:  # Fix #158: komutsuz frontend dusurulur, nedeni kullaniciya gorunen notta kalir
+                py_stack.detected_files = list(py_stack.detected_files or []) + fe_notes
 
+            if py_stack.framework == "streamlit":
+                from backend.services import streamlit_component_build
+                build = streamlit_component_build.plan_build_service(repo_dir)  # Fix #805
+                if build and build["working_dir"] not in {s.get("working_dir") for s in services}:
+                    services.append(build)
             py_stack.services = services
             py_stack.env_vars = detected_env_vars
+            py_stack.ai_requirements = detected_ai_reqs
             return py_stack
 
-        # 2. Check Node.js (root or frontend/client subfolders)
+        # 2. Check .NET (C# / F# / VB.NET / ASP.NET Core / Blazor)
+        dotnet_stack = self._analyze_dotnet(repo_dir, port, has_dockerfile, found_markers, detected_env_vars)
+        if dotnet_stack:
+            dotnet_stack.ai_requirements = detected_ai_reqs
+            return dotnet_stack
+
+        # 2b. Rust / Go / Java / Ruby / PHP / Deno / bare Dockerfile (native or containerized toolchain)
+        from backend.services.polyglot import analyze_polyglot
+        poly_stack = analyze_polyglot(repo_dir, port, found_markers, detected_env_vars)
+        if poly_stack and poly_stack.framework != "dockerfile":  # bare-Dockerfile build is the last resort below
+            poly_stack.ai_requirements = detected_ai_reqs
+            return poly_stack
+
+        # 3. Check Node.js (root or frontend/client subfolders)
+        node_no_cmd_note: Optional[str] = None  # Fix #158
         package_json = repo_dir / "package.json"
         if package_json.exists():
-            pkg_info = self._inspect_package_json(package_json, port)
-            run_cmd = f"PORT={port} npm start" if pkg_info["framework"] == "node" else pkg_info["run_command"]
-            svc = {
-                "id": pkg_info["role"],
-                "role": pkg_info["role"],
-                "name": pkg_info["name"],
-                "framework": pkg_info["framework"],
-                "working_dir": ".",
-                "install_command": "npm install",
-                "run_command": run_cmd,
-                "port": port,
-                "enabled": True
-            }
-            return StackInfo(
-                framework="node",
-                is_standard=True,
-                install_command="npm install",
-                run_command=f"PORT={port} npm start",
-                has_dockerfile=has_dockerfile,
-                detected_files=found_markers,
-                services=[svc],
-                env_vars=detected_env_vars
-            )
+            from backend.services.desktop_runner import is_tauri_repo
+            from backend.services.detector_node import workspace_app_package
+            app_pkg = workspace_app_package(repo_dir)  # Fix #121: kokte calistirma betigi yok -> monorepo uygulama paketi
+            alt_kind = None
+            from backend.services.detector_node import root_has_interactive_picker
+            picker = app_pkg is None and root_has_interactive_picker(repo_dir)  # Fix #260
+            if app_pkg is None and (picker or self._node_library_marker(repo_dir, package_json)):
+                # Fix #244: kok kutuphane/CLI; kendi web sunucusu olan TEK playground/example/docs alt paketi once calisir
+                from backend.services.detector_node import alt_subpackage_server
+                alt = alt_subpackage_server(repo_dir)
+                if alt:
+                    app_pkg, alt_kind = alt
+            pkg_info = self._inspect_package_json(app_pkg or package_json, port)
+            svc_dir = app_pkg.parent.relative_to(repo_dir).as_posix() if app_pkg else "."
+            if app_pkg:
+                app_note = (f"Fix #121/#137: kök package.json'da dev/start/serve yok ya da CLI paketine yönleniyor; "
+                            f"monorepo uygulama paketi '{svc_dir}' seçildi.")
+                if alt_kind and picker:
+                    app_note = (f"Fix #244/#260 (alt paket): kök dev betiği etkileşimli seçici; seçici yerine kendi web sunucusu "
+                                f"olan {alt_kind} alt paketi '{svc_dir}' seçildi (öncelik playground > example > docs; eşitlikte yol sırası).")
+                elif alt_kind:
+                    app_note = (f"Fix #244 (alt paket): kök kütüphane/CLI; kendi web sunucusu olan {alt_kind} alt paketi "
+                                f"'{svc_dir}' seçildi (öncelik playground > example > docs).")
+                # Fix #158: paketin kendi notu (ornegin yerel arac notu) ezilmez
+                pkg_info = {**pkg_info, "note": " ".join(n for n in (app_note, pkg_info.get("note")) if n)}
+            if pkg_info.get("framework") == "desktop" or is_tauri_repo(repo_dir):
+                notes = [pkg_info["note"]] if pkg_info.get("note") else (
+                    ["desktop: Tauri (src-tauri)"] if is_tauri_repo(repo_dir) else []
+                )
+                return StackInfo(
+                    framework="desktop",
+                    is_standard=True,
+                    install_command=None,
+                    run_command=None,
+                    has_dockerfile=has_dockerfile,
+                    detected_files=found_markers + notes,
+                    services=[],
+                    env_vars=detected_env_vars,
+                    ai_requirements=detected_ai_reqs,
+                )
+            run_cmd = pkg_info["run_command"]
+            if run_cmd and not app_pkg and not dockerfile_serves(repo_dir):  # Fix #872: start betigi sunucusuz `main` dosyasi
+                from backend.services.scope_rules import node_library_start
+                lib_start = node_library_start(repo_dir, package_json)
+                if lib_start:
+                    return StackInfo(framework=lib_start[0], is_standard=True, install_command=None, run_command=None,
+                                     has_dockerfile=has_dockerfile, detected_files=found_markers + [lib_start[1]],
+                                     services=[], env_vars=detected_env_vars, ai_requirements=detected_ai_reqs)
+            if run_cmd:
+                svc = {
+                    "id": pkg_info["role"],
+                    "role": pkg_info["role"],
+                    "name": pkg_info["name"],
+                    "framework": pkg_info["framework"],
+                    "working_dir": svc_dir,
+                    "install_command": pkg_info["install_command"],
+                    "run_command": run_cmd,
+                    # Fix #262: betikteki sabit port (vite --port N, next dev -p N, PORT=N) servis portudur
+                    "port": pkg_info.get("port") or port,
+                    "enabled": True
+                }
+                if pkg_info.get("note"):
+                    svc["note"] = pkg_info["note"]
+                notes = [pkg_info["note"]] if pkg_info.get("note") else []
+                services = [svc]
+                from backend.services.node_air_go import air_go_split
+                from backend.services.node_pm import detect_package_manager
+                split = None if app_pkg else air_go_split(repo_dir, repo_dir, detect_package_manager(repo_dir), svc["port"])
+                if split:  # Fix #870: `air` Go aracidir; o uye `go run` ile, web servisi ayri
+                    web, go_svc = split
+                    run_cmd = web["run_command"]
+                    svc = {**svc, "run_command": run_cmd}
+                    services, notes = [go_svc, svc], notes + [go_svc["note"]]
+                if app_pkg:  # Fix #936: izlenen monorepo uygulamasi da #411/#916 kardes arka uc kuralindan gecer (#917 on adimlari arka uc servisiyle gelir)
+                    from backend.services.sibling_backend import sibling_backend_service
+                    if be_sub := sibling_backend_service(repo_dir, svc):
+                        services, notes = [be_sub, *services], notes + [be_sub["note"]]
+                return StackInfo(
+                    framework="node",
+                    is_standard=True,
+                    install_command=pkg_info["install_command"],
+                    run_command=run_cmd,
+                    has_dockerfile=has_dockerfile,
+                    detected_files=found_markers + notes,
+                    services=services,
+                    env_vars=detected_env_vars,
+                    ai_requirements=detected_ai_reqs
+                )
+            # Fix #158: package.json'da calistirilabilir betik/giris yok -> komut uydurulmaz
+            no_cmd_note = pkg_info.get("note") or "Fix #158: çalıştırma komutu üretilmedi."
+            lib = self._node_library_marker(repo_dir, app_pkg or package_json)
+            if lib and not dockerfile_serves(repo_dir):  # Fix #240: sunucu sinyalli Dockerfile yolu korunur
+                return StackInfo(framework=lib[0], is_standard=True, install_command=None, run_command=None,
+                                 has_dockerfile=has_dockerfile, detected_files=found_markers + [lib[1], no_cmd_note],
+                                 services=[], env_vars=detected_env_vars, ai_requirements=detected_ai_reqs)
+            node_no_cmd_note = no_cmd_note
+            found_markers = found_markers + [no_cmd_note]
 
-        fe_sub = self._detect_frontend_subservice(repo_dir, port)
+        fe_sub = self._detect_frontend_subservice(repo_dir, port) if not node_no_cmd_note else None
+        if fe_sub and not fe_sub.get("run_command"):  # Fix #158
+            found_markers = found_markers + ([fe_sub["note"]] if fe_sub.get("note") else [])
+            node_no_cmd_note = fe_sub.get("note") or "Fix #158: çalıştırma komutu üretilmedi."
+            fe_sub = None
         if fe_sub:
+            from backend.services.sibling_backend import sibling_backend_service
+            be_sub = sibling_backend_service(repo_dir, fe_sub)  # Fix #411
+            if be_sub:
+                found_markers = found_markers + [be_sub["note"]]
             return StackInfo(
                 framework=fe_sub["framework"],
                 is_standard=True,
@@ -409,8 +861,9 @@ class StackDetector:
                 run_command=fe_sub["run_command"],
                 has_dockerfile=has_dockerfile,
                 detected_files=found_markers,
-                services=[{**fe_sub, "enabled": True}],
-                env_vars=detected_env_vars
+                services=([be_sub] if be_sub else []) + [{**fe_sub, "enabled": True}],
+                env_vars=detected_env_vars,
+                ai_requirements=detected_ai_reqs
             )
 
         # 3. Check Static HTML / Web projects
@@ -437,7 +890,25 @@ class StackDetector:
                         "enabled": True
                     }
                 ],
-                env_vars=detected_env_vars
+                env_vars=detected_env_vars,
+                ai_requirements=detected_ai_reqs
+            )
+
+        if poly_stack:  # only a Dockerfile was recognisable
+            poly_stack.ai_requirements = detected_ai_reqs
+            return poly_stack
+
+        if node_no_cmd_note:  # Fix #158: Node paketi var ama calistirilabilir komut yok -> 'komut bulunamadi'
+            return StackInfo(
+                framework="node",
+                is_standard=True,
+                install_command=None,
+                run_command=None,
+                has_dockerfile=has_dockerfile,
+                detected_files=found_markers,
+                services=[],
+                env_vars=detected_env_vars,
+                ai_requirements=detected_ai_reqs
             )
 
         # 4. Unknown / Deep AI Mode
@@ -449,116 +920,6 @@ class StackDetector:
             has_dockerfile=has_dockerfile,
             detected_files=found_markers,
             services=[],
-            env_vars=detected_env_vars
-        )
-
-    def _analyze_python(self, repo_dir: Path, port: int, has_dockerfile: bool, found_markers: List[str]) -> StackInfo:
-        req_content = ""
-        if (repo_dir / "requirements.txt").exists():
-            req_content = (repo_dir / "requirements.txt").read_text(encoding="utf-8", errors="ignore").lower()
-
-        install_cmd = "pip install -r requirements.txt" if (repo_dir / "requirements.txt").exists() else "pip install ."
-
-        entry = self._find_entrypoint(repo_dir, ["main.py", "app.py", "wsgi.py", "run.py", "server.py"])
-        entry_content = ""
-        if entry and (repo_dir / entry).exists():
-            entry_content = (repo_dir / entry).read_text(encoding="utf-8", errors="ignore").lower()
-
-        # Detect FastAPI
-        is_fastapi = "fastapi" in req_content or "fastapi" in entry_content
-        if is_fastapi:
-            fastapi_entry = self._find_entrypoint(repo_dir, ["main.py", "app.py", "server.py"]) or "main.py"
-            module_path = fastapi_entry[:-3].replace("/", ".") if fastapi_entry.endswith(".py") else "main"
-            run_cmd = f"uvicorn {module_path}:app --host 0.0.0.0 --port {port}"
-            return StackInfo(
-                framework="fastapi",
-                is_standard=True,
-                install_command=install_cmd,
-                run_command=run_cmd,
-                has_dockerfile=has_dockerfile,
-                entrypoint=fastapi_entry,
-                detected_files=found_markers
-            )
-
-        # Detect Flask
-        is_flask = "flask" in req_content or "flask" in entry_content
-        if is_flask:
-            flask_entry = self._find_entrypoint(repo_dir, ["app.py", "main.py", "wsgi.py", "run.py"]) or "app.py"
-            run_cmd = f"flask --app {flask_entry} run --host=0.0.0.0 --port={port}"
-            return StackInfo(
-                framework="flask",
-                is_standard=True,
-                install_command=install_cmd,
-                run_command=run_cmd,
-                has_dockerfile=has_dockerfile,
-                entrypoint=flask_entry,
-                detected_files=found_markers
-            )
-
-        # Detect Django
-        django_entry = self._find_entrypoint(repo_dir, ["manage.py"])
-        if django_entry:
-            run_cmd = f"python {django_entry} runserver 0.0.0.0:{port}"
-            return StackInfo(
-                framework="django",
-                is_standard=True,
-                install_command=install_cmd,
-                run_command=run_cmd,
-                has_dockerfile=has_dockerfile,
-                entrypoint=django_entry,
-                detected_files=found_markers
-            )
-
-        # Detect PyWebView (Desktop Webview App)
-        if "pywebview" in req_content or "import webview" in entry_content:
-            target_entry = entry or "main.py"
-            return StackInfo(
-                framework="pywebview",
-                is_standard=True,
-                install_command=install_cmd,
-                run_command=f"python {target_entry}",
-                has_dockerfile=has_dockerfile,
-                entrypoint=target_entry,
-                detected_files=found_markers
-            )
-
-        # Detect Streamlit
-        if "streamlit" in req_content or "import streamlit" in entry_content:
-            target_entry = entry or "app.py"
-            return StackInfo(
-                framework="streamlit",
-                is_standard=True,
-                install_command=install_cmd,
-                run_command=f"python -m streamlit run {target_entry} --server.port {port}",
-                has_dockerfile=has_dockerfile,
-                entrypoint=target_entry,
-                detected_files=found_markers
-            )
-
-        # Detect Gradio
-        if "gradio" in req_content or "import gradio" in entry_content:
-            target_entry = entry or "app.py"
-            return StackInfo(
-                framework="gradio",
-                is_standard=True,
-                install_command=install_cmd,
-                run_command=f"python {target_entry}",
-                has_dockerfile=has_dockerfile,
-                entrypoint=target_entry,
-                detected_files=found_markers
-            )
-
-        # Generic Python
-        if entry:
-            run_cmd = f"python {entry} --port {port}" if "--port" in entry_content else f"python {entry}"
-        else:
-            run_cmd = None
-        return StackInfo(
-            framework="generic_python",
-            is_standard=True if entry else False,
-            install_command=install_cmd,
-            run_command=run_cmd,
-            has_dockerfile=has_dockerfile,
-            entrypoint=entry,
-            detected_files=found_markers
+            env_vars=detected_env_vars,
+            ai_requirements=detected_ai_reqs
         )
