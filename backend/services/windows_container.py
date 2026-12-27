@@ -326,12 +326,16 @@ def container_service(svc: dict, repo_dir: Path, sig: Signature, lines=()) -> di
     return None
 
 
-def plan_retry(run: dict, lines, svc: dict, repo_dir: Path, own_image: bool = True) -> tuple[dict, Signature] | None:
+GEO_SIGNATURE = Signature("geo_library", "#462")  # Fix #911: log beklemeden dogrudan secilen imza
+
+
+def plan_retry(run: dict, lines, svc: dict, repo_dir: Path, own_image: bool = True,
+               sig: Signature | None = None) -> tuple[dict, Signature] | None:
     """Tek yeniden deneme karari. Kosullar: Windows + Docker + bu kosuda henuz denenmemis + taninan imza + uygulanabilir
     konteyner. Donerse `run[RETRY_KEY]` yazilir (ust sinir 1); donmezse hicbir sey degismez."""
     if run.get(RETRY_KEY) or not _is_windows() or not shutil.which("docker"):
         return None
-    sig = windows_signature(lines)
+    sig = sig or windows_signature(lines)  # Fix #911: onceden bilinen imza (GeoDjango + GDAL yok) gunluk beklemez
     if sig is None and _is_node_service(svc) and case_safe_container.tree_collides(repo_dir):  # Fix #530
         sig = Signature("case_collision", "#530")
     if sig is None:

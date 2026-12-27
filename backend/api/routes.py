@@ -16,7 +16,8 @@ from backend.models import (
     CommandsAssessRequest,
 )
 from backend.services import command_risk, path_guard, recipes
-from backend.services import root_verdict
+from backend.services import geodjango_direct, root_verdict
+from backend.services import windows_container as _windows_container
 from backend.services.config_templates import provision_config_templates
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
 from backend.services.readme_env_copy import provision_documented_env_copies
@@ -640,7 +641,7 @@ CONTAINER_HEALTH_TIMEOUT_S = 900.0  # single source: trial loop derives its hard
 
 
 async def _try_container_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
-                               stack_info, log) -> bool:
+                               stack_info, log, presig=None) -> bool:
     """Fix #225+: Windows'a ozgu imzayla dusen tek servisli kosuyu AYNI komutla resmi Linux imajinda bir kez dener.
 
     Yalniz Windows + Docker + bu kosuda henuz denenmemis + taninan imza + riskli komut kapisindan gecen komut varsa True
@@ -653,7 +654,8 @@ async def _try_container_retry(run_id: str, request: RunRequest, target_dir: Pat
     svc = {"framework": stack_info.framework, "install_command": stack_info.install_command,
            "run_command": stack_info.run_command, "port": request.port, "working_dir": wd}
     run = active_runs[run_id]
-    plan = await asyncio.to_thread(windows_container.plan_retry, run, run.get("logs", []), svc, target_dir)
+    plan = await asyncio.to_thread(windows_container.plan_retry, run, run.get("logs", []), svc, target_dir,
+                                   True, presig)
     if plan is None:
         return False
     out, sig = plan
@@ -662,7 +664,9 @@ async def _try_container_retry(run_id: str, request: RunRequest, target_dir: Pat
     if command_risk.gate([c for c in (install, out["run_command"]) if c], request.approved_risky):
         run.pop(windows_container.RETRY_KEY, None)
         return False
-    if own_image:
+    if presig is not None:
+        log(geodjango_direct.LOG_LINE)  # Fix #911: ana makine kurulumu hic denenmedi
+    elif own_image:
         log(f"[RETRY] Windows imzasi ({sig.family}, Fix {sig.fix}); betikler Node ve Rust istiyor: deponun kendi Dockerfile'i "
             "bir kez deneniyor (Fix #688).")
     else:
@@ -2460,6 +2464,13 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         # ==========================================
         if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
             return
+
+        if (stack_info.install_command and "django" in str(single_svc_fw or stack_info.framework).lower()
+                and not str(single_svc_fw or stack_info.framework).endswith("_docker")
+                and await asyncio.to_thread(geodjango_direct.skip_host_attempt, svc_work_dir)
+                and await _try_container_retry(run_id, request, target_dir, svc_work_dir, stack_info, log,
+                                               _windows_container.GEO_SIGNATURE)):
+            return  # Fix #911: GeoDjango + ana makinede GDAL yok; ana makine kurulumu denenmedi
 
         if stack_info.install_command:
             log("--> Step 3: Preparing virtual environment and installing dependencies...")
