@@ -16,19 +16,25 @@ _OWN = frozenset({"BASE_URL", "PUBLIC_URL", "PUBLIC_BASE_URL", "SITE_URL", "APP_
 
 _OWN_DOMAIN = re.compile(r"(?:^|_)DOMAIN$")
 _LOCAL_HOST_PORT = re.compile(r"(localhost|127\.0\.0\.1):(\d{2,5})")
+# RFC 2606: yalniz belge icin ayrilmis adlar; hicbir zaman gercek bir sunucu degildir
+_PLACEHOLDER_URL = re.compile(r"https?://(?:[\w-]+\.)*(?:example\.(?:com|net|org)|example)(?::\d+)?/?", re.IGNORECASE)
 _ENV_FILES = (".env", ".env.example", ".env.sample", ".env.template")
 
 
 def moved_domains(dirs: Iterable[Path], port: Optional[int], given: Iterable[str] = ()) -> dict[str, str]:
     """Fix #890: depo kendi alan adini `APEX_DOMAIN=localhost:8080` diye yaziyor, kosu baska portta aciliyor ->
-    `localhost:<port>`. code4romania/redirectioneaza Host basligini bununla karsilastirip her sayfaya 404 veriyordu."""
+    `localhost:<port>`. code4romania/redirectioneaza Host basligini bununla karsilastirip her sayfaya 404 veriyordu.
+    Fix #900: kendi adresi `APP_URL=http://panel.example.com` gibi yer tutucuysa kosunun adresi (reviactyl/panel kullaniciyi
+    var olmayan o siteye yonlendiriyordu)."""
     from backend.services.sidecars import read_dotenv
     found: dict[str, str] = {}
     for folder in dirs:
         for name in _ENV_FILES:
             found = {**read_dotenv(folder / name), **found}
     own = {k: _LOCAL_HOST_PORT.fullmatch(v) for k, v in found.items() if _OWN_DOMAIN.search(k) and k not in set(given)}
-    return {k: f"{m[1]}:{port}" for k, m in own.items() if m and port and int(m[2]) != port}
+    placeholders = [k for k, v in found.items() if _PLACEHOLDER_URL.fullmatch(v) and k not in set(given)]
+    return {**{k: f"{m[1]}:{port}" for k, m in own.items() if m and port and int(m[2]) != port},
+            **values(placeholders, Path(), port)}
 
 
 def values(names: Iterable[str], repo_dir: Path, port: Optional[int]) -> dict[str, str]:

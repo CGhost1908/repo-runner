@@ -45,3 +45,11 @@ def test_measured_root_uses_the_address_shown_to_the_user(monkeypatch):
     assert loop.root_statuses({"port": 8308}, 8308) == {"8308": 200}
     monkeypatch.setattr(loop.httpx, "get", lambda url, **_: httpx.Response(404))
     assert loop.root_statuses({"port": 8308}, 8308) == {"8308": 404}
+
+
+def test_placeholder_own_url_becomes_the_run_address(tmp_path):
+    """Fix #900 (reviactyl/panel): `/` kullaniciyi http://panel.example.com/auth/login adresine yolluyordu."""
+    (tmp_path / ".env.example").write_text(
+        "APP_URL=http://panel.example.com\nOAUTH_ISSUER=https://auth.example.com\nSITE_URL=https://real-site.dev\n", encoding="utf-8")
+    assert own_address.moved_domains([tmp_path], 8308) == {"APP_URL": "http://localhost:8308"}
+    assert own_address.moved_domains([tmp_path], 8308, ["APP_URL"]) == {}
