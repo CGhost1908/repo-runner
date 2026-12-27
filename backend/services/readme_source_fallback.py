@@ -128,7 +128,7 @@ def _container(steps: list[str], repo_dir: Path, port: int, tag_exists: Callable
         image = windows_container._linux_python_image(repo_dir, "")
         if "uv" in tools:  # Fix #594: resmi Python imajinda uv yok; yalniz konteynere kurulur
             pre.append("pip install -q uv")
-        if (repo_dir / "rust-toolchain.toml").is_file() or windows_container._needs_rust(repo_dir):
+        if any((repo_dir / n).is_file() for n in ("rust-toolchain.toml", "rust-toolchain")) or windows_container._needs_rust(repo_dir):
             # Fix #925: `uv sync` deponun Rust eklentilerini derler (FlintTrade), imajda Rust yok; derleme ciktisi bagli klasore
             # yazilmaz (bagli klasor yavas, depo dizini kirlenmez)
             # Fix #929: depodaki rust-toolchain(.toml) arac zinciri, paralel maturin derlemeleri ayni anda cargo metadata cagirinca
