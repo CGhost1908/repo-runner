@@ -1,6 +1,6 @@
 import React, { useState, useRef } from "react";
 
-export function Preview({ activePort, openPath = "", isHealthy, onRefreshToast, onManualCheck }) {
+export function Preview({ activePort, openPath = "", openScheme = "http", isHealthy, onRefreshToast, onManualCheck }) {
   const iframeRef = useRef(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -32,7 +32,7 @@ export function Preview({ activePort, openPath = "", isHealthy, onRefreshToast, 
     setTimeout(() => setIsRefreshing(false), 500);
   };
 
-  const url = activePort ? `http://localhost:${activePort}${openPath}` : null;
+  const url = activePort ? `${openScheme}://localhost:${activePort}${openPath}` : null;
 
   const handleOpenBrowser = async (e) => {
     if (e) {

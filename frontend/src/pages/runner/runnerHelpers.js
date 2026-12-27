@@ -116,6 +116,7 @@ export function normalizeRunStatusState(data, fallbackPort = null) {
     window_title: typeof safe.window_title === "string" && safe.window_title.trim() ? safe.window_title.trim() : null,
     executable: typeof safe.executable === "string" && safe.executable.trim() ? safe.executable.trim() : null,
     open_port: parsePositivePort(safe.open_port) || null,
+    open_scheme: safe.open_scheme === "https" ? "https" : "http",
     open_path: typeof safe.open_path === "string" && /^\/[\w\-./]*$/.test(safe.open_path) ? safe.open_path : ""
   };
 
