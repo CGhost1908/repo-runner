@@ -58,48 +58,47 @@ def get_system_stats():
 @router.get("/projects")
 def list_projects(sort_by: str = "recent", status: Optional[str] = None):
     projects = []
-    if settings.workspace_dir.exists():
-        for d in settings.workspace_dir.iterdir():
-            if not d.is_dir() or d.name.startswith("det_"):
+    for d in (d for root in settings.workspace_roots if root.is_dir() for d in root.iterdir()):  # Fix #897: yeni + eski kok
+        if not d.is_dir() or d.name.startswith("det_"):
+            continue
+
+        meta = ProjectMetaManager.get_meta(d)
+        recipe = meta.get("saved_recipe") or {}
+        framework = meta.get("framework") or recipe.get("framework")
+        if not framework or framework in ("generic_http", "unknown"):
+            try:
+                stack = detector.analyze(d, port=8000)
+                if stack.framework != "unknown":
+                    framework = stack.framework
+                    meta["framework"] = framework
+                    if recipe.get("framework") in ("generic_http", "unknown"):
+                        meta["saved_recipe"] = None
+                    ProjectMetaManager.save_meta(d, meta)
+                elif not framework:
+                    framework = "generic_python"
+            except Exception:
+                framework = framework or "generic_python"
+
+        proj_item = {
+            "id": d.name,
+            "name": meta.get("repo_name") or d.name,
+            "owner": meta.get("repo_owner") or "Local",
+            "repo_url": meta.get("repo_url") or "",
+            "path": d.as_posix(),
+            "framework": framework,
+            "is_standard": meta.get("is_standard", True),
+            "has_dockerfile": (d / "Dockerfile").exists(),
+            "created_at": meta.get("created_at", d.stat().st_mtime),
+            "last_run_at": meta.get("last_run_at", 0),
+            "last_run_status": meta.get("last_run_status", "NEVER_RUN"),
+            "saved_recipe": meta.get("saved_recipe")
+        }
+
+        if status and status != "all":
+            if proj_item["last_run_status"].upper() != status.upper():
                 continue
 
-            meta = ProjectMetaManager.get_meta(d)
-            recipe = meta.get("saved_recipe") or {}
-            framework = meta.get("framework") or recipe.get("framework")
-            if not framework or framework in ("generic_http", "unknown"):
-                try:
-                    stack = detector.analyze(d, port=8000)
-                    if stack.framework != "unknown":
-                        framework = stack.framework
-                        meta["framework"] = framework
-                        if recipe.get("framework") in ("generic_http", "unknown"):
-                            meta["saved_recipe"] = None
-                        ProjectMetaManager.save_meta(d, meta)
-                    elif not framework:
-                        framework = "generic_python"
-                except Exception:
-                    framework = framework or "generic_python"
-
-            proj_item = {
-                "id": d.name,
-                "name": meta.get("repo_name") or d.name,
-                "owner": meta.get("repo_owner") or "Local",
-                "repo_url": meta.get("repo_url") or "",
-                "path": d.as_posix(),
-                "framework": framework,
-                "is_standard": meta.get("is_standard", True),
-                "has_dockerfile": (d / "Dockerfile").exists(),
-                "created_at": meta.get("created_at", d.stat().st_mtime),
-                "last_run_at": meta.get("last_run_at", 0),
-                "last_run_status": meta.get("last_run_status", "NEVER_RUN"),
-                "saved_recipe": meta.get("saved_recipe")
-            }
-
-            if status and status != "all":
-                if proj_item["last_run_status"].upper() != status.upper():
-                    continue
-
-            projects.append(proj_item)
+        projects.append(proj_item)
 
     # Sorting
     if sort_by == "name_asc":
@@ -117,14 +116,15 @@ def list_projects(sort_by: str = "recent", status: Optional[str] = None):
     return projects
 
 def _project_dir(project_name: str) -> Path:
-    root = settings.workspace_dir.resolve()
-    target = (settings.workspace_dir / project_name).resolve()
-    # ".." ya da mutlak yol workspace disina cikmasin: yalniz dogrudan alt klasor kabul edilir.
-    if target.parent != root:
-        raise HTTPException(status_code=400, detail="Invalid project name")
-    if not target.exists() or not target.is_dir():
-        raise HTTPException(status_code=404, detail="Project not found")
-    return target
+    for base in settings.workspace_roots:  # Fix #897: yeni kok, sonra eski kok (kayitli projeler eski yolda acilir)
+        root = base.resolve()
+        target = (base / project_name).resolve()
+        # ".." ya da mutlak yol workspace disina cikmasin: yalniz dogrudan alt klasor kabul edilir.
+        if target.parent != root:
+            raise HTTPException(status_code=400, detail="Invalid project name")
+        if target.is_dir():
+            return target
+    raise HTTPException(status_code=404, detail="Project not found")
 
 
 @router.post("/recipes/publish/{project_name}")

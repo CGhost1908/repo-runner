@@ -260,7 +260,8 @@ async def detect_project_stack(req: DetectRequest):
 
     # 1. Önceden başarıyla çalıştırılmış kayıtlı reçete var mı kontrol et
     query = req.repo_url or req.local_path
-    cached_match = ProjectMetaManager.find_cached_recipe(query, settings.workspace_dir)
+    cached_match = next((m for m in (ProjectMetaManager.find_cached_recipe(query, root)
+                                     for root in settings.workspace_roots) if m), None)  # Fix #897: eski kok da aranir
     if cached_match:
         target_dir, recipe, meta = cached_match
         fw = recipe.get("framework", "generic_python")

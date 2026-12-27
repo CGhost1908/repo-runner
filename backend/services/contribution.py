@@ -272,7 +272,12 @@ _STORE_NAME = "contributions.json"
 
 def _store_file() -> Path:
     from backend.config import get_settings
-    return get_settings().workspace_dir / _STORE_NAME
+    settings = get_settings()
+    # Fix #897: kok degisince eski kokteki kayit dosyasi yerinde okunmaya devam eder (tasinmaz)
+    for root in settings.workspace_roots:
+        if (root / _STORE_NAME).is_file():
+            return root / _STORE_NAME
+    return settings.workspace_dir / _STORE_NAME
 
 
 def _read_store() -> list:
@@ -365,7 +370,13 @@ def _default_opener(path: str) -> None:
 def open_contribution_folder(id, workspace_dir, opener: Callable[[str], None] = _default_opener) -> dict:
     rec = get_contribution(id)
     path = rec.get("path") or ""
-    if not path or not is_inside(Path(workspace_dir), Path(path)):
+    roots = [Path(workspace_dir)]
+    try:
+        from backend.config import get_settings
+        roots += [r for r in get_settings().workspace_roots if r not in roots]  # Fix #897: eski kokteki katkilar
+    except Exception:
+        pass
+    if not path or not any(is_inside(r, Path(path)) for r in roots):
         raise ContributionValidationError("Güvenlik: katkı klasörü çalışma alanı dışında")
     if not os.path.isdir(path):
         raise ContributionNotFound(f"Katkı klasörü bulunamadı: {path}")

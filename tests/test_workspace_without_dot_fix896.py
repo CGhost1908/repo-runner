@@ -8,9 +8,10 @@ def test_new_install_has_no_dot_folder_in_the_path(tmp_path):
     assert default_workspace(tmp_path) == tmp_path / "repo-runner-workspaces"
 
 
-def test_existing_projects_stay_where_they_are(tmp_path):
+def test_existing_projects_are_not_the_default_root_any_more(tmp_path):
+    # Fix #897 #896'yi daraltti: dolu eski klasor yeni klonlarin koku olmaz (acilisi test_workspace_root_fix897.py'de)
     (tmp_path / ".repo-runner" / "workspaces" / "app").mkdir(parents=True)
-    assert default_workspace(tmp_path) == tmp_path / ".repo-runner" / "workspaces"
+    assert default_workspace(tmp_path) == tmp_path / "repo-runner-workspaces"
 
 
 def test_trials_use_a_path_without_dot_folders():

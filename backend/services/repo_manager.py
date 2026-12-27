@@ -242,9 +242,9 @@ class RepoManager:
         repo_name, repo_owner, clean_url = ProjectMetaManager.parse_repo_info(repo_url)
 
         # 1. Check if a previously prepared workspace with .venv already exists for this repo
-        if self.settings.workspace_dir.exists():
+        if self.settings.workspace_dir.exists() or len(self.settings.workspace_roots) > 1:
             candidates = []
-            for d in self.settings.workspace_dir.iterdir():
+            for d in (d for root in self.settings.workspace_roots if root.is_dir() for d in root.iterdir()):
                 # Skip before get_meta(): it writes a meta file, which would break an in-flight clone into d
                 if not d.is_dir() or d.name.startswith("det_") or not _is_usable_clone(d):
                     continue
