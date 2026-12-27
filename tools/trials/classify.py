@@ -12,7 +12,9 @@ from typing import Optional
 PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORECASE)) for c, p in [
     ("env_disk_full", r"No space left on device|ortamsal \(disk\)|ENOSPC"),
     ("env_network", r"Could not resolve host|getaddrinfo (ENOTFOUND|EAI_AGAIN)|ETIMEDOUT|Connection reset by peer"
-                    r"|TLS handshake timeout|Temporary failure in name resolution"),
+                    r"|TLS handshake timeout|Temporary failure in name resolution"
+                    # Fix #909: Maven ayni kuyrukta BUILD FAILURE yazdigi icin build_failed'a golgeleniyordu
+                    r"|Remote host terminated the handshake|Could not transfer artifact"),
     ("clone_failed", r"git clone (failed|timeout)|Repository not found|yarım klon"),
     ("docker_unavailable", r"Cannot connect to the Docker daemon|docker daemon is not running"
                            r"|Docker (Desktop )?(çalışmıyor|başlatılamadı)|error during connect.*docker"),
