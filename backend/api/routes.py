@@ -1296,7 +1296,8 @@ async def _try_published_image_retry(run_id: str, request: RunRequest, target_di
     files = await asyncio.to_thread(named_env_retry.sample_env_files, target_dir, svc_work_dir)
 
     def values(names: list[str]) -> dict[str, str]:  # yalniz yerel atilabilir uretici + deponun kendi compose degerleri
-        own = {k: v for k, v in sidecars.compose_app_env(target_dir).items() if k in names}
+        known = {**rule.database_url(sidecars.infra_services(target_dir)), **sidecars.compose_app_env(target_dir)}
+        own = {k: v for k, v in known.items() if k in names}
         return {**local_secret.generate([n for n in names if n not in own], target_dir, files)[0], **own}
 
     notes: list[str] = []

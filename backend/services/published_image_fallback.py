@@ -22,6 +22,7 @@ import shlex
 import subprocess
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import quote
 
 RETRY_KEY = "published_image_fallback"
 MARK = "yayımlanmış imaj, HEAD kaynağı değil"
@@ -184,6 +185,19 @@ def plan_retry(run: dict, lines, svc: dict, repo_dir: Path, owner: str, values: 
     cmd = run_command(cand, int(svc["port"]), repo_dir, env)
     run[RETRY_KEY] = cand["image"]
     return {**svc, "framework": "image_docker", "install_command": None, "run_command": cmd}, cand
+
+
+def database_url(services: list[dict]) -> dict[str, str]:
+    """{DATABASE_URL: ...} deponun tek postgres yan servisinden (compose'taki yerel kullanici/parola/ad), yoksa {}.
+
+    Imajda deponun `.env` dosyasi yoktur; glossary-rs `role "root" does not exist` ile dusuyordu. Ad, sunucuda zaten var olandir."""
+    found = [s for s in services if "postgres" in str(s.get("image") or "")]
+    if len(found) != 1:
+        return {}
+    env = dict(str(e).split("=", 1) for e in found[0].get("env") or [] if "=" in str(e))
+    user, password = env.get("POSTGRES_USER") or "postgres", env.get("POSTGRES_PASSWORD") or ""
+    login = quote(user, safe="") + (f":{quote(password, safe='')}" if password else "")
+    return {"DATABASE_URL": f"postgres://{login}@127.0.0.1:5432/{quote(env.get('POSTGRES_DB') or user, safe='')}"}
 
 
 def created(image: str, runner: Optional[Callable[[list[str]], subprocess.CompletedProcess]] = None) -> str:

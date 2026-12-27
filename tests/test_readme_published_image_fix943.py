@@ -192,3 +192,13 @@ def test_report_row_counts_only_final_success_with_field_and_rates_unchanged(tmp
     assert report.published_image_rows({"o/a": _r("o/a", published_image=EVID), "o/b": _r("o/b", published_image=EVID)}) == [[LABEL, 2]]
     assert report.published_image_rows({"o/a": _r("o/a"), "o/b": _r("o/b", "fail", published_image=EVID)}) == []
 
+
+
+def test_database_url_comes_from_the_repos_own_postgres_service(tmp_path):
+    from backend.services import published_image_fallback as rule, sidecars
+    (tmp_path / "docker-compose.yml").write_text(
+        "services:\n  postgres:\n    image: postgres:18\n    ports:\n      - 5432:5432\n"
+        "    environment:\n      POSTGRES_PASSWORD: p@ss\n", encoding="utf-8")
+    services = sidecars.infra_services(tmp_path)
+    assert rule.database_url(services) == {"DATABASE_URL": "postgres://postgres:p%40ss@127.0.0.1:5432/postgres"}
+    assert rule.database_url(services * 2) == {} == rule.database_url([])
