@@ -761,6 +761,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#907", "b17cc08", ["uozi-tech/cosy"]),    # `g := r.Group("/api")` + `g.GET("/x")` ic ice dahil birlestirilir; yalniz alt_route kanit alani, olcut ayni
     # Madde 10dj: raporda kok-404 basari kanit satirlari
     ("#908", "983148d", ["uozi-tech/cosy"]),    # tools/trials/report.py root_404_rows: tum kok portlari 404 olan basarilar, alt_route dogrulandi / supheli ayri sayim; olcut ve oranlar ayni
+    # Madde 10dk: Maven aktarim/TLS hatasi BUILD FAILURE golgesinden cikar
+    ("#909", "8ddc8eb", ["openanalytics/shinyproxy"]),    # classify PATTERNS env_network: Remote host terminated the handshake + Could not transfer artifact; ust sinif ortam, olcut ayni
     # Madde 10de: #904a (bcba1fb)
     ("#904a", "bcba1fb", ["opennavo/OpenNavo"]),    # ops/ altindaki dev compose ve cok asamali build hedefleri gorunur
 ]
