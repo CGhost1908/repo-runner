@@ -979,8 +979,12 @@ def build(results: Path, queue_path: Path, leftovers_path: Path, base: str, clas
             if backend_started is not None:
                 row["active"] = active_value(now.get(k), (commit_time or commit_epoch)(commit), backend_started)
             rules.append(row)
+    # Fix #931: 105 ici 'cozuldu' son kayitlari report.suspect_success_rows'a (#928) gecir; yalniz dokum, kategori/oran ayni
+    solved_last = {r["key"]: now[r["key"]] for r in rows if r["closing"] == "çözüldü" and r["key"] in now}
+    suspect = {row[0]: row[1] for row in report.suspect_success_rows(solved_last)}
     times = [r["at"] for r in recs if r.get("at")]
-    return {"rows": rows, "counts": Counter(r["outcome"] for r in rows), "rules": rules, "start_n": len(start),
+    return {"solved_total": sum(1 for r in rows if r["closing"] == "çözüldü"), "suspect_solved": suspect,
+            "rows": rows, "counts": Counter(r["outcome"] for r in rows), "rules": rules, "start_n": len(start),
             "rate": human_rate(recs), "records": len(recs), "queue_lines": len(queue),
             "last_at": datetime.fromtimestamp(max(times)) if times else None,
             "queue_order": queue, "with_active": backend_started is not None}
@@ -1024,7 +1028,15 @@ def render_closing(d: dict, base: str, classify_ref: str) -> str:
             f"insan girdisi {rt['human']} (report.py ile aynı formül).",
             f"- Evre başı: **{b['pct']}** ({b['success']}/{b['auto']}).",
             f"- Fark: başarı {rt['success'] - b['success']:+d}, payda {rt['auto'] - b['auto']:+d}.",
-            "", "## Repo tablosu", "",
+            "", "## Çözüldü dürüstlük dökümü (Fix #931)", ""]
+    sus = d.get("suspect_solved", {})
+    total = d.get("solved_total", counts.get("çözüldü", 0))
+    out.append(f"- 105 içi 'çözüldü': **{total}**; temiz: **{total - len(sus)}**; şüpheli (oranlara dahil): **{len(sus)}**.")
+    if sus:
+        out.append("- şüpheli: " + "; ".join(f"{repo} ({why})" for repo, why in sus.items()))
+    else:
+        out.append("- şüpheli: 0")
+    out += ["", "## Repo tablosu", "",
             "| repo | evre başı sınıf | son sınıf | son kayıt saati | kategori | ilgili Fix |", "|---|---|---|---|---|---|"]
     out += [f"| {r['repo']} | {r['base']} | {r['now']} | {r['now_at']} | {r['closing']} | {r['fixes']} |"
             for r in d["rows"]]
