@@ -774,6 +774,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10do: Go arka ucun kendi cmd/migrate (+cmd/seed) paketleri API'den once, deponun kendi cagrisindaki argumanlarla
     ("#917", "b6d5191", ["opennavo/OpenNavo"]),    # .env.example yerel adresleri pod portlarina cevrilir; disari adres ya da cagri yoksa komutlar ayni
     ("#918", "4f163ab", ["letsrevel/revel-backend", "manyfold3d/manyfold", "geoserver/geoserver-cloud"]),    # [PHASE] asama isaretleri; yalniz olcum, davranis ayni
+    ("#919", "b8cd11f", ["serveroshq/panel"]),    # her kosunun gunlugu kendi log_path'inde (ayni repo+commit tekrarinda ezilmez); yalniz kanit korunumu, davranis ayni
 ]
 
 
