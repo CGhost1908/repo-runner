@@ -51,7 +51,8 @@ DATA = ROOT / "docs" / "trial-runs"
 HOME = Path.home() / ".repo-runner"
 # C: dar; klonlar, paket onbellekleri ve gecici dosyalar REPO_RUNNER_TRIAL_ROOT'a (orn. D:/repo-runner-trials) alinir.
 TRIAL_ROOT = Path(os.environ.get("REPO_RUNNER_TRIAL_ROOT") or HOME)
-WORKSPACE = TRIAL_ROOT / "trial-ws"
+# Fix #896: klon yolunda `.repo-runner` gibi noktali klasor olmasin (Express 5 `sendFile` 404 verir)
+WORKSPACE = (TRIAL_ROOT if TRIAL_ROOT != HOME else Path.home() / "repo-runner-trials") / "trial-ws"
 CACHE_ROOT = TRIAL_ROOT / "cache"
 LOG_DIR = HOME / "trial-logs"
 API_PORT = 7199
