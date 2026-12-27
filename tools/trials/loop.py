@@ -211,6 +211,12 @@ def root_statuses(st: dict, fallback_port: int) -> dict[str, Optional[int]]:
     return out
 
 
+def published_ports(st: dict, fallback_port: int) -> set[int]:
+    """Fix #893: bizim yayimladigimiz portlar (kosu portu, `ports`, servis portlari); yonlendirme hedefi yalniz bunlardan biriyse sorulur."""
+    raw = [st.get("port") or fallback_port, *(st.get("ports") or []), *(s.get("port") for s in st.get("services") or [])]
+    return {int(p) for p in raw if str(p).isdigit()}
+
+
 def failing_roots(st: dict, roots: dict[str, Optional[int]]) -> dict[int, int]:
     """Fix #779: basari yazilan COK SERVISLI kosuda koku 5xx olculen web servisleri (port -> kod). Arka uc rolu sayilmaz
     (Fix #323); belgedeki sayfasi (`open_path`) acilan port da sayilmaz. Tek servisli kosunun olcutu saglik denetimidir."""
@@ -772,9 +778,14 @@ class Trial:
                 rec["failed_services"] = failed
             broken = [root_verdict.error_line(p, code) for p, known in failing_roots(st, rec["root_status"]).items()
                       if (code := root_verdict.lasting_error(p, known))]
-            broken += [root_verdict.error_line(p, code) for p, known in failing_redirects(st, rec["root_status"]).items()
-                       if (code := root_verdict.redirect_error(p, known))]  # Fix #803
-            logs = logs + broken
+            proof: list[str] = []  # Fix #893: 3xx kokte hedef kodu basarida da log'a yazilir
+            for p, known in failing_redirects(st, rec["root_status"]).items():  # Fix #803
+                code, line = root_verdict.redirect_check(p, known, published_ports(st, self.port))
+                if code:
+                    broken.append(root_verdict.error_line(p, code))
+                if line:
+                    proof.append(line)
+            logs = logs + proof + broken
         try:
             self.c.post(f"/stop/{rid}", timeout=60)
         except httpx.HTTPError:

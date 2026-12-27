@@ -108,7 +108,7 @@ class Client:
 @pytest.mark.parametrize("target,verdict", [((500, HTML), "fail"), ((200, HTML), "success"), ((404, HTML), "success"),
                                             (None, "success")])
 def test_loop_verdict(tmp_path, monkeypatch, target, verdict):
-    monkeypatch.setattr(root_verdict, "follow", lambda port: target)
+    monkeypatch.setattr(root_verdict, "follow", lambda port, *a, **k: target)  # Fix #893: allowed/trace da gecer
     monkeypatch.setattr(loop, "LOG_DIR", tmp_path)
     monkeypatch.setattr(loop, "POLL_S", 0)
     monkeypatch.setattr(loop, "root_statuses", lambda st, port: {"8308": 302})

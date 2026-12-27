@@ -50,9 +50,17 @@ REDIRECT_HOPS = 5
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0"}
 
 
-def follow(port: int) -> Optional[tuple[int, str]]:
+def _port_of(url: str) -> Optional[int]:
+    from urllib.parse import urlsplit
+    parts = urlsplit(url)
+    return parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+
+
+def follow(port: int, allowed: Optional[set] = None, trace: Optional[dict] = None) -> Optional[tuple[int, str]]:
     """Fix #803: kokten baslayip YEREL yonlendirmeleri (en cok REDIRECT_HOPS sicrama) izler; (son HTTP kodu, icerik turu).
-    Yanit yoksa, yonlendirme baska bir konaga (giris saglayicisi vb.) gidiyorsa ya da dongu varsa None: karar verilemez."""
+    Yanit yoksa, yonlendirme baska bir konaga (giris saglayicisi vb.) gidiyorsa ya da dongu varsa None: karar verilemez.
+    Fix #893: `allowed` verilirse yerel hedef de yalniz o (yayimladigimiz) portlardan biriyse sorulur; degilse sorulmaz (None).
+    `trace` verilirse son hedef yazilir: path, code (sorulduysa), skipped (sorulmadiysa True)."""
     from urllib.parse import urljoin, urlsplit
 
     for base in _BASES:
@@ -62,9 +70,14 @@ def follow(port: int) -> Optional[tuple[int, str]]:
                 res = httpx.get(url, timeout=ASK_TIMEOUT_S, verify=False, follow_redirects=False,
                                 headers={"Accept": "text/html,*/*;q=0.8"})
                 if not 300 <= res.status_code < 400 or not res.headers.get("location"):
+                    if trace is not None:
+                        trace.update(path=urlsplit(url).path or "/", code=res.status_code, skipped=False)
                     return res.status_code, res.headers.get("content-type", "").split(";")[0].strip().lower()
                 url = urljoin(url, res.headers["location"])
-                if (urlsplit(url).hostname or "") not in _LOCAL_HOSTS:
+                host_ok = (urlsplit(url).hostname or "") in _LOCAL_HOSTS
+                if not host_ok or (allowed is not None and _port_of(url) not in allowed):
+                    if trace is not None:  # dis konak ya da yayimlanmamis port: istek ATILMAZ
+                        trace.update(path=url, code=None, skipped=True)
                     return None
             return None
         except httpx.ReadTimeout:
@@ -74,23 +87,40 @@ def follow(port: int) -> Optional[tuple[int, str]]:
     return None
 
 
-def redirect_error(port: int, known: int) -> Optional[int]:
-    """Fix #803: kok 3xx ise yonlendirmenin vardigi sayfa hala 5xx mi (kod), yoksa None. Yalniz SIKILASTIRIR: kok 3xx degilse,
-    yonlendirme yerel degilse, varilan sayfa acilirsa (2xx-4xx) ya da JSON 5xx ise (bilerek hata veren API) karar degismez.
-    Kanit: early-years-foundation-recovery cbbe641 `/` 302 -> `/maintenance` -> 500; saglik denetimi 302'yi ayakta saymisti."""
+def redirect_check(port: int, known: int, allowed: Optional[set] = None) -> tuple[Optional[int], Optional[str]]:
+    """Fix #893: (5xx kod ya da None, `[HEALTH] redirect ...` kaniti ya da None). Karar `redirect_error` ile ayni; ek olarak
+    yonlendirmenin vardigi hedefin kodu (ya da neden sorulmadigi) log satiri olarak doner."""
+    def ask_once():
+        trace: dict = {}
+        return follow(port, allowed, trace), trace
+    return _judge(known, ask_once)
+
+
+def _judge(known: int, ask_once: Callable) -> tuple[Optional[int], Optional[str]]:
     if not 300 <= known < 400:
-        return None
-    status = None
+        return None, None
+    status, line = None, None
     for attempt in range(RECHECKS):
         if attempt:
             time.sleep(RECHECK_S)
-        answer = follow(port)
+        answer, trace = ask_once()
+        if trace.get("skipped"):
+            return None, f"[HEALTH] redirect {known} -> {trace['path']} -> hedef dış/yayımlanmamış port, sorulmadı"
+        if trace.get("code") is not None:
+            line = f"[HEALTH] redirect {known} -> {trace['path']} -> {trace['code']}"
         if answer is None:
             continue
         status, kind = answer
         if status < 500 or kind.endswith("json"):
-            return None
-    return status if status is not None and status >= 500 else None
+            return None, line
+    return (status if status is not None and status >= 500 else None), line
+
+
+def redirect_error(port: int, known: int) -> Optional[int]:
+    """Fix #803: kok 3xx ise yonlendirmenin vardigi sayfa hala 5xx mi (kod), yoksa None. Yalniz SIKILASTIRIR: kok 3xx degilse,
+    yonlendirme yerel degilse, varilan sayfa acilirsa (2xx-4xx) ya da JSON 5xx ise (bilerek hata veren API) karar degismez.
+    Kanit: early-years-foundation-recovery cbbe641 `/` 302 -> `/maintenance` -> 500; saglik denetimi 302'yi ayakta saymisti."""
+    return _judge(known, lambda: (follow(port), {}))[0]
 
 
 def suspects(outcomes: Iterable[tuple], last_status: Callable[[str], Optional[int]]) -> list[tuple]:
