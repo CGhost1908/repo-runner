@@ -32,6 +32,31 @@ def _script_ports(pkg_dir: Path, run_command: str) -> set[int]:
     return {int(p) for p in _LOCAL_URL.findall(body)} if isinstance(body, str) else set()
 
 
+_URL = r"""['"`]https?://(?:localhost|127\.0\.0\.1):(\d{2,5})\b"""
+_NUXT_API = re.compile(r"\b\w*api\w*\s*:\s*" + _URL, re.I)  # runtimeConfig: apiBase: 'http://localhost:P/api'
+_VITE_TARGET = re.compile(r"\btarget\s*:\s*" + _URL)  # server.proxy: {'/api': {target: 'http://localhost:P'}}
+_ENV_API = re.compile(r"^\s*(?:export\s+)?\w*API\w*\s*=\s*[\"']?https?://(?:localhost|127\.0\.0\.1):(\d{2,5})\b", re.M)
+_CONFIG_NAMES = ("ts", "js", "mjs", "cjs", "mts", "cts")
+
+
+def _config_ports(fe_dir: Path) -> set[int]:
+    """Fix #916a: on yuz klasorunun cerceve yapilandirmasindaki API adresi (nuxt runtimeConfig, vite proxy, .env.example)."""
+    found: set[int] = set()
+    for ext in _CONFIG_NAMES:
+        for name, needle, pattern in (("nuxt.config", "runtimeConfig", _NUXT_API), ("vite.config", "proxy", _VITE_TARGET)):
+            try:
+                text = read_text_any(fe_dir / f"{name}.{ext}")
+            except OSError:
+                continue
+            if needle in text:
+                found |= {int(p) for p in pattern.findall(text)}
+    try:
+        found |= {int(p) for p in _ENV_API.findall(read_text_any(fe_dir / ".env.example"))}
+    except OSError:
+        pass
+    return found
+
+
 def _published_ports(service: dict) -> set[int]:
     """`"8080:8080"`, `"127.0.0.1:8080:80"` ya da `{published: 8080}`; degiskenli yazim sayilmaz."""
     found = set()
@@ -55,7 +80,7 @@ def _built_dir(repo_dir: Path, service: dict) -> Optional[Path]:
 def sibling_backend_service(repo_dir: Path, frontend: dict) -> Optional[dict]:
     """On yuzun bagli oldugu yerel arka ucun servis kaydi; isaretlerden biri eksikse ya da belirsizse None."""
     fe_dir = (repo_dir / str(frontend.get("working_dir") or ".")).resolve()
-    ports = _script_ports(fe_dir, str(frontend.get("run_command") or "")) - {frontend.get("port")}
+    ports = (_script_ports(fe_dir, str(frontend.get("run_command") or "")) | _config_ports(fe_dir)) - {frontend.get("port")}
     compose = next((repo_dir / f for f in COMPOSE_FILES if (repo_dir / f).is_file()), None)
     if len(ports) != 1 or compose is None:
         return None
