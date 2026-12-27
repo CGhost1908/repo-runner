@@ -795,6 +795,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#936", "e6aed83", ["opennavo/OpenNavo"]),    # detector: izlenen monorepo uygulamasi (workspace uyesi) da kardes arka uc kuralindan gecer (#411/#916/#917) + sidecars: yerel build-only imaj atlanir, pull edilmez (L2295 b30d195, 503); #936 sonraki bos numaraydi (git log/RULES)
     ("#937", "e5344bd", ["blaizio/blaizio"]),    # dotnet: .csproj'un bekledigi node_modules konteynerde onceden kurulur (yonetici 13:06, leftovers.md:1824)
     ("#938", "6c96b46", ["ChurtLabs/FlintTrade"]),    # node: corepack'in donan pnpm/yarn indirmesi zaman sinirli, kesilip yinelenir (yonetici 13:11, leftovers.md:1826)
+    ("#939", "8ac7054", []),    # phase_table.py --closing --kanit: kanit tablosu 'sonuc' -> bes sonuc baglayici (sonucsuz/celiski/kanit-disi bolumu); yalniz arac, sinif/oran ayni; belirli repo yok
 ]
 
 
