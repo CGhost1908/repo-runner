@@ -753,6 +753,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#901", "fa14d29", ["lylo/pagecord"]),    # kok 302 -> http://localhost:3000 iken kosu 8308; sabit port bossa kosu orada acilir, doluysa eski port + tek [PORT] satiri
     # Madde 10dd: yonetici Fix'i #903 (6bdd96a, 06:02 notu)
     ("#903", "6bdd96a", ["lylo/pagecord"]),    # dis yonlendirmede 127.0.0.1 yaninda localhost adresi de sorulur; pagecord 127.0.0.1'i ozel alan adi sanip localhost:3000'e yolluyordu
+    # Madde 10de: #904a (bcba1fb)
+    ("#904a", "bcba1fb", ["opennavo/OpenNavo"]),    # ops/ altindaki dev compose ve cok asamali build hedefleri gorunur
 ]
 
 
