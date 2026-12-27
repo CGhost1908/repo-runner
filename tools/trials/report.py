@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.api.routes import CONTAINER_HEALTH_TIMEOUT_S  # noqa: E402  (tek kaynak, Fix #926)
 from tools.trials.classify import classify_log, record_log_file  # noqa: E402
 from tools.trials.loop import counted_superclass, stage_of  # noqa: E402
 
@@ -179,6 +180,18 @@ def redirect_external_rows(last: dict[str, dict]) -> list[list]:
     return [["Başarı, kökü dış/yayımlanmamış hedefe yönleniyor (şüpheli; oranlara dahil, Fix #902)", n]] if n else []
 
 
+def slow_success_rows(last: dict[str, dict]) -> list[list]:
+    """Fix #926: son durumu success olup run_s urunun tek ust sure sinirini (CONTAINER_HEALTH_TIMEOUT_S) asan kayitlar.
+    Yalniz ayri kanit sayimi; basari olcutu, sinif, eski kayitlar ve oranlar degismez. run_s yok/sayisal degilse sayilmaz."""
+    n = 0
+    for r in last.values():
+        run_s = r.get("run_s")
+        if (r.get("verdict") == "success" and isinstance(run_s, (int, float)) and not isinstance(run_s, bool)
+                and run_s > CONTAINER_HEALTH_TIMEOUT_S):
+            n += 1
+    return [[f"Başarı, >{CONTAINER_HEALTH_TIMEOUT_S:.0f} sn süren (şüpheli; oranlara dahil, Fix #926)", n]] if n else []
+
+
 def root_404_rows(last: dict[str, dict]) -> list[list]:
     """Fix #908: son durumu success olup yayimlanmis/sayisal TUM kok kodlari 404 olan kayitlar (hic 2xx/3xx kok yok).
     Yalniz ayri kanit sayimi; basari olcutu, sinif ve oranlar degismez. Cok portlu basarida bir port 2xx/3xx ise sayilmaz.
@@ -245,6 +258,7 @@ def render(recs: list[dict], closed: Optional[list[str]] = None) -> str:
             *split_rows(last, human, closed),
             *redirect_external_rows(last),
             *root_404_rows(last),
+            *slow_success_rows(last),
         ]),
         "## Ekosisteme göre (son durum)",
         table(["Ekosistem", "Repo", "Kapsam dışı", "Belirsiz", "Çalıştırıldı", "Başarılı", "Oran"],
