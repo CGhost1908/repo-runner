@@ -44,6 +44,7 @@ from backend.services.detector import StackDetector  # noqa: E402
 from backend.services.project_meta import ProjectMetaManager  # noqa: E402
 from backend.services.scope import OUT_OF_SCOPE_REASONS  # noqa: E402
 from backend.services.subdir_apps import FRONTEND_PORT  # noqa: E402
+from tools.trials.alt_route import alt_route_evidence  # noqa: E402
 from tools.trials.classify import classify_log  # noqa: E402
 
 DATA = ROOT / "docs" / "trial-runs"
@@ -785,7 +786,11 @@ class Trial:
                     broken.append(root_verdict.error_line(p, code))
                 if line:
                     proof.append(line)
-            logs = logs + proof + broken
+            # Fix #894: kok 404 ise uygulamanin kaynakta bildirdigi rota da sorulur; yalniz kanit, karar (`broken`) degismez
+            alt, alt_lines = alt_route_evidence(rec.get("path"), rec["root_status"], published_ports(st, self.port))
+            if alt:
+                rec["alt_route"] = alt
+            logs = logs + proof + alt_lines + broken
         try:
             self.c.post(f"/stop/{rid}", timeout=60)
         except httpx.HTTPError:
