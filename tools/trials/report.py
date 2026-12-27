@@ -180,6 +180,13 @@ def redirect_external_rows(last: dict[str, dict]) -> list[list]:
     return [["Başarı, kökü dış/yayımlanmamış hedefe yönleniyor (şüpheli; oranlara dahil, Fix #902)", n]] if n else []
 
 
+def published_image_rows(last: dict[str, dict]) -> list[list]:
+    """Fix #943: son durumu success olup README'deki yayimlanmis imajla (HEAD kaynagi degil) alinan basarilar; yalniz ayri
+    sayim satiri. Basari olcutu, sinif, eski kayitlar ve oranlar degismez; alan eski kayitlarda yok, kayit yoksa satir da yok."""
+    n = sum(1 for r in last.values() if r.get("verdict") == "success" and r.get("published_image"))
+    return [["Başarı, yayımlanmış imajla (HEAD değil, Fix #943)", n]] if n else []
+
+
 def slow_success_rows(last: dict[str, dict]) -> list[list]:
     """Fix #926: son durumu success olup run_s urunun tek ust sure sinirini (CONTAINER_HEALTH_TIMEOUT_S) asan kayitlar.
     Yalniz ayri kanit sayimi; basari olcutu, sinif, eski kayitlar ve oranlar degismez. run_s yok/sayisal degilse sayilmaz."""
@@ -308,6 +315,7 @@ def render(recs: list[dict], closed: Optional[list[str]] = None, log_dir=None) -
             *redirect_external_rows(last),
             *root_404_rows(last),
             *slow_success_rows(last),
+            *published_image_rows(last),
         ]),
         *(["## Şüpheli başarılar (oranlara dahil, Fix #928)",
            table(["Repo", "Nedenler", "Süre (sn)", "Kök / Kanıt", "Aşama dökümü (#918)"], suspect)] if suspect else []),

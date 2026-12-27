@@ -266,6 +266,18 @@ def redirect_external(proof: list[str]) -> Optional[str]:
     return ",".join(found) or None
 
 
+def published_image_evidence(logs: list[str]) -> Optional[dict]:
+    """Fix #943: gunlukte `[FALLBACK] yayimlanmis imaj, HEAD kaynagi degil: <imaj> (olusturulma: <tarih>)` varsa
+    {"not": MARK, "image", "created"} (tarih yoksa 'bilinmiyor'); yoksa None. Yalniz kanit: basari olcutu degismez."""
+    from backend.services.published_image_fallback import MARK, UNKNOWN_DATE
+    pat = re.compile(rf"^\[FALLBACK\] {re.escape(MARK)}: (\S+)(?: \(oluşturulma: (.+)\))?$")
+    found: Optional[dict] = None
+    for line in logs:
+        if m := pat.match(line.strip()):
+            found = {"not": MARK, "image": m[1], "created": m[2] or (found or {}).get("created") or UNKNOWN_DATE}
+    return found
+
+
 _FAILED_SERVICE = re.compile(r"\[ERROR\] (.+?) failed to respond on port :(\d+)")
 
 
@@ -818,6 +830,8 @@ class Trial:
             if alt:
                 rec["alt_route"] = alt
             logs = logs + proof + alt_lines + broken
+        if published := published_image_evidence(logs):  # Fix #943: yalniz kanit alani; karar degismez
+            rec["published_image"] = published
         try:
             self.c.post(f"/stop/{rid}", timeout=60)
         except httpx.HTTPError:

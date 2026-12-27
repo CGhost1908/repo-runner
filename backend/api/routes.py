@@ -1284,6 +1284,45 @@ async def _try_readme_source_retry(run_id: str, request: RunRequest, target_dir:
     return True
 
 
+async def _try_published_image_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                     stack_info, log) -> bool:
+    """Fix #943: kaynak derlemesi deponun kendi koduyla dustu ve zincirde baska yedek kalmadi -> README'deki, repo sahibine ait
+    yayimlanmis imaj SON yedek olarak bir kez denenir (README komutu ham calistirilmaz; 127.0.0.1; sure/bellek/olcut ayni)."""
+    from backend.services import local_secret, named_env_retry, published_image_fallback as rule
+    if svc_work_dir.resolve() != target_dir.resolve() or not request.repo_url:
+        return False
+    run = active_runs[run_id]
+    svc = {"port": request.port, "framework": stack_info.framework}
+    files = await asyncio.to_thread(named_env_retry.sample_env_files, target_dir, svc_work_dir)
+
+    def values(names: list[str]) -> dict[str, str]:  # yalniz yerel atilabilir uretici + deponun kendi compose degerleri
+        own = {k: v for k, v in sidecars.compose_app_env(target_dir).items() if k in names}
+        return {**local_secret.generate([n for n in names if n not in own], target_dir, files)[0], **own}
+
+    notes: list[str] = []
+    plan = await asyncio.to_thread(rule.plan_retry, run, run.get("logs", []), svc, target_dir, rule.owner_of(request.repo_url),
+                                   values, notes)
+    for note in notes:
+        log(f"[FALLBACK] {note}")
+    if plan is None or run.get("status") == StatusEnum.STOPPED:
+        return False
+    out, cand = plan
+    if command_risk.gate([out["run_command"]], request.approved_risky):
+        run.pop(rule.RETRY_KEY, None)
+        return False
+    log(rule.mark_line(cand["image"]))
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
+                                        framework=out["framework"], working_dir=".", install_command=None,
+                                        run_command=out["run_command"], port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    created = await asyncio.to_thread(rule.created, cand["image"])
+    log(rule.mark_line(cand["image"], created))  # imaj artik yerelde; tarih docker inspect Created
+    return True
+
+
 async def _try_ruby_ffi_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                              stack_info, log) -> bool:
     """Fix #255: `Could not open library 'libX.so'` (ruby ffi) imzasiyla dusen Ruby KONTEYNERINDE, tablodaki kutuphanenin
@@ -1545,6 +1584,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_dated_packages_retry,  # Fix #877
         _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
         _try_readme_source_retry,  # Fix #922: Dockerfile yolu deponun hatasiyla dustu -> README kaynak yolu
+        _try_published_image_retry,  # Fix #943: zincirin SON halkasi; README'deki yayimlanmis imaj
     )
     for attempt in attempts:
         if await attempt(run_id, request, target_dir, svc_work_dir, stack_info, log):
@@ -1582,7 +1622,8 @@ async def _retry_while_alive(run_id: str, request: RunRequest, target_dir: Path,
 async def _retry_after_install_failure(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path, stack_info,
                                        log) -> bool:
     """Kurulum/derleme adimi dustu: ilk uyan yeniden deneme calisir -> True."""
-    for attempt in (_try_container_retry, _try_rust_build_retry, _try_dockerfile_lib_retry, _try_readme_source_retry):
+    for attempt in (_try_container_retry, _try_rust_build_retry, _try_dockerfile_lib_retry, _try_readme_source_retry,
+                    _try_published_image_retry):  # Fix #943: son halka
         if await attempt(run_id, request, target_dir, svc_work_dir, stack_info, log):
             return True
     return False
