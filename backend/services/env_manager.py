@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Optional
 
-from backend.services import docker_rust_profile, node_public_mirror, path_guard
+from backend.services import docker_rust_profile, node_public_mirror, path_guard, pnpm_stall
 from backend.services import native_tools
 from backend.services.distro_requirements import has_distro_version
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
@@ -603,7 +603,9 @@ class EnvManager:
     def stop(self, key: str) -> bool:
         proc = self._active_procs.pop(key, None)
         if proc and proc.poll() is None:
+            proc.rr_stopped = True  # Fix #923: durdurulan kurulum "hata" sayilip yeniden denenmez
             try:
+                self._kill_tree(proc)
                 proc.terminate()
                 proc.wait(timeout=2)
             except Exception:
@@ -613,6 +615,14 @@ class EnvManager:
                     pass
             return True
         return False
+
+    @staticmethod
+    def _kill_tree(proc) -> None:
+        """Fix #923: Windows'ta corepack.cmd altindaki asil pnpm yalniz ust surec olunce arkada calismayi surduruyordu."""
+        pid = getattr(proc, "pid", None)
+        if os.name == "nt" and pid:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, check=False,
+                           stdin=subprocess.DEVNULL)
 
     def get_python_bin(self, repo_dir: Path) -> Path:
         venv_dir = repo_dir / ".venv"
@@ -878,11 +888,18 @@ class EnvManager:
             self._active_procs[run_id] = process
 
         is_dotnet = bool(venv_cmd and venv_cmd[0].lower().startswith("dotnet"))
-        state = {"last_log": time.time(), "start": time.time(), "done": False, "last_pkg": ""}
+        state = {"last_log": time.time(), "start": time.time(), "done": False, "last_pkg": "", "stalled": False}
+        watch = pnpm_stall.Watch(venv_cmd, time.monotonic())  # Fix #923
 
         def _heartbeat():
             while not state["done"] and process.poll() is None:
                 time.sleep(1.0)
+                if watch.stalled(time.monotonic()) and process.poll() is None:
+                    state["stalled"] = True
+                    self._kill_tree(process)
+                    if process.poll() is None:
+                        process.kill()
+                    return
                 idle = time.time() - state["last_log"]
                 if idle >= 4.0 and not state["done"] and process.poll() is None:
                     elapsed = int(time.time() - state["start"])
@@ -902,6 +919,7 @@ class EnvManager:
         def _on_line(line: str) -> None:
             state["last_log"] = time.time()
             clean_line = line.rstrip()
+            watch.feed(clean_line, time.monotonic())
             if clean_line.startswith("Collecting ") or clean_line.startswith("Downloading "):
                 parts = clean_line.split()
                 if len(parts) >= 2:
@@ -918,6 +936,12 @@ class EnvManager:
         process.wait()
         if run_id:
             self._active_procs.pop(run_id, None)
+        if getattr(process, "rr_stopped", False):
+            return -15
+        if state["stalled"]:
+            if log_cb:
+                log_cb(pnpm_stall.MESSAGE.format(idle=int(pnpm_stall.STALL_S)))
+            return 1
         return process.returncode
 
     @staticmethod
@@ -1128,8 +1152,21 @@ class EnvManager:
                         if log_cb:
                             log_cb("[RETRY] npm aynası kimlik istiyor: kilitteki aynı sürümler asıl npm deposundan kuruluyor "
                                    "(Fix #920; kilit dosyası sonra eski haline döner).")
-                        returncode = self._run_pip_cmd(resolve_node_cmd([*tokens, f"--registry={node_public_mirror.NPM_REGISTRY}"]),
-                                                       repo_dir, log_cb, run_id=run_id)
+                        from backend.services import node_network_retry
+                        locked_cmd = [*tokens, f"--registry={node_public_mirror.NPM_REGISTRY}"]
+                        for last in (False, True):  # Fix #923: ag kesintisinde de kilit birakilmaz, bir kez yinelenir
+                            seen_locked: list[str] = []
+
+                            def _tee_locked(line: str, sink=seen_locked):
+                                sink.append(line)
+                                if log_cb:
+                                    log_cb(line)
+
+                            returncode = self._run_pip_cmd(resolve_node_cmd(locked_cmd), repo_dir, _tee_locked, run_id=run_id)
+                            if last or returncode <= 0 or not node_network_retry.retry_tokens(locked_cmd, "\n".join(seen_locked)):
+                                break
+                            if log_cb:
+                                log_cb("[RETRY] Paket indirme ağ kesintisiyle durdu: kilitli kurulum bir kez yineleniyor (Fix #923).")
             if returncode > 0:
                 retry = self._node_install_retry_tokens(tokens, repo_dir, "\n".join(seen), log_cb)
                 if retry:  # Fix #161/#162: tek, sinirli yeniden deneme; baska durumda komut degismez
