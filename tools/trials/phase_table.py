@@ -25,6 +25,7 @@ Kullanim: uv run python -m tools.trials.phase_table [--base 363ce7c] [--classify
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 import types
@@ -944,6 +945,20 @@ def human_rate(recs: list[dict]) -> dict:
             "pct": report.pct(s["success"], auto)}
 
 
+def latest_lines(results: Path) -> dict[str, int]:
+    """Fix #941: repo -> son GECERLI results.jsonl satir no (1 tabanli); report.load ile ayni suzgec (bozuk satir, harness_note atlanir)."""
+    out: dict[str, int] = {}
+    for n, line in enumerate(results.read_text(encoding="utf-8").splitlines(), 1):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if r.get("harness_note"):
+            continue
+        out[r["repo"].lstrip("\ufeff").lower()] = n
+    return out
+
+
 def active_value(rec: Optional[dict], commit_ts: float, backend_ts: float) -> str:
     """'evet' / 'hayır' / 'kayıt yok' (kural etkin miydi)."""
     if rec is None or rec.get("at") is None:
@@ -958,6 +973,7 @@ def build(results: Path, queue_path: Path, leftovers_path: Path, base: str, clas
     now = report.latest(recs)
     queue, leftovers = read_queue(queue_path), read_leftovers(leftovers_path)
     start = phase_start_set(base, classify_ref)  # key -> (eski sinif, guncel sinif)
+    lines = latest_lines(results)
     rows = []
     for key in sorted(start):
         _, base_rec = start[key]
@@ -966,7 +982,7 @@ def build(results: Path, queue_path: Path, leftovers_path: Path, base: str, clas
         rec_ = now_rec or base_rec
         at = rec_.get("at")
         rows.append({"repo": rec_["repo"], "key": key, "base": state(base_rec),
-                     "now": state(now_rec), "outcome": outcome, "detail": detail,
+                     "now": state(now_rec), "now_line": lines.get(key), "outcome": outcome, "detail": detail,
                      "closing": closing_category(key, base_rec, now_rec, queue, leftovers),
                      "now_at": datetime.fromtimestamp(at).strftime("%H:%M:%S") if at else "-",
                      "fixes": ", ".join(f for f, _, rs in RULES if key in {x.lower() for x in rs}) or "-"})
@@ -1068,7 +1084,39 @@ def read_kanit(path: Path) -> dict[str, str]:
     raise ValueError(f"kanit tablosu bulunamadi (repo | sonuç basligi): {path}")
 
 
-def render_outcome5(rows: list[dict], kanit: dict[str, str]) -> list[str]:
+def read_kanit_records(path: Path) -> dict[str, str]:
+    """Fix #941: kanit tablosu 'son geçerli kayıt' hucresi -> {repo.lower(): ham hucre}; sutun yoksa bos sozluk."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for i, ln in enumerate(lines):
+        if not ln.lstrip().startswith("|"):
+            continue
+        head = [h.lower() for h in _cells(ln)]
+        if "repo" in head and "sonuç" in head:
+            if "son geçerli kayıt" not in head:
+                return {}
+            ri, ci = head.index("repo"), head.index("son geçerli kayıt")
+            out: dict[str, str] = {}
+            for row in lines[i + 1:]:
+                if not row.lstrip().startswith("|"):
+                    break
+                c = _cells(row)
+                if set(row.replace("|", "").strip()) <= set("-: ") or len(c) <= max(ri, ci):
+                    continue
+                out[c[ri].lower()] = c[ci]
+            return out
+    return {}
+
+
+_EVIDENCE_LINE = re.compile(r"(?:^|[^A-Za-z0-9])(?:L|satır\s+)(\d+)(?!\d)", re.IGNORECASE)
+
+
+def evidence_line(cell: str) -> Optional[int]:
+    """Hucredeki ilk 'L<n>' / 'satır <n>' -> n; okunamazsa None."""
+    m = _EVIDENCE_LINE.search(cell)
+    return int(m.group(1)) if m else None
+
+
+def render_outcome5(rows: list[dict], kanit: dict[str, str], kanit_rec: Optional[dict[str, str]] = None) -> list[str]:
     """'## Beşli sonuç (Fix #939)' bolumu; yalniz rapor, hicbir sinif degismez."""
     mapped: dict[str, tuple[str, str]] = {}
     unresolved, contra = [], []
@@ -1101,10 +1149,19 @@ def render_outcome5(rows: list[dict], kanit: dict[str, str]) -> list[str]:
     out += [f"- {c}" for c in contra] or ["- yok"]
     out += ["", f"### kanıtta olup kapanış kümesinde olmayan ({len(extra)})", ""]
     out += [f"- {e}" for e in extra] or ["- yok"]
+    if kanit_rec is not None:  # Fix #941: yalniz rapor; sinif ve yukaridaki sayimlar degismez
+        stale = []
+        for r in rows:
+            ev, cur = evidence_line(kanit_rec.get(r["key"], "")), r.get("now_line")
+            if ev is not None and cur is not None and ev < cur:
+                stale.append(f"{r['repo']}: kanıt satırı L{ev}, güncel satır L{cur}")
+        out += ["", f"### eski kanıt ({len(stale)}; yalnız rapor, sınıf değişmez)", ""]
+        out += [f"- {x}" for x in stale] or ["- yok"]
     return out
 
 
-def render_closing(d: dict, base: str, classify_ref: str, kanit: Optional[dict[str, str]] = None) -> str:
+def render_closing(d: dict, base: str, classify_ref: str, kanit: Optional[dict[str, str]] = None,
+                   kanit_rec: Optional[dict[str, str]] = None) -> str:
     """Madde 9 kapanis ciktisi: kategori sayilari, repo tablosu, insansiz oran karsilastirmasi."""
     counts = Counter(r["closing"] for r in d["rows"])
     out = [f"# Madde 9 kapanış kategorileri (taban {base}, sınıflandırıcı {classify_ref})", "",
@@ -1131,7 +1188,7 @@ def render_closing(d: dict, base: str, classify_ref: str, kanit: Optional[dict[s
     out += [f"| {r['repo']} | {r['base']} | {r['now']} | {r['now_at']} | {r['closing']} | {r['fixes']} |"
             for r in d["rows"]]
     if kanit is not None:
-        out += render_outcome5(d["rows"], kanit)
+        out += render_outcome5(d["rows"], kanit, kanit_rec)
     return "\n".join(out) + "\n"
 
 
@@ -1256,7 +1313,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     cref = a.classify_ref or f"{a.base}^"
     d = build(a.results, a.queue, a.leftovers, a.base, cref, resolve_commit, backend_started=started)
     if a.closing:
-        print(render_closing(d, a.base, cref, read_kanit(a.kanit) if a.kanit else None))
+        print(render_closing(d, a.base, cref, read_kanit(a.kanit) if a.kanit else None,
+                             read_kanit_records(a.kanit) if a.kanit else None))
     else:
         print(render(d, a.base, cref))
     return 0
