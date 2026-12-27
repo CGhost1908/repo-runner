@@ -771,6 +771,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10dn: #916a/#916b (#914 ve #915 baska kurallarda dolu)
     ("#916a", "fb1b62b", ["opennavo/OpenNavo"]),    # on yuz API adresi nuxt runtimeConfig / vite proxy / .env.example'dan da okunur; tek port ve compose eslemesi ayni
     ("#916b", "4a662ab", ["opennavo/OpenNavo"]),    # compose P'yi yayimlamiyorsa tek HTTP dinleyen Go modulu arka uc; yalniz baslatma, goc/tohum yok
+    # Madde 10do: Go arka ucun kendi cmd/migrate (+cmd/seed) paketleri API'den once, deponun kendi cagrisindaki argumanlarla
+    ("#917", "b6d5191", ["opennavo/OpenNavo"]),    # .env.example yerel adresleri pod portlarina cevrilir; disari adres ya da cagri yoksa komutlar ayni
 ]
 
 
