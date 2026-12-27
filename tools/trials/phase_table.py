@@ -796,6 +796,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#937", "e5344bd", ["blaizio/blaizio"]),    # dotnet: .csproj'un bekledigi node_modules konteynerde onceden kurulur (yonetici 13:06, leftovers.md:1824)
     ("#938", "6c96b46", ["ChurtLabs/FlintTrade"]),    # node: corepack'in donan pnpm/yarn indirmesi zaman sinirli, kesilip yinelenir (yonetici 13:11, leftovers.md:1826)
     ("#939", "8ac7054", []),    # phase_table.py --closing --kanit: kanit tablosu 'sonuc' -> bes sonuc baglayici (sonucsuz/celiski/kanit-disi bolumu); yalniz arac, sinif/oran ayni; belirli repo yok
+    ("#940", "d387126", ["letsrevel/revel-backend"]),    # docker: pip install . buyuk depoda kapsayicinin kendi diskinde kosar (#787 kurali genisletildi); revel-backend 3a9c62f 13+ dk; canli olcum yoneticide (leftovers.md:1842)
 ]
 
 
