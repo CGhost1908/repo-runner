@@ -785,6 +785,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#926", "d51e756", []),    # report.py: >900 sn suren basarilar ayri kanit satiri (slow_success_rows); yalniz rapor, davranis ve oranlar ayni; belirli repo yok
     ("#927", "47a46b4", ["Crossmint/crossmint-sdk"]),    # bellege sigmayan tsup zincirinde (dev ile biter, yigin > RAM/2) tip dosyalari (--no-dts) uretilmez; 8192 MB derleme bekcide kesilmisti (L2285)
     ("#928", "e209a5b", []),    # report.py: supheli basarilar (#902/#908/#926) tek kanit tablosu + #918 asama dokumu; yalniz rapor, oranlar ayni; belirli repo yok
+    ("#929", "3df7e94", ["ChurtLabs/FlintTrade"]),    # README kaynak yolunda rust-toolchain(.toml) araç zinciri /app'te paralel maturin derlemesinden önce tek ve sıralı kurulur (rustup .partial yarışı, L2286); #929 sonraki boş numaraydı (git log/RULES)
 ]
 
 
