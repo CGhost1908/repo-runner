@@ -173,6 +173,31 @@ def redirect_external_rows(last: dict[str, dict]) -> list[list]:
     return [["Başarı, kökü dış/yayımlanmamış hedefe yönleniyor (şüpheli; oranlara dahil, Fix #902)", n]] if n else []
 
 
+def root_404_rows(last: dict[str, dict]) -> list[list]:
+    """Fix #908: son durumu success olup yayimlanmis/sayisal TUM kok kodlari 404 olan kayitlar (hic 2xx/3xx kok yok).
+    Yalniz ayri kanit sayimi; basari olcutu, sinif ve oranlar degismez. Cok portlu basarida bir port 2xx/3xx ise sayilmaz.
+    (a) alt_route'ta en az bir portta status < 400 = rota dogrulandi; (b) alan yok (eski kayit) ya da hepsi None/>=400 = supheli."""
+    ok = sus = 0
+    for r in last.values():
+        if r.get("verdict") != "success":
+            continue
+        codes = [c for c in (r.get("root_status") or {}).values() if isinstance(c, int) and not isinstance(c, bool)]
+        if not codes or any(c != 404 for c in codes):
+            continue
+        alt = r.get("alt_route") or {}
+        if any(isinstance(v, dict) and isinstance(v.get("status"), int) and v["status"] < 400 for v in alt.values()):
+            ok += 1
+        else:
+            sus += 1
+    rows = []
+    if ok:
+        rows.append(["Başarı, tüm kök portları 404 — bildirilen rota 2xx/3xx doğrulandı (oranlara dahil, Fix #908)", ok])
+    if sus:
+        rows.append(["Başarı, tüm kök portları 404 — alternatif rota kanıtı yok/doğrulanmadı "
+                     "(şüpheli; oranlara dahil, Fix #908)", sus])
+    return rows
+
+
 def render(recs: list[dict], closed: Optional[list[str]] = None) -> str:
     if closed is None:
         closed = closed_sources(recs, recs)
@@ -213,6 +238,7 @@ def render(recs: list[dict], closed: Optional[list[str]] = None) -> str:
             ["Medyan çalıştırma süresi (sn)", run_times[len(run_times) // 2] if run_times else "-"],
             *split_rows(last, human, closed),
             *redirect_external_rows(last),
+            *root_404_rows(last),
         ]),
         "## Ekosisteme göre (son durum)",
         table(["Ekosistem", "Repo", "Kapsam dışı", "Belirsiz", "Çalıştırıldı", "Başarılı", "Oran"],
