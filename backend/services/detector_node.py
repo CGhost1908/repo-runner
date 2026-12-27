@@ -547,6 +547,7 @@ def _with_workspace_builds(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> O
 
     visit(target)
     cmds: list[str] = []
+    bodies: list[str] = []
     rebuilt = tolerant = False
     for name, dep in order:
         need = _ws_needs_build(dep, src_conds)
@@ -559,6 +560,7 @@ def _with_workspace_builds(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> O
             if emits_despite_type_errors(dep.parent, dep_scripts.get(script)):  # Fix #403
                 cmd, tolerant = f"({cmd} || echo WARNING: type errors in {name})", True
             cmds.append(cmd)
+            bodies.append(str(dep_scripts.get(script) or ""))
             full = full_build_script(dep.parent) if stub else None
             if full:  # Fix #401: exports derlenmis dist/runtime/*.js istiyor, stub yalniz .ts baglar
                 cmds.append(f"({_ws_build_cmd(pm, name, full)} || echo WARNING: {full} failed for {name})")
@@ -569,6 +571,8 @@ def _with_workspace_builds(pkg_path: Path, pm: str, run_cmd: Optional[str]) -> O
             cmds.append(own_build)
     if not cmds:
         return run_cmd
+    from backend.services import tsup_no_dts
+    cmds = tsup_no_dts.flagged(pm, m.group(1), cmds, bodies)  # Fix #927
     t_name = _pkg_name(target)
     if rebuilt and pm == "pnpm" and _WS_PKG_NAME.match(t_name) and is_turbo_dev_of(scripts.get(m.group(1)), t_name) \
             and isinstance(_run_scripts(target)[0].get("dev"), str):
