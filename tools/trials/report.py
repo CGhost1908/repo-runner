@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.trials.classify import classify_log  # noqa: E402
+from tools.trials.classify import classify_log, record_log_file  # noqa: E402
 from tools.trials.loop import counted_superclass, stage_of  # noqa: E402
 
 DATA = ROOT / "docs" / "trial-runs"
@@ -65,6 +65,12 @@ def closed_sources(raw: list[dict], recs: Optional[list[dict]] = None) -> list[s
         if r.get("stage") == "detect" and r.get("class") == "clone_failed":
             names.setdefault(k, r["repo"])
     return sorted(names.values(), key=str.lower)
+
+
+def record_log_text(rec: dict, log_dir: Path) -> Optional[str]:
+    """Fix #919: kaydin gunlugu (`log_path` oncelikli, yoksa eski yol); dosya yoksa None."""
+    path = record_log_file(rec, log_dir)
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
 
 
 def load(path: Path) -> list[dict]:

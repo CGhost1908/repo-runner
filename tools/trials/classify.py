@@ -6,6 +6,7 @@ ve tezdeki hata dagilimi tablolari icin kullanilir; yeni sinif eklendikce eski s
 siniflandirilabilir (report.py her zaman gunluk kuyrugundan yeniden hesaplar).
 """
 import re
+from pathlib import Path
 from typing import Optional
 
 # (sinif, desen). Sira onemlidir: ortamsal ve ozel siniflar once gelir.
@@ -208,3 +209,22 @@ def superclass(cls: Optional[str]) -> str:
     """Hata sinifinin ust sinifi; listede olmayan her sinif arac_siniri sayilir."""
     return SUPERCLASS.get(cls or "", "arac_siniri")
 
+
+
+def log_stem(rec: dict) -> str:
+    """Fix #919: `<owner>__<repo>__<commit>` (eski gunluk adinin oneki; degismez)."""
+    return str(rec["repo"]).replace("/", "__") + f"__{rec['commit']}"
+
+
+def unique_log_name(rec: dict) -> str:
+    """Fix #919: ayni repo+commit ikinci kez kosunca eskisinin uzerine yazilmasin diye baslangic zaman damgali ad."""
+    if rec.get("at") is None:  # gercek kayitta `at` her zaman vardir; yoksa eski ad
+        return f"{log_stem(rec)}.log"
+    return f"{log_stem(rec)}__{int(rec['at'])}.log"
+
+
+def record_log_file(rec: dict, log_dir) -> Path:
+    """Fix #919: kaydin gunluk dosyasi. Once `log_path` alani, yoksa eski `<stem>.log` yolu (eski kayitlar)."""
+    if rec.get("log_path"):
+        return Path(rec["log_path"])
+    return Path(log_dir) / f"{log_stem(rec)}.log"

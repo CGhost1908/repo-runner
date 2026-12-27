@@ -67,6 +67,14 @@ def render(table: Optional[dict]) -> str:
     return "\n".join(rows)
 
 
+def record_phase_table(rec: dict, log_dir) -> Optional[dict]:
+    """Fix #919: kaydin gunlugunden tablo (`log_path` oncelikli, yoksa eski yol); dosya yoksa None."""
+    from tools.trials.classify import record_log_file
+
+    path = record_log_file(rec, log_dir)
+    return phase_table(path) if path.is_file() else None
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("log", help="trial-log dosyasi")

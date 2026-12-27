@@ -47,7 +47,7 @@ from backend.services.project_meta import ProjectMetaManager  # noqa: E402
 from backend.services.scope import OUT_OF_SCOPE_REASONS  # noqa: E402
 from backend.services.subdir_apps import FRONTEND_PORT  # noqa: E402
 from tools.trials.alt_route import alt_route_evidence  # noqa: E402
-from tools.trials.classify import classify_log  # noqa: E402
+from tools.trials.classify import classify_log, unique_log_name  # noqa: E402
 
 DATA = ROOT / "docs" / "trial-runs"
 HOME = Path.home() / ".repo-runner"
@@ -837,8 +837,9 @@ class Trial:
         return out
 
     def _save_log(self, rec: dict, logs: list[str]) -> None:
-        name = rec["repo"].replace("/", "__") + f"__{rec['commit']}.log"
-        (LOG_DIR / name).write_text("\n".join(logs), encoding="utf-8", errors="replace")
+        path = LOG_DIR / unique_log_name(rec)  # Fix #919: ayni repo+commit tekrarinda eski gunluk korunur
+        rec["log_path"] = str(path)
+        path.write_text("\n".join(logs), encoding="utf-8", errors="replace")
 
 
 # ---------------------------------------------------------------- ana dongu
