@@ -102,3 +102,13 @@ def test_root_folder_copied_into_the_service_counts_and_is_recreated_in_the_volu
     assert source_volume._root_copies([*copied, "backend/.env"], tracked, "backend") == {"data": 2}
     assert source_volume._root_copies([*copied, "backend/data/extra.csv"], tracked, "backend") == {}
     assert source_volume._root_copies(["data/a.csv"], tracked, "backend") == {}
+
+
+@pytest.mark.parametrize("script, copied", [
+    ("(pip install . && true) && python manage.py runserver", True), ("pip install .; python app.py", True),
+    ("pip install -e . && python app.py", False), ("pip install -r requirements.txt && python app.py", False),
+    ("pip install ./tool && python app.py", False), ("pip install .[dev] && python app.py", True)])
+def test_python_package_install_uses_the_container_disk_fix940(repo, script, copied):
+    cmd = _cmd(repo, script)
+    out, note = source_volume.rewrite(cmd, repo)
+    assert (out != cmd, bool(note)) == (copied, copied)

@@ -12,6 +12,8 @@ Fix #847 (euanwm/OpenWeightlifting 89178f3): Go da dahil. `//go:embed` binlerce 
 memory` verdi. Servis alt klasordeyse (`<repo>/backend:/app`) depo REPO_DIR'e klonlanir, /app o alt klasore baglanir.
 Fix #848 (ayni repo): 22.301 CSV'yi #690 kokteki `event_data`dan `backend/event_data`ya kopyalamisti; git izlemedigi icin
 sayima girmiyordu. Izlenen bir kok klasorun birebir kopyasi olan hazirlik klasoru birimde `cp` ile yeniden uretilir.
+Fix #940 (letsrevel/revel-backend 3a9c62f): `pip install .` paketi `build/lib`, `build/bdist` ve wheel olarak uc kez yazar; 3695
+dosyada yalniz bu adim 13+ dk surdu (islemci %14). `-e .` ve `-r` dosya kopyalamaz, kapsam disi.
 Bedel: calisirken klasorde yapilan degisiklik uygulamaya yansimaz (gunluge yazilir).
 """
 import re
@@ -25,7 +27,7 @@ REPO_DIR = "/rr-repo"
 MIN_FILES = 1000
 MAX_PREPARED = 200
 _TOOL = re.compile(r"\bmvnw?\b|\bgradlew?\b|\brails\b|\bartisan\b|\btestbench\b|\bcomposer (?:install|run)\b|\bdotnet (?:run|build|watch|restore)\b"
-                   r"|\bgo (?:run|build)\b")
+                   r"|\bgo (?:run|build)\b|\bpip install \.(?=[\s;&|)[]|$)")
 _GENERATED = {"node_modules", "tmp", "log", "vendor", ".bundle", ".git", "coverage", "target", "build", "bin", "obj", ".gradle", "logs",
               ".next", ".nuxt", ".svelte-kit", ".turbo"}
 _SUBMODULE_PATH = re.compile(r"^\s*path\s*=\s*(\S+)\s*$", re.M)
