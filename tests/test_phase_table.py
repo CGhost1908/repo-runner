@@ -493,3 +493,38 @@ def test_madde_10ch_rules_include_848_for_openweightlifting():
     rules = {r[0]: (r[1], r[2]) for r in phase_table.RULES}
     assert rules["#848"] == ("64b28f2", ["euanwm/OpenWeightlifting"])
     assert len({f for f, _, _ in phase_table.RULES}) == len(phase_table.RULES)
+
+
+# ---- Fix #918: tools/trials/phases.py (asama basina sure tablosu); ayni dosyaya yalniz ekleme ----
+
+def test_phases_new_log_table(tmp_path):
+    from tools.trials import phases
+    log = tmp_path / "o__r__abc.log"
+    log.write_text("\n".join([
+        "--> Step 1: Preparing repository...", "[PHASE] clone start t=+0.0", "[PHASE] clone end t=+4.5",
+        "[PHASE] install start t=+5.0", "[PHASE] install end t=+65.0", "[PHASE] install start t=+66.0",
+        "[PHASE] install end t=+70.0", "[PHASE] health start t=+71.0"]), encoding="utf-8")
+    t = phases.phase_table(log)
+    rows = {r["name"]: r for r in t["phases"]}
+    assert [r["name"] for r in t["phases"]] == ["clone", "install", "health"]
+    assert (rows["clone"]["seconds"], rows["clone"]["count"], rows["clone"]["open"]) == (4.5, 1, 0)
+    assert (rows["install"]["seconds"], rows["install"]["count"]) == (64.0, 2)
+    assert rows["health"]["open"] == 1 and rows["health"]["seconds"] == 0.0 and t["last_t"] == 71.0
+    out = phases.render(t)
+    assert "açık x1" in out and "kapalı" in out
+
+
+def test_phases_old_log_has_no_data(tmp_path, capsys):
+    from tools.trials import phases
+    log = tmp_path / "old.log"
+    log.write_text("--> Step 1: Preparing repository...\n[SUCCESS] Application is live\n", encoding="utf-8")
+    assert phases.phase_table(log) is None
+    assert phases.render(None) == "aşama verisi yok"
+    assert phases.main([str(log)]) == 0
+    assert capsys.readouterr().out.strip() == "aşama verisi yok"
+
+
+def test_phases_regex_matches_product_marks():
+    from backend.services import phase_marks
+    from tools.trials import phases
+    assert phases.PHASE_RE.pattern == phase_marks.PHASE_RE.pattern
