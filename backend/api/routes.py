@@ -2537,10 +2537,13 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             )
             return
         cmd, svc_extra_env = _with_retry_env(active_runs[run_id], cmd, svc_extra_env, svc_work_dir, target_dir, request.port)
-        from backend.services import env_schema_own  # Fix #863: uygulamanin kendi dogrulama semasinin istedigi yerel degerler
+        from backend.services import env_schema_own, own_address  # Fix #863: uygulamanin kendi dogrulama semasinin istedigi yerel degerler
         if own_env := await asyncio.to_thread(env_schema_own.values, target_dir, {**svc_extra_env, **(request.env_vars or {})}):
             cmd, svc_extra_env = named_env_retry.apply(cmd, svc_extra_env, own_env)
             log(f"[ENV] Uygulamanın kendi ortam şeması bu değerleri istiyor; yerelde üretildi/türetildi (Fix #863): {', '.join(own_env)}")
+        if domains := own_address.moved_domains([svc_work_dir, target_dir], request.port, request.env_vars or {}):
+            cmd, svc_extra_env = named_env_retry.apply(cmd, {**svc_extra_env, **domains}, domains)
+            log(f"[ENV] Uygulamanın kendi alan adı bu koşunun portuna çevrildi (Fix #890): {', '.join(domains)}")
         pre_sidecar_cmd = cmd
         cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log, explicit_env=svc_extra_env)
         await _django_makemigrations_step(stack_info.run_command, pre_sidecar_cmd, cmd, svc_work_dir, target_dir,

@@ -2288,6 +2288,13 @@ def _jekyll_config_excludes(text: str) -> Optional[list]:
     return []
 
 
+def _jekyll_root_flag(repo_dir: Path) -> str:
+    """Fix #891: `baseurl: /blog` yayin adresine aittir; yerelde kok adres "'/' not found" verir (ItsPatrq/minimal-categorized)."""
+    config = repo_dir / "_config.yml"
+    set_path = config.is_file() and re.search(r"^baseurl\s*:\s*['\"]?/?[\w.-]", read_text_any(config), re.M)
+    return " --baseurl=" if set_path else ""
+
+
 def _jekyll_generated_dirs(repo_dir: Path) -> Optional[tuple]:
     """(konteyner hazirlik komutu, not) ya da None."""
     cfg, ignore, plugins = repo_dir / "_config.yml", repo_dir / ".gitignore", repo_dir / "_plugins"
@@ -2690,7 +2697,7 @@ def _plan(repo_dir: Path, port: int) -> Optional[dict]:
             # Fix #149: Jekyll < 4.3 + Ruby 3 webrick'siz kalir. `bundle add` kullanicinin Gemfile'ini degistirirdi;
             # bunun yerine webrick konteynerde /opt altina kurulur, RUBYLIB ile verilir (yalniz Docker yolu: docker_pre)
             image = _ruby_image(repo_dir)
-            run = f"bundle exec jekyll serve --host 0.0.0.0 --port {port}"
+            run = f"bundle exec jekyll serve --host 0.0.0.0 --port {port}{_jekyll_root_flag(repo_dir)}"
             docker_pre = _ruby_docker_prelude(_ruby_apt_packages(repo_dir, gemfile),
                                               _jekyll_needs_webrick(repo_dir, gemfile, image))
             extra: dict = {}

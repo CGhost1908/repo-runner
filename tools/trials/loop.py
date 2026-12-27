@@ -200,8 +200,12 @@ def root_statuses(st: dict, fallback_port: int) -> dict[str, Optional[int]]:
         for base in ("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost"):
             try:
                 # Yalniz yerel adres: kendinden imzali sertifika dogrulanmaz
-                out[port] = httpx.get(f"{base}:{address}", timeout=ROOT_TIMEOUT_S, verify=False, headers=PAGE_HEADERS).status_code
-                break
+                code = httpx.get(f"{base}:{address}", timeout=ROOT_TIMEOUT_S, verify=False, headers=PAGE_HEADERS).status_code
+                if out[port] is None or code < 400:
+                    out[port] = code
+                # Fix #890: kullaniciya `localhost` adresi verilir; Host basligini denetleyen uygulama 127.0.0.1'e 404 doner
+                if out[port] != 404 or base != "http://127.0.0.1":
+                    break
             except httpx.HTTPError:
                 continue
     return out

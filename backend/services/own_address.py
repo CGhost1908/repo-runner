@@ -14,6 +14,23 @@ _OWN = frozenset({"BASE_URL", "PUBLIC_URL", "PUBLIC_BASE_URL", "SITE_URL", "APP_
                   "EXTERNAL_URL", "PUBLIC_SITE_URL", "PUBLIC_APP_URL", "APP_PUBLIC_URL"})
 
 
+_OWN_DOMAIN = re.compile(r"(?:^|_)DOMAIN$")
+_LOCAL_HOST_PORT = re.compile(r"(localhost|127\.0\.0\.1):(\d{2,5})")
+_ENV_FILES = (".env", ".env.example", ".env.sample", ".env.template")
+
+
+def moved_domains(dirs: Iterable[Path], port: Optional[int], given: Iterable[str] = ()) -> dict[str, str]:
+    """Fix #890: depo kendi alan adini `APEX_DOMAIN=localhost:8080` diye yaziyor, kosu baska portta aciliyor ->
+    `localhost:<port>`. code4romania/redirectioneaza Host basligini bununla karsilastirip her sayfaya 404 veriyordu."""
+    from backend.services.sidecars import read_dotenv
+    found: dict[str, str] = {}
+    for folder in dirs:
+        for name in _ENV_FILES:
+            found = {**read_dotenv(folder / name), **found}
+    own = {k: _LOCAL_HOST_PORT.fullmatch(v) for k, v in found.items() if _OWN_DOMAIN.search(k) and k not in set(given)}
+    return {k: f"{m[1]}:{port}" for k, m in own.items() if m and port and int(m[2]) != port}
+
+
 def values(names: Iterable[str], repo_dir: Path, port: Optional[int]) -> dict[str, str]:
     """{ad: http://localhost:port} yalniz kendi adresi olan adlar icin; port bilinmiyorsa {}."""
     if not port:

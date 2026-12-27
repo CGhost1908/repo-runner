@@ -47,12 +47,15 @@ def plan(repo_dir: Path, run_command: str, commit_date: Optional[str]) -> Option
     if folder is None:
         return None
     from backend.services.node_pm import (CONTAINERIZE_BEHIND_MAJORS, native_node_major, node_image_tag,
-                                          npm_peer_retry, required_node_major)
+                                          node_sass_container_major, npm_peer_retry, required_node_major)
     pm = _package_manager(folder)
     commands = (f"{pm} install", f"{pm} run build")
     rel = folder.resolve().relative_to(repo_dir.resolve()).as_posix()
     need, native = required_node_major(folder, commit_date), native_node_major()
-    if need and (native is None or native - need >= CONTAINERIZE_BEHIND_MAJORS):
+    sass = node_sass_container_major(folder, native)  # Fix #892: node-sass 5 icin Node 16 hazir ikilisi yok, derleme duser
+    if sass:
+        need = min(need or sass, sass)
+    if need and (sass or native is None or native - need >= CONTAINERIZE_BEHIND_MAJORS):
         # node_modules konteynerde kalir: Windows ikilileriyle karismaz, yavas baglama noktasina yazilmaz
         workdir = "/app" if rel == "." else f"/app/{rel}"
         commands = (npm_peer_retry(commands[0]), commands[1])  # Fix #774
