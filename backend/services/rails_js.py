@@ -15,6 +15,7 @@ from typing import Optional
 
 from backend.services import container_node
 from backend.services.node_codegen import _dir_has_files, _gitignored, _read, _scripts
+from backend.services.node_pm import corepack_fetch
 
 BUILDS_DIR = "app/assets/builds"
 _NODE_MODULES_ASSET = re.compile(r"assets\.paths\b[^\n]*node_modules|node_modules[^\n]*assets\.paths")
@@ -72,7 +73,7 @@ def js_build_command(repo_dir: Path, has_gem) -> Optional[str]:
         install = "npm ci" if (repo_dir / "package-lock.json").is_file() else "npm install"
     else:
         # corepack Node 24 ile gelir ve packageManager surumunu (yoksa yarn 1 / guncel pnpm) indirir
-        install = f"export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 && corepack enable && {pm} install"
+        install = f"export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 && corepack enable && {corepack_fetch(pm)}{pm} install"
     steps = [container_node.install(container_node.major_for(repo_dir)),
              "export PUPPETEER_SKIP_DOWNLOAD=1", install, *(f"{pm} run {n}" for n in names)]
     return "(" + " && ".join(steps) + " || echo WARNING: JS build failed)"

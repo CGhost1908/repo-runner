@@ -16,7 +16,7 @@ def _svc():
 def test_caret_engine_pins_lower_bound_in_container(tmp_path):
     repo = _pkg(tmp_path, engines={"node": ">=22", "pnpm": "^11.29.0"})
     cmd = containerize_node_service(_svc(), repo, 26)["run_command"]
-    assert "corepack enable && corepack prepare pnpm@11.29.0 --activate && " in cmd
+    assert "corepack enable && (timeout 120 corepack prepare pnpm@11.29.0 --activate || " in cmd
     assert cmd.index("corepack prepare") < cmd.index("pnpm install")
 
 

@@ -31,7 +31,8 @@ def test_single_frontend_package_is_built_before_cargo(tmp_path, monkeypatch):
     _repo(tmp_path, ["frontend/dist/"], {"frontend": {"scripts": {"build": "vite build"}}}, ["pnpm-lock.yaml"])
     pre = rust_embed.frontend_build_prelude(tmp_path)
     assert "apt-get install" in pre and "nodejs npm" in pre
-    assert "corepack enable && pnpm install && pnpm run build" in pre
+    assert ("corepack enable && (timeout 120 pnpm --version || timeout 120 pnpm --version || true) > /dev/null 2>&1 && "
+            "pnpm install && pnpm run build") in pre
     cmd = _info(tmp_path, monkeypatch).run_command
     assert cmd.index("mkdir -p frontend/dist") < cmd.index("cd frontend") < cmd.index("cargo run")
     assert rust_embed.FRONTEND_NOTE in _info(tmp_path, monkeypatch).detected_files
