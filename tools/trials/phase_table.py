@@ -741,6 +741,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10cy: kok 404 olan basarilarda uygulamanin kaynakta bildirdigi rota sorulur (yalniz kanit)
     ("#894", "8828abf", ["davefx/clipboardwire", "Nerimity/nerimity-server", "rajadilipkolli/spring-boot-microservices-series-v2",
                      "rim-platform/rim-server", "uozi-tech/cosy", "usetrmnl/kuroshiro"]),    # `[HEALTH] root 404 -> <rota> -> <kod>`; `alt_route` alani, olcut ayni
+    # Madde 10cz: yonetici Fix'leri #895 (TLS) ve #896 (noktasiz klon yolu)
+    ("#895", "faf8465", ["snowmerak/dbsc-go", "davefx/clipboardwire"]),    # yalniz TLS konusan sunucunun adresi https ile verilir (basari satiri, onizleme, kok olcumu)
+    ("#896", "c01434b", ["h4harsimran/streambridge"]),    # klon yolunda noktali klasor yok: Express 5 sendFile gizli yolu 404 yapiyordu; denemeler ~/repo-runner-trials/trial-ws
 ]
 
 
