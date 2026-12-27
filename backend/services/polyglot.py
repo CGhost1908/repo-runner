@@ -2972,7 +2972,7 @@ def _needs_linux(repo_dir: Path, plan: dict) -> bool:
         return False
     if _needs_system_libpq(text):  # Fix #527
         return True
-    if _rust_needs_libclang(repo_dir) and not _host_has_libclang():  # Fix #933
+    if _rust_needs_libclang(repo_dir) and not _host_has_libclang():  # Fix #935
         return True
     if 'name = "openssl-src"' not in text and _aws_lc_sys_builds_locally(text):  # Fix #335
         return False
@@ -3071,7 +3071,7 @@ RUST_LIBCLANG_NOTE = "Fix #192: bindgen/clang-sys bağımlılığı; konteynerde
 
 
 def _host_has_libclang() -> bool:
-    """Fix #933: ana makinede bindgen'in bulabilecegi libclang.dll/clang.dll var mi (LIBCLANG_PATH, PATH, standart LLVM konumu)."""
+    """Fix #935: ana makinede bindgen'in bulabilecegi libclang.dll/clang.dll var mi (LIBCLANG_PATH, PATH, standart LLVM konumu)."""
     names = ("libclang.dll", "clang.dll")
     dirs = []
     env_path = (os.environ.get("LIBCLANG_PATH") or "").strip().strip('"')

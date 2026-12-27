@@ -1,4 +1,4 @@
-"""Fix #933: Windows'ta bindgen/clang-sys isteyen Rust deposu, ana makinede libclang.dll yoksa rust_docker yoluna gider
+"""Fix #935: Windows'ta bindgen/clang-sys isteyen Rust deposu, ana makinede libclang.dll yoksa rust_docker yoluna gider
 (#192 libclang-dev on-komutu devreye girer). Ag/docker yok; yalniz tmp_path + monkeypatch."""
 import os
 import types
