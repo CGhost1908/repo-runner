@@ -115,6 +115,10 @@ def _generates_secret(steps: list[str], repo_dir: Path) -> bool:
     return False
 
 
+RUST_PREINSTALL = ("(cd /app && { rustup show active-toolchain > /dev/null 2>&1 || rustc --version > /dev/null; }) || "
+                   "echo 'UYARI: rust arac zinciri onceden kurulamadi, devam ediliyor'")
+
+
 def _container(steps: list[str], repo_dir: Path, port: int, tag_exists: Callable[[str], bool], notes: list[str]) -> Optional[str]:
     from backend.services import container_node, node_pm, polyglot, windows_container
     tools = {s.split(" ", 1)[0] for s in steps}
@@ -127,7 +131,9 @@ def _container(steps: list[str], repo_dir: Path, port: int, tag_exists: Callable
         if (repo_dir / "rust-toolchain.toml").is_file() or windows_container._needs_rust(repo_dir):
             # Fix #925: `uv sync` deponun Rust eklentilerini derler (FlintTrade), imajda Rust yok; derleme ciktisi bagli klasore
             # yazilmaz (bagli klasor yavas, depo dizini kirlenmez)
-            pre.append(f"{windows_container.RUSTUP}; export CARGO_TARGET_DIR=/tmp/rr-target")
+            # Fix #929: depodaki rust-toolchain(.toml) arac zinciri, paralel maturin derlemeleri ayni anda cargo metadata cagirinca
+            # iki rustup ayni .partial dosyasinda yarisir (os error 2); bu yuzden once /app'te tek ve sirali kurulur
+            pre.append(f"{windows_container.RUSTUP}; {RUST_PREINSTALL}; export CARGO_TARGET_DIR=/tmp/rr-target")
         major = container_node.major_in(repo_dir) if node else 0
         if node:
             pre.append(container_node.prelude(major))  # Fix #783: Node tasimayan imajda Node
