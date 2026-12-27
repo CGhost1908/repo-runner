@@ -1512,9 +1512,6 @@ class EnvManager:
         except Exception:
             return
 
-        if not detected_roots:
-            return
-
         missing_pip_pkgs: list[str] = []
         for mod_name in sorted(detected_roots):
             chk = subprocess.run(
@@ -1533,6 +1530,36 @@ class EnvManager:
                 log_cb(f"[AUTO-HEAL] Detected undeclared imports in source code. Installing: {', '.join(missing_pip_pkgs)}...")
             heal_cmd = [str(python_bin), "-m", "pip", "install", "--progress-bar", "off"] + missing_pip_pkgs
             self._run_pip_cmd(heal_cmd, repo_dir, log_cb, run_id=run_id)
+
+        self._install_same_name_imports(repo_dir, python_bin, set(COMMON_IMPORT_TO_PIP), log_cb, run_id)  # Fix #905
+
+    def _install_same_name_imports(
+        self,
+        repo_dir: Path,
+        python_bin: Path,
+        mapped: set[str],
+        log_cb: Optional[Callable[[str], None]],
+        run_id: str
+    ) -> None:
+        """Fix #905: eslemede olmayan, bildirilmemis dogrudan ice aktarim ayni adli dagitim olarak tek ek pip cagrisiyla kurulur."""
+        from backend.services import undeclared_same_name
+        try:
+            names, skipped = undeclared_same_name.candidates(repo_dir, mapped)
+        except Exception:
+            return
+        missing = [n for n in names if subprocess.run(
+            [str(python_bin), "-c", f"import {n}"], capture_output=True, text=True, check=False).returncode != 0]
+        if skipped and log_cb:
+            log_cb(f"[DEPS] bildirilmemiş içe aktarım sayısı en çok {undeclared_same_name.MAX_NAMES} ile sınırlı; atlanan: {', '.join(skipped)} (#905)")
+        if not missing:
+            return
+        for n in missing:
+            if log_cb:
+                log_cb(f"[DEPS] bildirilmemiş içe aktarım: {n} -> pip {n} (#905)")
+        rc = self._run_pip_cmd([str(python_bin), "-m", "pip", "install", "--progress-bar", "off", *missing],
+                               repo_dir, log_cb, run_id=run_id)
+        if rc != 0 and log_cb:
+            log_cb(f"[ERROR] bildirilmemiş içe aktarımlar kurulamadı ({', '.join(missing)}, kod {rc}); koşu sürüyor (#905)")
 
     def _ensure_dotnet_global_json_rollforward(
         self,
