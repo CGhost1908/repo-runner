@@ -791,6 +791,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#932", "b30d195", ["ChurtLabs/FlintTrade"]),    # yan servis pod'una katilan uygulamada LoopbackForwarder pod aginda (yalniz uygulamanin kendi cport'lari) + kesin port yedek socat'i degistirir (L2290); #932 sonraki bos numaraydi (git log/RULES)
     ("#933", "45a0408", ["ChurtLabs/FlintTrade"]),    # ic port yonlendiricisi sirayla baslar, kesin (yayimlanan) port kazanir; iki baslatmanin ayni anda imaj indirme yarisi (yonetici 12:04)
     ("#934", "e41d30a", ["blaizio/blaizio"]),    # dotnet: bilesen kitapliginin docs sitesi CLI araci yuzunden elenmez (blaizio yanlis proje Blaizio.Cli, #549 yan etkisi; yonetici 12:07)
+    ("#936", "e6aed83", ["opennavo/OpenNavo"]),    # detector: izlenen monorepo uygulamasi (workspace uyesi) da kardes arka uc kuralindan gecer (#411/#916/#917) + sidecars: yerel build-only imaj atlanir, pull edilmez (L2295 b30d195, 503); #936 sonraki bos numaraydi (git log/RULES)
 ]
 
 
