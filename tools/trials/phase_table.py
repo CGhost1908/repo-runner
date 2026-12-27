@@ -738,6 +738,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10cx: 3xx basarilarinda yonlendirme hedefinin kodu log'a yazilir (hedef kodu 8 kayitta yoktu, leftovers 10cw)
     ("#893", "6729ecf", ["geoserver/geoserver-cloud", "kanishka-linux/reminiscence", "letsrevel/revel-backend", "lylo/pagecord",
                      "mCaptcha/mCaptcha", "ossf/best-practices-badge", "reviactyl/panel", "una-ui/una-ui"]),    # `[HEALTH] redirect <kok> -> <yol> -> <kod>`; yayimlanmamis/dis hedefe istek atilmaz
+    # Madde 10cy: kok 404 olan basarilarda uygulamanin kaynakta bildirdigi rota sorulur (yalniz kanit)
+    ("#894", "8828abf", ["davefx/clipboardwire", "Nerimity/nerimity-server", "rajadilipkolli/spring-boot-microservices-series-v2",
+                     "rim-platform/rim-server", "uozi-tech/cosy", "usetrmnl/kuroshiro"]),    # `[HEALTH] root 404 -> <rota> -> <kod>`; `alt_route` alani, olcut ayni
 ]
 
 
