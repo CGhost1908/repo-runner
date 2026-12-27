@@ -9,7 +9,7 @@ from typing import Optional
 
 YARN_TIMEOUT = "--network-timeout"
 YARN_TIMEOUT_MS = "300000"
-_CUT = re.compile(r"\b(?:ESOCKETTIMEDOUT|ETIMEDOUT|ECONNRESET|ERR_SOCKET_TIMEOUT)\b")
+_CUT = re.compile(r"\b(?:ESOCKETTIMEDOUT|ETIMEDOUT|ECONNRESET|ERR_SOCKET_TIMEOUT|EIDLETIMEOUT)\b")  # EIDLETIMEOUT: Fix #913
 _FATAL = re.compile(r"^\s*(?:error\b|npm (?:error|ERR!)|\[?ERR_PNPM_|ERR_PNPM_)", re.IGNORECASE)
 
 

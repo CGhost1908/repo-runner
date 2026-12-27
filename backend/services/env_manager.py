@@ -956,6 +956,27 @@ class EnvManager:
             return False
         return bool(m) and (int(m.group(1)), int(m.group(2))) >= (10, 3)
 
+    def _docker_build(self, tokens: list[str], repo_dir: Path, log_cb: Optional[Callable[[str], None]], run_id: str) -> bool:
+        """Imaj derlemesi; dusen adim gecici ag kesintisi bildirdiyse ayni komut bir kez yinelenir (Fix #913)."""
+        from backend.services import docker_build_retry
+        if log_cb:
+            log_cb(f"Running native dependency command in {repo_dir.name}: {' '.join(tokens)}")
+        seen: list[str] = []
+
+        def _tee(line: str) -> None:
+            seen.append(line)
+            if log_cb:
+                log_cb(line)
+
+        if self._run_pip_cmd(tokens, repo_dir, _tee, run_id=run_id) == 0:
+            return True
+        cut = docker_build_retry.network_cut(seen)
+        if not cut:
+            return False
+        if log_cb:
+            log_cb(f"[RETRY] İmaj derlemesi geçici ağ kesintisiyle düştü, aynı komut bir kez yineleniyor (Fix #913): {cut}")
+        return self._run_pip_cmd(tokens, repo_dir, log_cb, run_id=run_id) == 0
+
     def _node_install_retry_tokens(self, tokens: list[str], repo_dir: Path, output: str,
                                    log_cb: Optional[Callable[[str], None]]) -> Optional[list[str]]:
         """Fix #161 (pnpm ERR_PNPM_IGNORED_BUILDS) ve Fix #162 (npm ERESOLVE): basarisiz kurulum icin
@@ -1158,6 +1179,8 @@ class EnvManager:
             if not self.ensure_docker_daemon(log_cb):
                 return False
             tokens = docker_rust_profile.lighten(repo_dir, tokens, log_cb or (lambda _line: None))  # Fix #785
+            if tokens[:2] == ["docker", "build"]:
+                return self._docker_build(tokens, repo_dir, log_cb, run_id)
 
         # Handle other non-Python native CLI tools (cargo, go, mvn, gradle, composer)
         if tokens[0].lower() not in ("pip", "pip3", "python", "python3", "py", "poetry", "pipenv", "uv"):
