@@ -765,6 +765,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#909", "8ddc8eb", ["openanalytics/shinyproxy"]),    # classify PATTERNS env_network: Remote host terminated the handshake + Could not transfer artifact; ust sinif ortam, olcut ayni
     # Madde 10dl: yonetici Fix #910 (leftovers 07:34 notu)
     ("#910", "9b083c7", ["geoserver/geoserver-cloud"]),    # maven_build: yanit vermeyen indirme baglantisi 60 sn sonra birakilir; sure siniri ve olcut ayni
+    ("#911", "128a13e", ["letsrevel/revel-backend"]),    # django: GeoDjango + ana makinede GDAL yok -> ana makine pip atlanir, dogrudan #462 konteyneri; sure siniri ve olcut ayni
     # Madde 10de: #904a (bcba1fb)
     ("#904a", "bcba1fb", ["opennavo/OpenNavo"]),    # ops/ altindaki dev compose ve cok asamali build hedefleri gorunur
 ]
