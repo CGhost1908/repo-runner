@@ -124,6 +124,10 @@ def _container(steps: list[str], repo_dir: Path, port: int, tag_exists: Callable
         image = windows_container._linux_python_image(repo_dir, "")
         if "uv" in tools:  # Fix #594: resmi Python imajinda uv yok; yalniz konteynere kurulur
             pre.append("pip install -q uv")
+        if (repo_dir / "rust-toolchain.toml").is_file() or windows_container._needs_rust(repo_dir):
+            # Fix #925: `uv sync` deponun Rust eklentilerini derler (FlintTrade), imajda Rust yok; derleme ciktisi bagli klasore
+            # yazilmaz (bagli klasor yavas, depo dizini kirlenmez)
+            pre.append(f"{windows_container.RUSTUP}; export CARGO_TARGET_DIR=/tmp/rr-target")
         major = container_node.major_in(repo_dir) if node else 0
         if node:
             pre.append(container_node.prelude(major))  # Fix #783: Node tasimayan imajda Node

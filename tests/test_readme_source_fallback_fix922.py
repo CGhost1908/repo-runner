@@ -80,3 +80,11 @@ def test_node_only_sequence_uses_node_image_and_reports_missing_image(tmp_path):
     notes = []
     assert rf.plan_retry({}, EXEC_LOG, SVC, root, tag_exists=lambda tag: False, notes=notes) is None
     assert "kapsamıyor" in notes[0]
+
+
+def test_rust_is_installed_only_when_the_repo_builds_it_fix925(tmp_path):
+    root = _repo(tmp_path)
+    assert "rustup" not in _plan(root)[0]["run_command"]
+    (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.100.1"\n', encoding="utf-8")
+    cmd = _plan(root)[0]["run_command"]
+    assert cmd.index("rustup") < cmd.index("CARGO_TARGET_DIR=/tmp/rr-target") < cmd.index("uv sync")
