@@ -94,7 +94,7 @@ def test_no_actuator_dependency_no_actuator_route(tmp_path):
     assert declared_routes(tmp_path) == []
 
 
-def test_nest_controller_and_express_inline_and_gin(tmp_path):
+def test_nest_controller_and_express_inline_and_gin_groups_skipped(tmp_path):
     _write(tmp_path, "api/health.controller.ts", "@Controller('health')\nexport class H {}")
     _write(tmp_path, "src/worker.ts", "app.use('/api/status', (req, res) => { res.json({}) });")
     _write(tmp_path, "pg/main.go", 'g.GET("/system", h)')

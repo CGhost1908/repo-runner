@@ -5,7 +5,7 @@ Kok 404, API-yalniz uygulamada normaldir; ama baska hicbir uctan 200 olculmedigi
 yoldan degil, KAYNAKTAN cikarilir:
   1. cerceve sinyali: Spring actuator bagimliligi varsa `<taban yol>/actuator/health` (taban yol application.properties'ten);
   2. kaynakta yazili saglik ucu (`"/healthz"`, `@Controller('health')` ...);
-  3. kaynakta yazili ilk statik GET rotasi (Express/Gin/axum/actix/Spring).
+  3. kaynakta yazili ilk statik GET rotasi (Express/axum/actix/Spring; Gin/Echo grup oneki kaynaktan cikarilamadigi icin yok).
 Yalniz yayimladigimiz port ve 127.0.0.1 sorulur. Sonuc `alt_route` alanina ve tek log satirina yazilir; `root_status` ve
 basari karari degismez.
 """
@@ -31,7 +31,6 @@ _NEST_HEALTH = re.compile(r"""@Controller\(\s*["']/?([A-Za-z0-9_\-/]*health[A-Za
 _STATIC_GET = [
     re.compile(r"""\b(?:app|router|server)\.get\(\s*["'](/[\w\-./]*)["']"""),                   # Express
     re.compile(r"""\b(?:app|router)\.use\(\s*["'](/[\w\-./]*)["']\s*,\s*(?:async\s*)?\("""),    # Express, satir ici islev
-    re.compile(r"""\.GET\(\s*"(/[\w\-./]*)\""""),                                                # Gin/Echo
     re.compile(r"""\.route\(\s*"(/[\w\-./]*)"\s*,\s*(?:axum::routing::)?get\("""),               # axum
     re.compile(r"""#\[get\(\s*"(/[\w\-./]*)"\s*\)\]"""),                                          # actix
     re.compile(r"""@GetMapping\(\s*(?:value\s*=\s*)?"(/[\w\-./]*)\""""),                         # Spring
