@@ -784,6 +784,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#924", "fe1dda8", ["ChurtLabs/FlintTrade", "paoloviviani/Cerea"]),    # classify: exec-not-found+127 -> module_not_found; .env.example'da degersiz "X not set" -> missing_env_or_secret; yalniz etiket, davranis ayni
     ("#926", "d51e756", []),    # report.py: >900 sn suren basarilar ayri kanit satiri (slow_success_rows); yalniz rapor, davranis ve oranlar ayni; belirli repo yok
     ("#927", "47a46b4", ["Crossmint/crossmint-sdk"]),    # bellege sigmayan tsup zincirinde (dev ile biter, yigin > RAM/2) tip dosyalari (--no-dts) uretilmez; 8192 MB derleme bekcide kesilmisti (L2285)
+    ("#928", "e209a5b", []),    # report.py: supheli basarilar (#902/#908/#926) tek kanit tablosu + #918 asama dokumu; yalniz rapor, oranlar ayni; belirli repo yok
 ]
 
 
