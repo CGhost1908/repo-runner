@@ -95,8 +95,12 @@ def follow(port: int, allowed: Optional[set] = None, trace: Optional[dict] = Non
                 if not host_ok or (allowed is not None and _port_of(url) not in allowed):
                     if trace is not None:  # dis konak ya da yayimlanmamis port: istek ATILMAZ
                         trace.update(path=url, code=None, skipped=True)
-                    return None
-            return None
+                    break
+            else:
+                return None
+            # Fix #903: `127.0.0.1` adini tanimayan uygulama (lylo/pagecord) baska adrese yollar; kullanicinin acacagi
+            # `localhost` da sorulur. Ikisi de disari yolluyorsa sonuc eskisi gibi None'dir.
+            continue
         except httpx.ReadTimeout:
             return None
         except httpx.HTTPError:
