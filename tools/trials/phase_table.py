@@ -1,7 +1,7 @@
 """Duzeltme evresi kapanis tablosu (Madde 9): salt-okuma, yalniz stdout.
 
 Girdiler: results.jsonl, queue.txt, leftovers.md ve evre basi commit'i (--base, varsayilan 363ce7c).
-Hicbir dosyaya yazmaz; ag ve surec kullanmaz. Tek dis cagri `git show` / `git log` (salt-okuma, `git()`).
+Hicbir dosyaya yazmaz; ag ve surec kullanmaz. Tek dis cagri `git show` / `git log` / `git rev-list` (salt-okuma, `git()`).
 
 Evre basi kumesi (d190a82'deki yontem): --base commit'indeki results.jsonl'in son kayitlari, o commit'in
 ONCEKI surumundeki (<base>^) classify.py ile bellekte siniflandirilir; son durumu `arac_siniri` kalan repolar
@@ -790,9 +790,9 @@ RULES: list[tuple[str, str, list[str]]] = [
 
 
 def git(*args: str) -> str:
-    """Yalniz salt-okuma git alt komutlari (show, log)."""
-    if not args or args[0] not in ("show", "log"):
-        raise ValueError(f"yalniz git show/log izinli: {args}")
+    """Yalniz salt-okuma git alt komutlari (show, log, rev-list)."""
+    if not args or args[0] not in ("show", "log", "rev-list"):
+        raise ValueError(f"yalniz git show/log/rev-list izinli: {args}")
     p = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, encoding="utf-8", errors="replace")
     if p.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {p.stderr.strip()}")
@@ -1030,15 +1030,106 @@ def render_closing(d: dict, base: str, classify_ref: str) -> str:
     return "\n".join(out) + "\n"
 
 
+_PARENTS: Optional[dict[str, tuple[str, ...]]] = None
+_INFO: Optional[dict[str, tuple[str, float]]] = None  # tam sha -> (kisa sha, commit epoch)
+_SINGLE: dict[str, tuple[str, float]] = {}
+
+
+def reset_caches() -> None:
+    """Onbellekleri sifirlar (testler git'i degistirdiginde)."""
+    global _PARENTS, _INFO
+    _PARENTS = _INFO = None
+    _SINGLE.clear()
+    _LOOKUP.clear()
+
+
+def parent_map() -> dict[str, tuple[str, ...]]:
+    """Fix #930: tek `git rev-list --parents` ile tum ata cizgesi (sha -> ebeveynler), onbellekli."""
+    global _PARENTS
+    if _PARENTS is None:
+        _PARENTS = parse_parents(git("rev-list", "--parents", "--all", "HEAD"))
+    return _PARENTS
+
+
+def parse_parents(text: str) -> dict[str, tuple[str, ...]]:
+    out: dict[str, tuple[str, ...]] = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if parts:
+            out[parts[0]] = tuple(parts[1:])
+    return out
+
+
+def full_sha(prefix: str, parents: dict[str, tuple[str, ...]]) -> Optional[str]:
+    """Hex onekten tek tam sha; bilinmeyen/belirsiz/gecersiz -> None."""
+    p = prefix.strip().lower()
+    if len(p) < 4 or any(c not in "0123456789abcdef" for c in p):
+        return None
+    if len(p) == 40:
+        return p if p in parents else None
+    hits = [h for h in parents if h.startswith(p)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def is_ancestor(ancestor: str, descendant: str, parents: Optional[dict[str, tuple[str, ...]]] = None) -> bool:
+    """`git merge-base --is-ancestor A D` ile esdeger (A == D de True); bilinmeyen/gecersiz sha -> False."""
+    g = parent_map() if parents is None else parents
+    a, d = full_sha(ancestor, g), full_sha(descendant, g)
+    if a is None or d is None:
+        return False
+    seen, stack = {d}, [d]
+    while stack:
+        cur = stack.pop()
+        if cur == a:
+            return True
+        for par in g.get(cur, ()):
+            if par not in seen:
+                seen.add(par)
+                stack.append(par)
+    return False
+
+
+def _load_info() -> dict[str, tuple[str, float]]:
+    """RULES commit'lerinin kisa sha + zamani tek `git log --no-walk` ile (yeni alt surec sayisi sabit)."""
+    global _INFO
+    if _INFO is None:
+        g = parent_map()
+        fulls = list(dict.fromkeys(f for f in (full_sha(c, g) for _, c, _ in RULES) if f))
+        _INFO = {}
+        if fulls:
+            for line in git("log", "--no-walk=unsorted", "--format=%H %h %ct", *fulls).splitlines():
+                h, short, ct = line.split()
+                _INFO[h] = (short, float(ct))
+    return _INFO
+
+
+_LOOKUP: dict[str, Optional[tuple[str, float]]] = {}
+
+
+def _lookup(prefix: str) -> Optional[tuple[str, float]]:
+    if prefix not in _LOOKUP:
+        full = full_sha(prefix, parent_map())
+        _LOOKUP[prefix] = _load_info().get(full) if full else None
+    return _LOOKUP[prefix]
+
+
 def resolve_commit(prefix: str) -> str:
-    try:
-        return git("log", "-1", "--format=%h", prefix).strip() or prefix
-    except RuntimeError:
-        return prefix
+    hit = _lookup(prefix)
+    if hit:
+        return hit[0]
+    if prefix not in _SINGLE:  # grafikte yok: eski tekli yol (onbellekli)
+        try:
+            _SINGLE[prefix] = (git("log", "-1", "--format=%h", prefix).strip() or prefix, 0.0)
+        except RuntimeError:
+            _SINGLE[prefix] = (prefix, 0.0)
+    return _SINGLE[prefix][0]
 
 
 def commit_epoch(prefix: str) -> float:
     """Commit zamani (epoch sn), yalniz git log."""
+    hit = _lookup(prefix)
+    if hit:
+        return hit[1]
     return float(git("log", "-1", "--format=%ct", prefix).strip())
 
 

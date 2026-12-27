@@ -3,6 +3,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 from tools.trials import phase_table, report
 
 CLASSIFY_SRC = (Path(phase_table.__file__).parent / "classify.py").read_text(encoding="utf-8")
@@ -35,9 +37,18 @@ NEW = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _fresh_caches():
+    phase_table.reset_caches()
+    yield
+    phase_table.reset_caches()
+
+
 def fake_git_factory(classify_calls):
     def fake_git(*args):
         classify_calls.append(args)
+        if args[0] == "rev-list":  # Fix #930: bos ata cizgesi -> tekli git log yoluna duser
+            return ""
         if args[0] == "log":
             return args[-1] + "\n"
         assert args[0] == "show"
@@ -185,7 +196,7 @@ def test_main_backend_started_uses_git_log_only(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(phase_table, "git", fg)
     rc = phase_table.main(["--results", str(res), "--queue", str(q), "--leftovers", str(lo), "--base", "BASE",
                            "--backend-started", "1970-01-01T00:02:40+00:00"])
-    assert rc == 0 and set(calls) <= {"show", "log"}
+    assert rc == 0 and set(calls) <= {"show", "log", "rev-list"}
     assert "| kural etkin miydi |" in capsys.readouterr().out
 
 
