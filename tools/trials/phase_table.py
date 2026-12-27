@@ -759,6 +759,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#906", "cdfee33", ["shlokchorge/Fine-Tuning-QWEN2vl"]),    # keyfi ayni adli pip kaldirildi; yalniz elle dogrulanmis COMMON_IMPORT_TO_PIP (editdistance dahil) tek ek turda kurulur, her paket icin 'depo bu paketi bildirmemis, eklendi' logu
     # Madde 10di: kok-404 rota kanitina Go router group oneki
     ("#907", "b17cc08", ["uozi-tech/cosy"]),    # `g := r.Group("/api")` + `g.GET("/x")` ic ice dahil birlestirilir; yalniz alt_route kanit alani, olcut ayni
+    # Madde 10dj: raporda kok-404 basari kanit satirlari
+    ("#908", "983148d", ["uozi-tech/cosy"]),    # tools/trials/report.py root_404_rows: tum kok portlari 404 olan basarilar, alt_route dogrulandi / supheli ayri sayim; olcut ve oranlar ayni
     # Madde 10de: #904a (bcba1fb)
     ("#904a", "bcba1fb", ["opennavo/OpenNavo"]),    # ops/ altindaki dev compose ve cok asamali build hedefleri gorunur
 ]
