@@ -722,6 +722,15 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#875", "ef958e7", ["dj-bolt/django-bolt"]),    # README'de belgelenen `manage.py runbolt --port N` komutu kullanilir (kayit 1890 generic_python/unknown, komutsuz)
     # Madde 10ct: #876 (rapor araci, kapanista kullanilir; repo kurali degil)
     ("#876", "a153dad", []),    # report.py: statik hariç oran, statik oran/sayı ve kaynagı kapatılmış repo satırları (STATIC_FRAMEWORKS tek sabit)
+    # Madde 10cv: yonetici Fix'leri #859-#884 (commit govdelerinden). #860 numarasi iki kez kullanildi (Node engines 16fcbb8, .NET 66ba566): ikincisi #860b
+    ("#859", "d1709b9", ["dj-bolt/django-bolt"]),    # ornek projenin ice aktardigi [tool.uv.workspace] uyesi (bolt-mcp) pip install . komutuna eklenir
+    ("#860b", "66ba566", ["EdiWang/Moonglade"]),    # .NET baglanti dizesindeki compose yan servis adi (Host=database) yerel surecte 127.0.0.1 olur, tasinan port izlenir
+    ("#877", "6728e48", ["techtrainer20/hugging_face_code_AI"]),    # kurulu paketin icinde surum uyumsuzlugunda paketler commit tarihine cekilir (92fbbb4: sabit surumlerin PyPI yayin gunu, 671ec27: --reinstall)
+    ("#880", "957d778", ["coredns/coredns.io"]),    # bos .git klasoru klon degildir (yeniden adlandirilir), dongu noktali adlar uzun yol onekiyle silinir
+    ("#881", "5164c4f", ["go-eagle/eagle"]),    # baslangic betigi hata verip kapanan veritabani bir kez yeniden baslatilir (ERROR 1396)
+    ("#882", "76138dd", ["iqasport/referee_hub"]),    # node_modules yoksa kuran derlemeye bos birim baglanmaz; kesilen birim adina ozet eklenir (bin/obj cakismasi)
+    ("#883", "6e808fa", ["go-eagle/eagle"]),    # MySQL baslangic betigi imajin actigi hesaplarla catismaz (IF NOT EXISTS, ortamin parolasi)
+    ("#884", "715b5ee", ["nuxt-content/docus"]),    # --extends ile baglanan Nuxt katmaninin tsconfig'i once uretilir (#309 kurali katmanlara genisletildi)
 ]
 
 
