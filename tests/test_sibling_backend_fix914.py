@@ -87,3 +87,69 @@ def test_package_json_path_is_unchanged(tmp_path):
     assert svc and svc["port"] == 8080 and svc["working_dir"] == "server" and "Fix #411" in svc["note"]
     _repo(tmp_path, {"web/package.json": json.dumps({"scripts": {"dev": "next dev"}})})
     assert sibling_backend_service(tmp_path, FRONTEND) is None
+
+
+# --- Fix #916b: compose P'yi yayimlamiyor; tek Go modulu, tek HTTP dinleyen cmd paketi, varsayilan port P ---
+GO_MOD = "module example.test/server\n\ngo 1.22\n"
+LISTENER = 'package api\n\nimport "net/http"\n\nfunc Main() { _ = (&http.Server{Addr: ":8080"}).ListenAndServe() }\n'
+QUIET = "package tool\n\nfunc Main() {}\n"
+
+
+def _main(pkg: str) -> str:
+    return f'package main\n\nimport "example.test/server/internal/cli/{pkg}"\n\nfunc main() {{ {pkg}.Main() }}\n'
+
+
+def _go_repo(root: Path, extra: dict[str, str] | None = None, nuxt: bool = True) -> None:
+    files = {
+        "apps/server/go.mod": GO_MOD, "apps/server/go.sum": "",
+        "apps/server/.env.example": "HTTP_ADDR=:8080\nMETRICS_ADDR=:9090\nDATABASE_URL=postgres://u:p@localhost:5432/db\n",
+        "apps/server/cmd/api/main.go": _main("api"), "apps/server/internal/cli/api/api.go": LISTENER,
+        "apps/server/cmd/worker/main.go": _main("worker"), "apps/server/internal/cli/worker/worker.go": QUIET,
+        "apps/server/cmd/migrate/main.go": _main("migrate"), "apps/server/internal/cli/migrate/migrate.go": QUIET,
+        "apps/web/package.json": json.dumps({"name": "web", "scripts": {"dev": "nuxt dev"}}),
+    }
+    if nuxt:
+        files["apps/web/nuxt.config.ts"] = NUXT
+    files.update(extra or {})
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+
+
+WEB = {"working_dir": "apps/web", "run_command": "npm run dev", "port": 3000}
+
+
+def test_single_http_main_module_is_backend_when_compose_does_not_publish(tmp_path):
+    _go_repo(tmp_path)
+    svc = sibling_backend_service(tmp_path, WEB)
+    assert svc and (svc["role"], svc["port"], svc["working_dir"]) == ("backend", 8080, "apps/server")
+    assert "go run ./cmd/api" in svc["run_command"] and "docker.sock" not in svc["run_command"]
+    assert "migrate" not in svc["run_command"] and "seed" not in svc["run_command"]  # yalniz baslatma
+
+
+def test_compose_with_unrelated_services_still_falls_back_to_go(tmp_path):
+    _go_repo(tmp_path, {"docker-compose.yml": "services:\n  db:\n    image: postgres:16\n    ports:\n      - '5432:5432'\n"})
+    assert sibling_backend_service(tmp_path, WEB)["working_dir"] == "apps/server"
+
+
+def test_two_http_mains_give_none(tmp_path):
+    _go_repo(tmp_path, {"apps/server/cmd/worker/main.go": _main("api")})
+    assert sibling_backend_service(tmp_path, WEB) is None
+
+
+def test_port_mismatch_and_second_module_give_none(tmp_path):
+    _go_repo(tmp_path, {"apps/server/.env.example": "HTTP_ADDR=:7070\n",
+                        "apps/server/internal/cli/api/api.go": LISTENER.replace(":8080", ":7070")})
+    assert sibling_backend_service(tmp_path, WEB) is None
+    _go_repo(tmp_path, {"apps/server/.env.example": "HTTP_ADDR=:8080\n",
+                        "apps/server/internal/cli/api/api.go": LISTENER, "tools/go.mod": GO_MOD})
+    assert sibling_backend_service(tmp_path, WEB) is None
+
+
+def test_no_signal_keeps_commands_identical(tmp_path):
+    from backend.services.detector import StackDetector
+    _go_repo(tmp_path, nuxt=False)
+    assert sibling_backend_service(tmp_path, WEB) is None
+    before = StackDetector().analyze(tmp_path, 8301).services
+    (tmp_path / "apps/server/cmd/worker/main.go").write_text(_main("api"), encoding="utf-8")  # ikinci dinleyici: yine sinyalsiz
+    assert StackDetector().analyze(tmp_path, 8301).services == before
