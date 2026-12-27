@@ -50,7 +50,8 @@ def test_major_comes_from_the_repo_else_current_lts(tmp_path, data, files, major
 @pytest.mark.parametrize("manager, files, expected", [
     ("", {"pnpm_lock__yaml": ""}, "pnpm install && pnpm run build"),
     ("", {"yarn__lock": ""}, "npm install -g yarn && yarn install && yarn run build"),
-    ("yarn@4.5.0", {}, "corepack enable && yarn install && yarn run build"),
+    ("yarn@4.5.0", {}, "corepack enable && (timeout 120 yarn --version || timeout 120 yarn --version || true) > /dev/null 2>&1 && "
+     "yarn install && yarn run build"),
     ("bun@1.2.3", {}, "npm install -g bun@1.2.3 && bun install && bun run build"),
     ("", {"package_lock__json": "{}"}, "npm ci && npm run build"),
     ("", {}, "npm install && npm run build"),

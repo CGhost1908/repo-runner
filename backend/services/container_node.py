@@ -76,12 +76,12 @@ def build_steps(folder: Path, major: int) -> str:
     pinned = str(_package(folder).get("packageManager") or "")
     if manager == "pnpm":
         pin = node_pm.pnpm_engine_pin(folder) if major >= 16 else ""
-        prepare = node_pm._pnpm_prep(major) + (f"corepack prepare pnpm@{pin} --activate && " if pin else "")
+        prepare = node_pm._pnpm_prep(major) + (node_pm.corepack_fetch("pnpm", pin or "") if major >= 16 else "")
         # Onaysiz derleme betikleri kurulumu dusurmesin (#161); `pnpm run` da ayni denetimi yaptigi icin ortamdan verilir
         return ("export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 npm_config_strict_dep_builds=false pnpm_config_strict_dep_builds=false && "
                 f"{prepare}pnpm install && pnpm run build")
     if manager == "yarn" and re.match(r"yarn@(?:[2-9]|\d{2,})\.", pinned) and major >= 16:  # npm'deki `yarn` paketi hep v1'dir
-        return f"export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 && {node_pm._pnpm_prep(major)}yarn install && yarn run build"
+        return f"export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 && {node_pm._pnpm_prep(major)}{node_pm.corepack_fetch('yarn')}yarn install && yarn run build"
     if manager in ("yarn", "bun"):
         exact = re.fullmatch(r"bun@\d+\.\d+\.\d+", pinned)
         return f"npm install -g {exact.group(0) if exact else manager} && {manager} install && {manager} run build"

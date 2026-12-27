@@ -28,7 +28,8 @@ def test_collavre_node_version_comes_from_engines(tmp_path):
 def test_early_years_yarn_berry_with_css(tmp_path):
     run = _plan(_repo(tmp_path, ["jsbundling-rails", "cssbundling-rails"],
                       {"packageManager": "yarn@4.18.0", "scripts": {"build": "esbuild x", "build:css": "sass x"}}, **{"yarn.lock": ""}), 3000)["run"]
-    assert "corepack enable && yarn install && yarn run build && yarn run build:css" in run
+    assert ("corepack enable && (timeout 120 yarn --version || timeout 120 yarn --version || true) > /dev/null 2>&1 && "
+            "yarn install && yarn run build && yarn run build:css") in run
 
 
 @pytest.mark.parametrize("gems,files,node", [

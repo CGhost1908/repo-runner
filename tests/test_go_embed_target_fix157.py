@@ -55,7 +55,8 @@ def test_frontend_with_build_script_is_built_first(tmp_path):
     plan = polyglot._plan(tmp_path, 8000)
     pre = plan["docker_pre"]
     assert "apt-get install" in pre and "nodejs" in pre
-    assert "corepack enable && pnpm install && pnpm run build" in pre
+    assert ("corepack enable && (timeout 120 pnpm --version || timeout 120 pnpm --version || true) > /dev/null 2>&1 && "
+            "pnpm install && pnpm run build") in pre
     assert pre.index("pnpm run build") < pre.index("index.html")  # yer tutucu yalniz derleme sonrasi yedek
     assert "önce arayüz derlenecek" in plan["note"]
 

@@ -477,6 +477,21 @@ def node_image_tag(pkg_dir: Path, major: int) -> str:
 COREPACK_REMOVED_MAJOR = 25
 
 
+COREPACK_FETCH_SECONDS = 120
+
+
+def corepack_fetch(tool: str, pin: str = "") -> str:
+    """Fix #938: corepack'in pnpm/yarn indirmesi donarsa kesilir ve yinelenir; corepack'te zaman asimi yoktur.
+
+    ChurtLabs/FlintTrade 3a9c62f: `pnpm install` 12+ dk tek satir yazmadan bekledi; acik tek baglanti corepack'in pnpm paketiydi,
+    ayni anda registry ayni konteynerden 1,2 sn'de yanit veriyordu. `--version` araci indirir, depoda bir sey degistirmez."""
+    limit = f"timeout {COREPACK_FETCH_SECONDS} "
+    if pin:
+        activate = f"corepack prepare {tool}@{pin} --activate"
+        return f"({limit}{activate} || {limit}{activate}) && "
+    return f"({limit}{tool} --version || {limit}{tool} --version || true) > /dev/null 2>&1 && "
+
+
 def _pnpm_prep(major: int) -> str:
     """Fix #104: official node:<major> images ship npm + yarn but not pnpm."""
     # >=25: corepack kurulur sonra etkinlestirilir (Fix #247) | 16-24: corepack enable | <=10: pnpm@5 | 11-13: pnpm@6 |
@@ -506,7 +521,7 @@ def _yarn_prep(pkg_dir: Path, repo_dir: Path, major: int) -> str:
                 and (m := re.search(r'"packageManager"\s*:\s*"yarn@(\d+)', f.read_text(encoding="utf-8", errors="ignore")))]
     committed = re.search(r"^yarnPath\s*:", yarnrc, re.MULTILINE)
     if major >= 16 and managers and int(managers[0]) >= 2 and not committed:
-        return _pnpm_prep(major)
+        return _pnpm_prep(major) + corepack_fetch("yarn")
     if major >= COREPACK_REMOVED_MAJOR:
         return "(command -v yarn > /dev/null || (npm i -g corepack && corepack enable)) && "
     return ""
@@ -602,8 +617,8 @@ def containerize_node_service(svc: dict, repo_dir: Path, major: int, pre: str = 
         separator = " --" if _npm_swallows_options(run, repo_dir / wd / "package.json") else ""  # Fix #761
         run += separator + (" -H 0.0.0.0" if svc.get("framework") == "nextjs" else " --host 0.0.0.0")
     prep = _pnpm_prep(major) if install.startswith("pnpm") or run.startswith("pnpm") else ""
-    if prep.startswith(("corepack enable", "npm i -g corepack")) and (pin := pnpm_engine_pin(repo_dir / wd)):
-        prep += f"corepack prepare pnpm@{pin} --activate && "  # Fix #331
+    if prep.startswith(("corepack enable", "npm i -g corepack")):
+        prep += corepack_fetch("pnpm", pnpm_engine_pin(repo_dir / wd) or "")  # Fix #331, #938
     if not prep and (install.startswith("yarn") or run.startswith("yarn")):
         prep = _yarn_prep(repo_dir / wd, repo_dir, major)  # Fix #791
     # Fix #259: @nuxt/content v3 + better-sqlite3 yok -> kurulumdan once eklenir (konteyner yolu; yerel yol routes'ta)

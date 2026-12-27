@@ -145,8 +145,8 @@ def _container(steps: list[str], repo_dir: Path, port: int, tag_exists: Callable
             return None
     if tools & {"pnpm", "yarn"}:
         pin = node_pm.pnpm_engine_pin(repo_dir) if major >= 16 and "pnpm" in tools else ""
-        pre.append("export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 && " + node_pm._pnpm_prep(major).rstrip(" &") +
-                   (f" && corepack prepare pnpm@{pin} --activate" if pin else ""))
+        fetch = node_pm.corepack_fetch("pnpm" if "pnpm" in tools else "yarn", pin or "") if major >= 16 else ""
+        pre.append("export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 && " + (node_pm._pnpm_prep(major) + fetch).rstrip(" &"))
     install = " && ".join(steps[:-1]) or None
     return polyglot._containerize(repo_dir, port, image, install, steps[-1], pre="; ".join(pre), loopback_publish=True)
 
