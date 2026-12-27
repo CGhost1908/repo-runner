@@ -19,3 +19,8 @@ def test_scripts_of_the_repo_get_the_same_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(polyglot.shutil, "which", lambda name, *a, **k: "docker" if name == "docker" else None)
     script = polyglot.analyze_polyglot(tmp_path, 8300, [], [], True).run_command
     assert script.index("export MAVEN_OPTS=") < script.index("mvn ") and script.count("requestTimeout=60000") >= 4
+
+
+def test_javadoc_is_not_built():
+    """Fix #915: javadoc arsivi uygulamayi calistirmak icin gerekmez."""
+    assert "-Dmaven.javadoc.skip=true" in maven_build.BUILD_FLAGS and "-Dmaven.javadoc.skip=true" in maven_build.OPTS_PRELUDE

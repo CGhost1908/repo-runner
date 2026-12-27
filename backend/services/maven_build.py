@@ -20,7 +20,8 @@ _TAR_FALLBACK = re.compile(r"command -v unzip.*?\.tar\.gz", re.S)
 # yazilir, dosya basina indirme satirlari susturulur (`-ntp` yerine ozellik: eski mvnw surumleri de tanir).
 # Fix #788: `install` imaj uretme adimini da kosar (terrakube-io/terrakube ae91b90: spring-boot `build-image-no-fork`, jib);
 # kapsayicida Docker yoktur ve uygulamayi calistirmak icin imaj gerekmez. Eklenti kullanilmiyorsa ozellikler etkisizdir.
-_NO_IMAGE = "-Dspring-boot.build-image.skip=true -Djib.skip=true"
+# Fix #915: javadoc arsivi de uygulamayi calistirmak icin gerekmez (geoserver-cloud 9b083c7: ilk 13 modulde 82 sn).
+_NO_IMAGE = "-Dspring-boot.build-image.skip=true -Djib.skip=true -Dmaven.javadoc.skip=true"
 # Fix #842: failsafe 3.6 `-DskipTests`i dinlemez, tumlestirme testleri kosar ve Docker isteyip derlemeyi dusurur
 # (rajadilipkolli/spring-boot-microservices-series-v2 658a627); belgelenen bayrak `skipITs`.
 # Fix #910: Maven yanit vermeyen indirme baglantisini 30 dk bekler (geoserver-cloud fa14d29: 61/68'de 20+ dk dondu, sure sinirini
@@ -30,7 +31,7 @@ BUILD_FLAGS = ("-B -DskipTests -DskipITs -Dorg.slf4j.simpleLogger.log.org.apache
                f"{_NO_IMAGE} {_NO_STALL}")
 # Fix #914: deponun kendi `make deps` / betigi Maven'i bayraksiz cagirir (geoserver-cloud 9b083c7: orada 10 dk 37 sn dondu); ayni
 # sure kapsayicidaki butun Maven'lere MAVEN_OPTS ile ulasir. Deponun `.mvn/jvm.config`i etkilenmez.
-OPTS_PRELUDE = f'export MAVEN_OPTS="${{MAVEN_OPTS:-}} {_NO_STALL}"'
+OPTS_PRELUDE = f'export MAVEN_OPTS="${{MAVEN_OPTS:-}} {_NO_STALL} -Dmaven.javadoc.skip=true"'
 # Fix #796: `<version>${revision}</version>` olan cok modullu projede `install` ust POM'u degisken adiyla yazar; ayri kosan
 # `spring-boot:run` kardes modulu cozemez (terrakube cbbe641: "terrakube-platform:pom:${revision} (absent)"). Maven'in belgedeki
 # cozumu flatten eklentisidir; repo onu kullanmiyorsa ayni kosuda komut satirindan eklenir.
