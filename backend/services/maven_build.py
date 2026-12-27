@@ -23,8 +23,11 @@ _TAR_FALLBACK = re.compile(r"command -v unzip.*?\.tar\.gz", re.S)
 _NO_IMAGE = "-Dspring-boot.build-image.skip=true -Djib.skip=true"
 # Fix #842: failsafe 3.6 `-DskipTests`i dinlemez, tumlestirme testleri kosar ve Docker isteyip derlemeyi dusurur
 # (rajadilipkolli/spring-boot-microservices-series-v2 658a627); belgelenen bayrak `skipITs`.
+# Fix #910: Maven yanit vermeyen indirme baglantisini 30 dk bekler (geoserver-cloud fa14d29: 61/68'de 20+ dk dondu, sure sinirini
+# asti). 60 sn veri gelmezse baglanti birakilir, Maven kendi yeniden denemesini yapar. Ilk ad Maven 3.9, ikincisi 3.10+ icindir.
+_NO_STALL = "-Daether.connector.requestTimeout=60000 -Daether.transport.http.requestTimeout=60000"
 BUILD_FLAGS = ("-B -DskipTests -DskipITs -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=warn "
-               f"{_NO_IMAGE}")
+               f"{_NO_IMAGE} {_NO_STALL}")
 # Fix #796: `<version>${revision}</version>` olan cok modullu projede `install` ust POM'u degisken adiyla yazar; ayri kosan
 # `spring-boot:run` kardes modulu cozemez (terrakube cbbe641: "terrakube-platform:pom:${revision} (absent)"). Maven'in belgedeki
 # cozumu flatten eklentisidir; repo onu kullanmiyorsa ayni kosuda komut satirindan eklenir.
