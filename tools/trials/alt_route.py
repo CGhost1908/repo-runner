@@ -5,7 +5,8 @@ Kok 404, API-yalniz uygulamada normaldir; ama baska hicbir uctan 200 olculmedigi
 yoldan degil, KAYNAKTAN cikarilir:
   1. cerceve sinyali: Spring actuator bagimliligi varsa `<taban yol>/actuator/health` (taban yol application.properties'ten);
   2. kaynakta yazili saglik ucu (`"/healthz"`, `@Controller('health')` ...);
-  3. kaynakta yazili ilk statik GET rotasi (Express/axum/actix/Spring; Gin/Echo grup oneki kaynaktan cikarilamadigi icin yok).
+  3. kaynakta yazili ilk statik GET rotasi (Express/axum/actix/Spring; Go Gin/Echo icin #907: `x := r.Group("/api")` ve ic ice
+     `y := x.Group("/v1")` onekleri ayni dosyada birlestirilir, `y.GET("/ping", h)` -> `/api/v1/ping`)
 Yalniz yayimladigimiz port ve 127.0.0.1 sorulur. Sonuc `alt_route` alanina ve tek log satirina yazilir; `root_status` ve
 basari karari degismez.
 """
@@ -35,6 +36,9 @@ _STATIC_GET = [
     re.compile(r"""#\[get\(\s*"(/[\w\-./]*)"\s*\)\]"""),                                          # actix
     re.compile(r"""@GetMapping\(\s*(?:value\s*=\s*)?"(/[\w\-./]*)\""""),                         # Spring
 ]
+_GO_ROOT = re.compile(r"""\b(\w+)\s*:?=\s*(?:gin\.(?:Default|New)|echo\.New)\(""")
+_GO_GROUP = re.compile(r"""\b(\w+)\s*:?=\s*(\w+)\.Group\(\s*(?:"(/[\w\-./]*)"|`(/[\w\-./]*)`|[^)"`]*)""")
+_GO_GET = re.compile(r"""\b(\w+)\.GET\(\s*"(/[\w\-./]*)\"""")
 _PROP = re.compile(r"^\s*([\w.\-]+)\s*[=:]\s*(.+?)\s*$")
 
 
@@ -75,6 +79,24 @@ def _base_path(module: Path) -> str:
     return ""
 
 
+def go_group_routes(text: str) -> list[str]:
+    """#907: Go Gin/Echo statik GET rotalari, grup onekleri (ic ice dahil) birlestirilmis; kaynak sirasinda.
+    Yalniz sabit string onekli gruplar cozulur; cozulemeyen grup/degisken (parametre, hesapla) atlanir, tahmin yok."""
+    prefix: dict[str, str] = {m.group(1): "" for m in _GO_ROOT.finditer(text)}
+    for _ in range(4):  # ic ice grup: ebeveyn sonra tanimlanmis gibi gorunse de birkac tur
+        for m in _GO_GROUP.finditer(text):
+            child, parent, lit = m.group(1), m.group(2), m.group(3) or m.group(4)
+            if parent in prefix and lit and child not in prefix:
+                prefix[child] = (prefix[parent] + "/" + lit.strip("/")).rstrip("/") if lit.strip("/") else prefix[parent]
+    out: list[str] = []
+    for m in _GO_GET.finditer(text):
+        var, path = m.group(1), m.group(2)
+        if var in prefix:
+            full = prefix[var] + (path if path != "/" else "")
+            out.append(full or "/")
+    return out
+
+
 def _actuator_routes(root: Path) -> list[str]:
     out: list[str] = []
     stack = [(root, 0)]
@@ -106,6 +128,9 @@ def declared_routes(repo_dir: Path) -> list[str]:
                 if m := rx.search(text):
                     static.append(m.group(1))
                     break
+            else:
+                if go := go_group_routes(text):
+                    static.append(go[0])
     seen: set[str] = set()
     out: list[str] = []
     for r in [*routes, *health, *static]:
