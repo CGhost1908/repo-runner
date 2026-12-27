@@ -768,6 +768,9 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#911", "128a13e", ["letsrevel/revel-backend"]),    # django: GeoDjango + ana makinede GDAL yok -> ana makine pip atlanir, dogrudan #462 konteyneri; sure siniri ve olcut ayni
     # Madde 10de: #904a (bcba1fb)
     ("#904a", "bcba1fb", ["opennavo/OpenNavo"]),    # ops/ altindaki dev compose ve cok asamali build hedefleri gorunur
+    # Madde 10dn: #916a/#916b (#914 ve #915 baska kurallarda dolu)
+    ("#916a", "fb1b62b", ["opennavo/OpenNavo"]),    # on yuz API adresi nuxt runtimeConfig / vite proxy / .env.example'dan da okunur; tek port ve compose eslemesi ayni
+    ("#916b", "4a662ab", ["opennavo/OpenNavo"]),    # compose P'yi yayimlamiyorsa tek HTTP dinleyen Go modulu arka uc; yalniz baslatma, goc/tohum yok
 ]
 
 
