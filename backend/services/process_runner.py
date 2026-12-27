@@ -522,9 +522,13 @@ class ProcessRunner:
         forwarder = None
         if name:
             cports = loopback_forward.container_ports(actual_cmd)
-            if cports and "--network" not in actual_cmd:  # pod'a katilan uygulamada yayim pod'dadir; kapsam disi
+            pod, pod_cports = sidecars.joined_app_ports(actual_cmd)  # Fix #932: pod'a katilan uygulama
+            if cports and "--network" not in actual_cmd:
                 forwarder = loopback_forward.LoopbackForwarder(
                     name, cports, lambda fwd, rid=run_id: self.track_containers(rid, [fwd]), log_cb)
+            elif pod and pod_cports:  # yayim pod'dadir; yalniz uygulamanin kendi portlari, hedef ag = pod
+                forwarder = loopback_forward.LoopbackForwarder(
+                    name, pod_cports, lambda fwd, rid=run_id: self.track_containers(rid, [fwd]), log_cb, net=pod)
             # Killing the docker CLI leaves the container running: track it, and clear a stale one first
             self._remove_container(name)
             self.track_containers(run_id, [name])

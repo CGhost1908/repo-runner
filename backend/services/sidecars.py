@@ -1525,8 +1525,22 @@ def compose_app_host_env(repo_dir: Path, services: list[dict], own_envs: list[Pa
     return out
 
 
+_APP_PORTS: dict[str, list[int]] = {}  # Fix #932: pod -> the APP's own container ports (its -p before joining; never sidecar ports)
+
+
+def joined_app_ports(cmd: list[str]) -> tuple[str, list[int]]:
+    """Fix #932: (pod, app's own tcp container ports) of a `--network container:<pod>` docker run; ("", []) otherwise."""
+    if cmd[:2] != ["docker", "run"]:
+        return "", []
+    pod = next((cmd[i + 1].removeprefix("container:") for i, tok in enumerate(cmd[:-1])
+                if tok == "--network" and cmd[i + 1].startswith("container:")), "")
+    return (pod, list(_APP_PORTS.get(pod, []))) if pod else ("", [])
+
+
 def join_pod(cmd: list[str], repo_dir: Path, services: list[dict]) -> list[str]:
     """Rewrite a `docker run` app command to share the pod network (its -p mappings move to the pod)."""
+    from backend.services import loopback_forward
+    _APP_PORTS[pod_name(repo_dir)] = loopback_forward.container_ports(cmd)  # Fix #932: remembered before the -p are dropped
     out, skip = [], False
     for tok in cmd:
         if skip:
