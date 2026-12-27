@@ -68,3 +68,25 @@ def test_non_pod_and_wildcard_behaviour_unchanged():
     assert j.calls[0][j.calls[0].index("--name") + 1] == "rr_a_fwd8308"
     j.feed_all(fwd, "Listening on http://127.0.0.1:8308")
     assert len(j.calls) == 1  # tek seferlik
+
+
+def test_slow_first_start_never_outlives_the_precise_port_fix933():
+    import time
+    running, seen = {}, []
+
+    def run(cmd):  # docker gibi: ad doluysa baslamaz; iki baslatma da once imaji indirir, ilk isteyen once biter
+        name = cmd[cmd.index("--name") + 1]
+        seen.append(cmd[-1])
+        time.sleep(0.4 if len(seen) == 1 else 0.6)
+        if name in running:
+            return False
+        running[name] = cmd[-1]
+        return True
+
+    fwd = lf.LoopbackForwarder("rr_app", [5100], lambda n: None, None, run=run, net="rr_pod_x",
+                               remove=lambda name: running.pop(name, None))
+    fwd.feed("API server started on http://127.0.0.1:41413")
+    time.sleep(0.1)
+    fwd.feed("FLINTTRADE_HOST_READY listen=127.0.0.1:5100")
+    time.sleep(1.5)
+    assert running["rr_pod_x_fwd5100"].endswith("TCP:127.0.0.1:5100")

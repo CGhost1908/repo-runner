@@ -91,6 +91,7 @@ class LoopbackForwarder:
         self._run = run or self._docker_run
         self._done: dict[int, int] = {}  # Fix #932: konteyner portu -> yonlendirmenin hedef (loopback) portu
         self._lock = threading.Lock()
+        self._starting = threading.Lock()  # Fix #933: iki port art arda yazilirsa baslatmalar siraya girer
 
     @staticmethod
     def _docker_run(cmd: list[str]) -> bool:
@@ -122,6 +123,11 @@ class LoopbackForwarder:
                 threading.Thread(target=self._start, args=(cport, target, upgrade), daemon=True).start()
 
     def _start(self, cport: int, target: int, upgrade: bool = False) -> None:
+        with self._starting:
+            if self._done[cport] == target:  # bu arada kesin port gorulduyse yedek hic baslatilmaz
+                self._launch(cport, target, upgrade)
+
+    def _launch(self, cport: int, target: int, upgrade: bool) -> None:
         cmd = forward_command(self.app, cport, target, self.net)
         if upgrade:
             self._remove(cmd[cmd.index("--name") + 1])  # eski socat ayni cport'u dinliyor; once kapat
