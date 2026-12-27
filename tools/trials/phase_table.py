@@ -792,6 +792,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#933", "45a0408", ["ChurtLabs/FlintTrade"]),    # ic port yonlendiricisi sirayla baslar, kesin (yayimlanan) port kazanir; iki baslatmanin ayni anda imaj indirme yarisi (yonetici 12:04)
     ("#934", "e41d30a", ["blaizio/blaizio"]),    # dotnet: bilesen kitapliginin docs sitesi CLI araci yuzunden elenmez (blaizio yanlis proje Blaizio.Cli, #549 yan etkisi; yonetici 12:07)
     ("#936", "e6aed83", ["opennavo/OpenNavo"]),    # detector: izlenen monorepo uygulamasi (workspace uyesi) da kardes arka uc kuralindan gecer (#411/#916/#917) + sidecars: yerel build-only imaj atlanir, pull edilmez (L2295 b30d195, 503); #936 sonraki bos numaraydi (git log/RULES)
+    ("#937", "e5344bd", ["blaizio/blaizio"]),    # dotnet: .csproj'un bekledigi node_modules konteynerde onceden kurulur (yonetici 13:06, leftovers.md:1824)
+    ("#938", "6c96b46", ["ChurtLabs/FlintTrade"]),    # node: corepack'in donan pnpm/yarn indirmesi zaman sinirli, kesilip yinelenir (yonetici 13:11, leftovers.md:1826)
 ]
 
 
