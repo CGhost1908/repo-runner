@@ -787,6 +787,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#928", "e209a5b", []),    # report.py: supheli basarilar (#902/#908/#926) tek kanit tablosu + #918 asama dokumu; yalniz rapor, oranlar ayni; belirli repo yok
     ("#929", "3df7e94", ["ChurtLabs/FlintTrade"]),    # README kaynak yolunda rust-toolchain(.toml) araç zinciri /app'te paralel maturin derlemesinden önce tek ve sıralı kurulur (rustup .partial yarışı, L2286); #929 sonraki boş numaraydı (git log/RULES)
     ("#930", "fc66ff2", []),    # phase_table.py: tek git rev-list --parents ata cizgesi + onbellekli commit cozumu (--closing 44 sn -> ~20 sn, cikti ayni); yalniz arac, davranis ayni; belirli repo yok
+    ("#931", "bc648f9", []),    # phase_table.py --closing: 105 ici 'cozuldu' temiz/supheli dokumu (report.suspect_success_rows #928 yeniden kullanildi); kategori/oran/tablo ayni; yalniz arac, belirli repo yok; #931 sonraki bos numaraydi (git log/RULES)
 ]
 
 
