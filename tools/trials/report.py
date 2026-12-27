@@ -217,7 +217,55 @@ def root_404_rows(last: dict[str, dict]) -> list[list]:
     return rows
 
 
-def render(recs: list[dict], closed: Optional[list[str]] = None) -> str:
+def _phase_summary(rec: dict, log_dir) -> str:
+    """Fix #928: kaydin gunlugundeki [PHASE] isaretlerinden tek satirlik ozet; dosya/isaret yoksa '-' (sure uydurulmaz)."""
+    if not rec.get("log_path") and log_dir is None:
+        return "-"
+    try:
+        from tools.trials.phases import record_phase_table
+        t = record_phase_table(rec, log_dir if log_dir is not None else ".")
+    except OSError:
+        return "-"
+    if not t:
+        return "-"
+    return "; ".join(f"{p['name']} {p['seconds']:.1f} sn" + (f" (açık x{p['open']})" if p["open"] else "")
+                     for p in t["phases"]) + f"; son t=+{t['last_t']:.1f} sn"
+
+
+def suspect_success_rows(last: dict[str, dict], log_dir=None) -> list[list]:
+    """Fix #928: son durumu success olup #902 (redirect_external), #908 (tum kok portlari 404, alt_route<400 yok) ya da
+    #926 (run_s > CONTAINER_HEALTH_TIMEOUT_S) olcutlerinden en az birine giren kayitlar; yalniz kanit tablosu, oranlar ayni.
+    Satir: [Repo, Nedenler, Sure (sn), Kok / Kanit, Asama dokumu (#918)]."""
+    rows = []
+    for r in sorted(last.values(), key=lambda x: x["repo"].lower()):
+        if r.get("verdict") != "success":
+            continue
+        reasons = []
+        if r.get("redirect_external"):
+            reasons.append("redirect_external")
+        root = r.get("root_status") or {}
+        codes = [c for c in root.values() if isinstance(c, int) and not isinstance(c, bool)]
+        alt = r.get("alt_route") or {}
+        if codes and all(c == 404 for c in codes) and not any(
+                isinstance(v, dict) and isinstance(v.get("status"), int) and v["status"] < 400 for v in alt.values()):
+            reasons.append("root_404_unverified")
+        run_s = r.get("run_s")
+        if isinstance(run_s, (int, float)) and not isinstance(run_s, bool) and run_s > CONTAINER_HEALTH_TIMEOUT_S:
+            reasons.append(">900s")
+        if not reasons:
+            continue
+        ev = [f"root_status={json.dumps(root, sort_keys=True)}" if root else "root_status=-"]
+        if r.get("redirect_external"):
+            ev.append(f"redirect_external={r['redirect_external']}")
+        if alt:
+            ev.append(f"alt_route={json.dumps(alt, sort_keys=True, ensure_ascii=False)}")
+        has_run = isinstance(run_s, (int, float)) and not isinstance(run_s, bool)
+        rows.append([r["repo"], ", ".join(reasons), f"{run_s:.1f}" if has_run else "-", "; ".join(ev),
+                     _phase_summary(r, log_dir)])
+    return rows
+
+
+def render(recs: list[dict], closed: Optional[list[str]] = None, log_dir=None) -> str:
     if closed is None:
         closed = closed_sources(recs, recs)
     last = latest(recs)
@@ -233,6 +281,7 @@ def render(recs: list[dict], closed: Optional[list[str]] = None) -> str:
     auto_tried = s["tried"] - len(human)
     init_auto = [r for k, r in init.items() if k not in human and r["verdict"] in ("success", "fail")]
     init_auto_ok = sum(1 for r in init_auto if r["verdict"] == "success")
+    suspect = suspect_success_rows(last, log_dir)
     run_times = sorted(r["run_s"] for r in last.values() if r.get("run_s"))
     times = [r["at"] for r in recs if r.get("at")]
     span = (f"{datetime.fromtimestamp(min(times)):%Y-%m-%d %H:%M} – {datetime.fromtimestamp(max(times)):%Y-%m-%d %H:%M}"
@@ -260,6 +309,8 @@ def render(recs: list[dict], closed: Optional[list[str]] = None) -> str:
             *root_404_rows(last),
             *slow_success_rows(last),
         ]),
+        *(["## Şüpheli başarılar (oranlara dahil, Fix #928)",
+           table(["Repo", "Nedenler", "Süre (sn)", "Kök / Kanıt", "Aşama dökümü (#918)"], suspect)] if suspect else []),
         "## Ekosisteme göre (son durum)",
         table(["Ekosistem", "Repo", "Kapsam dışı", "Belirsiz", "Çalıştırıldı", "Başarılı", "Oran"],
               by_key(last, "ecosystem")),
