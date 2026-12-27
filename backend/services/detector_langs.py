@@ -872,7 +872,12 @@ class LanguageAnalyzeMixin:
             )
 
         # Fix #549: urun NuGet araci (PackAsTool), web projesi yalniz samples/ altinda (dotnet-pilot) -> ornek uygulama degil
-        shipped = [p for p in non_test_projs if not p["is_sample"]]
+        # Fix #934: urun bir Razor bilesen kitapligiysa ona basvuran web projesi (docs sitesi) deponun uygulamasidir; depoda
+        # bir de CLI araci olmasi onu elemez (blaizio/blaizio: PackAsTool CLI + bilesenler + docs/Blaizio.Docs)
+        components = [p["path"].name.lower() for p in non_test_projs
+                      if not p["is_sample"] and 'sdk="microsoft.net.sdk.razor"' in p["content_lower"]]
+        shipped = [p for p in non_test_projs if not p["is_sample"] or (
+            (p["is_web_host"] or p["is_blazor_wasm"]) and any(name in p["content_lower"] for name in components))]
         if len(shipped) < len(non_test_projs) and any("<packastool>true" in p["content_lower"] for p in shipped):
             non_test_projs = [{**p, "is_cli": p["is_cli"] or "<packastool>true" in p["content_lower"]} for p in shipped]
 
