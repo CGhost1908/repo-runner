@@ -29,7 +29,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from backend.services import aspire_apphost, dotnet_builder_args, dotnet_nuget_audit
+from backend.services import aspire_apphost, dotnet_builder_args, dotnet_node_modules, dotnet_nuget_audit
 from backend.services.stack_info import StackInfo, iter_repo_files, read_text_any
 
 SDK_IMAGE = "mcr.microsoft.com/dotnet/sdk:{major}.0"
@@ -339,6 +339,7 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
     shared = shares_project_reference(repo_dir, [p[2] for p in plans if p[2]])
     # Fix #826: uyarilari hata sayan depoda NU1901-NU1904 yeniden uyari olur (denetim acik kalir, depo dosyasi degismez)
     container_env = (*DOTNET_CONTAINER_ENV, *dotnet_nuget_audit.warning_env(repo_dir))
+    waiting_pre, waiting_note = dotnet_node_modules.prelude(repo_dir)  # Fix #937
     services, images = [], []
     for svc, port, project, image, _need in plans:
         if project is None:  # Fix #223: dotnet olmayan servis aynen kalir
@@ -351,11 +352,13 @@ def maybe_containerize(info: StackInfo, repo_dir: Path) -> StackInfo:
         extra_env = (*container_env, *(f"{k}={v}" for k, v in (own_env or {}).items()))
         cmd = f"dotnet run --project {project}{profile} --urls http://0.0.0.0:{port}"
         install = None
-        pre = ""
+        pre = waiting_pre
+        if waiting_note:
+            node_notes.append(waiting_note)
         sig = dotnet_node_signal(repo_dir, repo_dir / project)
         if sig:
             ver = node_version_for(repo_dir)
-            pre = node_prelude(ver, sig[1])
+            pre = "; ".join(filter(None, (node_prelude(ver, sig[1]), waiting_pre)))
             node_notes.append(f"Fix #334: {sig[0]} npm/yarn çağırıyor; konteynerde Node {ver} kurulur")
         aspire = "".join(f" {a}" for a in aspire_apphost.app_args(repo_dir, project))  # Fix #428
         cmd += aspire
