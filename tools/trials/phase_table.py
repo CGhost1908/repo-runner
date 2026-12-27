@@ -1022,7 +1022,87 @@ def render(d: dict, base: str, classify_ref: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def render_closing(d: dict, base: str, classify_ref: str) -> str:
+# Fix #939: kanit tablosu 'sonuc' degeri -> bes nihai sonuc (deterministik on ek eslemesi; normalize: trim + kucuk harf)
+FIVE_OUTCOMES = ("çalışır", "kapsam dışı", "insan girdisi", "ortam", "çalıştırılamaz")
+OUTCOME_PREFIXES: dict[str, tuple[str, str]] = {  # on ek -> (sonuc, alt tur; "" = alt tur yok)
+    "çalışıyor-tam": ("çalışır", "tam"), "çalışıyor-koşullu": ("çalışır", "koşullu"),
+    "çalışıyor-kısmi": ("çalışır", "kısmi"), "çalışır": ("çalışır", ""),
+    "kapsam dışı": ("kapsam dışı", ""), "insan girdisi": ("insan girdisi", ""),
+    "ortam": ("ortam", ""), "çalıştırılamaz": ("çalıştırılamaz", ""),
+}
+
+
+def map_outcome(raw: str) -> Optional[tuple[str, str]]:
+    """Ham 'sonuc' hucresi -> (sonuc, alt tur) ya da None (eslenmez). En uzun on ek, sonrasi harf/rakam/'-' olmamali."""
+    v = raw.strip().lower()
+    for pre in sorted(OUTCOME_PREFIXES, key=len, reverse=True):
+        if v.startswith(pre) and (len(v) == len(pre) or not (v[len(pre)].isalnum() or v[len(pre)] == "-")):
+            return OUTCOME_PREFIXES[pre]
+    return None
+
+
+def _cells(line: str) -> list[str]:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def read_kanit(path: Path) -> dict[str, str]:
+    """Kanit markdown tablosu: baslik adlarina gore (repo, sonuç) -> {repo.lower(): ham sonuc}. Sutun sirasi/satir no gomulu degil."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for i, ln in enumerate(lines):
+        if not ln.lstrip().startswith("|"):
+            continue
+        head = [h.lower() for h in _cells(ln)]
+        if "repo" in head and "sonuç" in head:
+            ri, si = head.index("repo"), head.index("sonuç")
+            out: dict[str, str] = {}
+            for row in lines[i + 1:]:
+                if not row.lstrip().startswith("|"):
+                    break
+                c = _cells(row)
+                if set(row.replace("|", "").strip()) <= set("-: ") or len(c) <= max(ri, si):
+                    continue
+                out[c[ri].lower()] = c[si]
+            return out
+    raise ValueError(f"kanit tablosu bulunamadi (repo | sonuç basligi): {path}")
+
+
+def render_outcome5(rows: list[dict], kanit: dict[str, str]) -> list[str]:
+    """'## Beşli sonuç (Fix #939)' bolumu; yalniz rapor, hicbir sinif degismez."""
+    mapped: dict[str, tuple[str, str]] = {}
+    unresolved, contra = [], []
+    for r in rows:
+        k = r["key"]
+        if k not in kanit:
+            unresolved.append(f"{r['repo']} (kanıtta yok)")
+            continue
+        m = map_outcome(kanit[k])
+        if m is None:
+            unresolved.append(f"{r['repo']} (ham: '{kanit[k]}')")
+            continue
+        mapped[k] = m
+        if r["closing"] == "çözüldü" and m[0] != "çalışır":
+            contra.append(f"{r['repo']}: phase_table çözüldü, kanıt '{m[0]}' (ham: '{kanit[k]}')")
+        if m[0] == "çalışır" and r["now"] != "success":
+            contra.append(f"{r['repo']}: kanıt çalışır, son geçerli kayıt '{r['now']}' (başarı değil)")
+    cnt = Counter(m[0] for m in mapped.values())
+    sub = Counter(m[1] for m in mapped.values() if m[0] == "çalışır" and m[1])
+    keys = {r["key"] for r in rows}
+    extra = [k for k in kanit if k not in keys]
+    out = ["", "## Beşli sonuç (Fix #939)", "", "| sonuç | repo |", "|---|---|"]
+    out += [f"| {o} | {cnt.get(o, 0)} |" for o in FIVE_OUTCOMES]
+    out += [f"| **bağlanan toplam** | {len(mapped)} |", "",
+            "- çalışır alt türleri: " + (", ".join(f"{t} {n}" for t, n in sorted(sub.items())) or "yok")
+            + f" (alt türsüz: {cnt.get('çalışır', 0) - sum(sub.values())})", "",
+            f"### sonuçsuz ({len(unresolved)})", ""]
+    out += [f"- {u}" for u in unresolved] or ["- yok"]
+    out += ["", f"### çelişki ({len(contra)}; yalnız rapor, sınıf değişmez)", ""]
+    out += [f"- {c}" for c in contra] or ["- yok"]
+    out += ["", f"### kanıtta olup kapanış kümesinde olmayan ({len(extra)})", ""]
+    out += [f"- {e}" for e in extra] or ["- yok"]
+    return out
+
+
+def render_closing(d: dict, base: str, classify_ref: str, kanit: Optional[dict[str, str]] = None) -> str:
     """Madde 9 kapanis ciktisi: kategori sayilari, repo tablosu, insansiz oran karsilastirmasi."""
     counts = Counter(r["closing"] for r in d["rows"])
     out = [f"# Madde 9 kapanış kategorileri (taban {base}, sınıflandırıcı {classify_ref})", "",
@@ -1048,6 +1128,8 @@ def render_closing(d: dict, base: str, classify_ref: str) -> str:
             "| repo | evre başı sınıf | son sınıf | son kayıt saati | kategori | ilgili Fix |", "|---|---|---|---|---|---|"]
     out += [f"| {r['repo']} | {r['base']} | {r['now']} | {r['now_at']} | {r['closing']} | {r['fixes']} |"
             for r in d["rows"]]
+    if kanit is not None:
+        out += render_outcome5(d["rows"], kanit)
     return "\n".join(out) + "\n"
 
 
@@ -1165,11 +1247,16 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--backend-started", default=None, metavar="ISO",
                     help="dongu backend'inin baslama zamani; verilirse kural->repo tablosuna etkinlik sutunu eklenir")
     ap.add_argument("--closing", action="store_true", help="Madde 9 kapanis kategorileri (yalniz stdout)")
+    ap.add_argument("--kanit", type=Path, default=None,
+                    help="kanit tablosu (markdown); --closing ciktisina bes sonuc baglayici bolumu ekler (Fix #939)")
     a = ap.parse_args(argv)
     started = datetime.fromisoformat(a.backend_started).timestamp() if a.backend_started else None
     cref = a.classify_ref or f"{a.base}^"
     d = build(a.results, a.queue, a.leftovers, a.base, cref, resolve_commit, backend_started=started)
-    print((render_closing if a.closing else render)(d, a.base, cref))
+    if a.closing:
+        print(render_closing(d, a.base, cref, read_kanit(a.kanit) if a.kanit else None))
+    else:
+        print(render(d, a.base, cref))
     return 0
 
 
