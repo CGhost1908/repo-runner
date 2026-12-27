@@ -25,7 +25,9 @@ def _target_name(name: str) -> Optional[str]:
         return m.group("stem")
     m = _INFIX.match(name)
     if m:
-        return f"{m.group('base')}.{m.group('ext')}"
+        base = m.group("base")
+        # Fix #945: database.yml.sample.yaml (thape-cn/web) -> database.yml; uzanti sablon ekinden once zaten yazili
+        return base if re.search(rf"\.{_EXTS}$", base, re.IGNORECASE) else f"{base}.{m.group('ext')}"
     return None
 
 

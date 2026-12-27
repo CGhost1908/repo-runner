@@ -103,6 +103,13 @@ def replace_rejected(run: dict, lines, repo_dir: Path, env_files) -> dict[str, s
             else secrets.token_hex(max(MIN_BYTES, (short.get(n, 0) + 1) // 2)) for n in names}
 
 
+def blank_own(names, repo_dir: Path) -> dict[str, str]:
+    """Fix #946: uygulama kendi oturum/imza degerinin bos oldugunu soyleyip duruyor (lancegoyke/fitness-store `The SECRET_KEY
+    setting must not be empty`, ShourGG/tr-panel-go `JWT_SECRET 未设置`). Parola uretilmez: kullanici onu bilemez."""
+    return {n: secrets.token_hex(32) for n in names
+            if _is_own(n, repo_dir) and not _DATA_KEY.search(n) and not re.search(r"PASS|PEPPER|SALT", n)}
+
+
 def lengthen_samples(text: str, repo_dir: Path) -> tuple[str, list[str]]:
     """Fix #843: (yeni .env metni, degeri uretilen adlar); sablon uzunluk soylemiyorsa ya da deger yeterliyse metin aynen."""
     lines, names = text.splitlines(keepends=True), []

@@ -59,9 +59,10 @@ def test_ci_value_is_used_but_a_github_secret_is_not(tmp_path):
 
 
 def test_nothing_is_invented_and_rounds_are_bounded(tmp_path):
-    (tmp_path / ".env.example").write_text("SECRET_KEY=\nA_KEY=1\n", encoding="utf-8")
+    # Fix #946: uygulamanin kendi bos SECRET_KEY'i artik uretilir; dis hizmet anahtari hala uydurulmaz
+    (tmp_path / ".env.example").write_text("STRIPE_SECRET_KEY=\nA_KEY=1\n", encoding="utf-8")
     run = {}
-    assert mer.plan(run, FILESYNC, tmp_path, tmp_path, False) is None and run == {}
+    assert mer.plan(run, ["STRIPE_SECRET_KEY is required"], tmp_path, tmp_path, False) is None and run == {}
     assert mer.plan({mer.RETRY_KEY: [["X_A"], ["X_B"], ["X_C"]]}, ["A_KEY is required"], tmp_path, tmp_path, False) is None
 
 

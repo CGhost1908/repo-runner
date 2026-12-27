@@ -57,7 +57,8 @@ def test_external_service_keys_are_never_invented(tmp_path, name):
 ])
 def test_no_explicit_command_for_this_name_means_no_value(tmp_path, sample):
     (tmp_path / ".env.example").write_text(sample, encoding="utf-8")
-    assert mer.plan({}, WHOIS, tmp_path, tmp_path, True) is None
+    # Fix #946 plan() icinde uygulamanin kendi bos sirrini yine de uretir; burada yalniz depo talimati denetlenir
+    assert local_secret.generate(["SECRET_KEY"], tmp_path, [tmp_path / ".env.example"]) == ({}, "")
 
 
 def test_production_only_check_switches_the_local_run_to_development(tmp_path):

@@ -19,6 +19,7 @@ def test_words_must_match_a_blank_variable(tmp_path):
     assert rule.spoken_names(["JWT secret loaded"], files) == []
 
 
-def test_without_a_generation_instruction_nothing_is_invented(tmp_path):
+def test_without_a_generation_instruction_own_secret_gets_a_random_local_value(tmp_path):
     (tmp_path / ".env.example").write_text("JWT_SECRET=\n", encoding="utf-8")
-    assert rule.plan({}, [LINE], tmp_path, tmp_path, True) is None
+    env, source = rule.plan({}, [LINE], tmp_path, tmp_path, True)
+    assert len(env["JWT_SECRET"]) == 64 and "Fix #946" in source

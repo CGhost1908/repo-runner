@@ -268,6 +268,12 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
         if non_web:  # Fix #168
             return StackInfo(framework=non_web[0], is_standard=True, install_command=None, run_command=None,
                              has_dockerfile=False, detected_files=[non_web[1]], services=[], env_vars=[])
+        from backend.services.scope_evidence import not_a_server
+        tool = not_a_server(repo_dir, info)
+        if tool:  # Fix #947-#949
+            return StackInfo(framework=tool[0], is_standard=True, install_command=None, run_command=None,
+                             has_dockerfile=info.has_dockerfile, detected_files=[*(info.detected_files or []), tool[1]],
+                             services=[], env_vars=[])
         from backend.services import compose_published_app, documented_entry, image_with_ui, no_command_rules
         web_ui = no_command_rules.web_ui_script(repo_dir, port, info)  # Fix #540
         if web_ui:

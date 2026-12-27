@@ -37,7 +37,8 @@ _NAME = re.compile(r"(?<![A-Za-z0-9_$%{])([A-Z][A-Z0-9]*_[A-Z0-9_]*[A-Z0-9])(?![
 _COMPLAINT = re.compile(
     r"\brequired\b|\bmissing\b|\bmust (?:be|have|contain)\b|\bnot (?:set|found|defined|configured|provided)\b|\bunset\b|"
     r"\bundefined\b|\bis empty\b|\bNotPresent\b|\bKeyError\b|\bplease (?:set|provide)\b|\bset [A-Z][A-Z0-9]*_|"
-    r"\bcannot be (?:empty|blank)\b", re.IGNORECASE)
+    r"\b(?:cannot|must not|can't) be (?:empty|blank)\b|"
+    r"未设置|未配置|不能为空|不足", re.IGNORECASE)  # Fix #946: tr-panel-go `JWT_SECRET 未设置或长度不足 32 位`
 # Kosucunun ya da isletim sisteminin yonettigi adlar: ornek dosyadaki deger bunlari ezmemeli
 _RESERVED = re.compile(r"^(?:(?:[A-Z]+_)*PORT|HOST|HOSTNAME|PATH|HOME|USER|PWD|TMPDIR|TEMP|TMP|PYTHON[A-Z]*|NODE_OPTIONS|"
                        r"LD_[A-Z_]+|DYLD_[A-Z_]+|SYSTEMROOT|COMSPEC|DOCKER_[A-Z_]+)$")
@@ -190,6 +191,8 @@ def plan(run: dict, lines, repo_dir: Path, svc_dir: Path, is_docker: bool) -> Op
         wanted = list(found) or wanted
     if not found and (found := own_address.values(wanted, repo_dir, run.get("port"))):  # Fix #613
         source = "koşunun kendi yerel adresi (Fix #613)"
+    if not found and (found := local_secret.blank_own(wanted, repo_dir)):
+        source = "bu bilgisayarda üretilen rastgele değer (Fix #946; günlüğe yazılmaz)"
     if not found:
         return _prefixed(run, lines, repo_dir, svc_dir, given)
     run[RETRY_KEY] = [*tried, wanted]
