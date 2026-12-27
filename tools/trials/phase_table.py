@@ -749,6 +749,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     # Madde 10db: yonetici Fix'i #900 (e243102)
     ("#900", "e243102", ["reviactyl/panel"]),    # kendi adresi yer tutucu (APP_URL=http://panel.example.com) ise kosunun adresine cevrilir; kok artik var olmayan siteye 302 vermez
     ("#902", "9a989d3", ["reviactyl/panel", "lylo/pagecord"]),    # kok 3xx dis host/yayimlanmamis porta gidiyorsa kayda `redirect_external=host:port`; yalniz kanit, olcut ve oran ayni, report.py ayri sayim satiri
+    # Madde 10dc: uygulamanin kodda sabit kendi-adres portu (Rails development.rb default_url_options) bossa ana makine portu o olur
+    ("#901", "fa14d29", ["lylo/pagecord"]),    # kok 302 -> http://localhost:3000 iken kosu 8308; sabit port bossa kosu orada acilir, doluysa eski port + tek [PORT] satiri
 ]
 
 
