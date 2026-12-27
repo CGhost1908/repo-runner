@@ -16,7 +16,7 @@ from backend.models import (
     CommandsAssessRequest,
 )
 from backend.services import command_risk, path_guard, recipes
-from backend.services import geodjango_direct, root_verdict
+from backend.services import geodjango_direct, phase_marks, root_verdict
 from backend.services import windows_container as _windows_container
 from backend.services.config_templates import provision_config_templates
 from backend.services.env_template_names import ENV_TEMPLATE_FILES
@@ -2065,6 +2065,21 @@ def _own_address_port(target_dir: Path, port: int, run_id: str, log: Optional[Ca
     return own_address_port.choose(target_dir, port, lambda p: process_runner.inspect_port(p)["in_use"], others, log)
 
 
+async def _in_phase(ph: "phase_marks.PhaseClock", name: str, coro):
+    """Fix #918: bir eszamanli cagrinin suresini `[PHASE]` isaretiyle sarar; sonucu ve istisnayi degistirmez."""
+    ph.start(name)
+    try:
+        return await coro
+    finally:
+        ph.end(name)
+
+
+def _install_phase(install_command: Optional[str]) -> str:
+    """Fix #918: kurulum komutu `docker build/compose` ise imaj derlemesi, degilse bagimlilik kurulumu (yeni asama degil, ad)."""
+    words = str(install_command or "").split()
+    return "image_build" if words[:1] == ["docker"] and any(w in ("build", "buildx") for w in words[1:3]) else "install"
+
+
 async def _execute_pipeline(run_id: str, request: RunRequest):
     """
     ANA ÇALIŞTIRMA BORU HATTI (4 Basit Adım):
@@ -2079,13 +2094,17 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
     def log(msg: str):
         broadcast_log(run_id, msg)
 
+    ph = phase_marks.PhaseClock(active_runs[run_id], run_id)  # Fix #918: yalniz olcum
+
     try:
         # ==========================================
         # 1. ADIM: PROJEYİ HAZIRLA
         # ==========================================
         log("--> Step 1: Preparing repository...")
         # Git clone uzun sürebileceği için sunucuyu dondurmamak adına thread'de çalıştırıyoruz
+        ph.start("clone")
         target_dir = await asyncio.to_thread(repo_manager.prepare_repo, request, run_id)
+        ph.end("clone")
         active_runs[run_id]["target_dir"] = target_dir
         log(f"Repository ready: {target_dir}")
         missing_submodules = ProjectMetaManager.get_meta(target_dir).get("missing_submodules")  # Fix #440
@@ -2096,6 +2115,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         # 2. ADIM: TEKNOLOJİYİ TESPİT ET
         # ==========================================
         log("--> Step 2: Analyzing technology stack...")
+        ph.start("analyze")
         request.port = await asyncio.to_thread(_own_address_port, target_dir, request.port, run_id, log)  # Fix #901
         active_runs[run_id]["port"] = request.port
         stack_info = detector.analyze(target_dir, port=request.port)
@@ -2131,6 +2151,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 _refuse_unsafe_command(run_id, shell_refusal_message(bad), target_dir, request, log)
                 return
 
+        ph.end("analyze")
         # Kullanıcı tespit pop-up'ında komutları özelleştirdiyse uygula
         if request.custom_run_command:
             stack_info.run_command = request.custom_run_command
@@ -2234,18 +2255,22 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     log(f"--> Step 3 [{svc.role.upper()}]: Installing dependencies in '{svc.working_dir or '.'}'...")
                     first_tok = svc.install_command.strip().split()[0].lower()
                     if first_tok in ("pip", "python"):
+                        ph.start("install")
                         await asyncio.to_thread(env_manager.create_venv, svc_dir, log, run_id)
+                        ph.end("install")
                     log(f"[{svc.role.upper()}] $ {svc.install_command}")
                     log_start = len(active_runs[run_id]["logs"])
+                    ph.start(_install_phase(svc.install_command))
                     ok = await asyncio.to_thread(
                         env_manager.install_dependencies, svc_dir, svc.install_command, log, run_id
                     )
+                    ph.end(_install_phase(svc.install_command))
                     if not ok:
-                        moved = await _service_container_retry(  # Fix #461
-                            run_id, request, target_dir, svc, active_runs[run_id]["logs"][log_start:], log)
-                        moved = moved or await _service_rule_retry(  # Fix #600
+                        moved = await _in_phase(ph, "retry", _service_container_retry(  # Fix #461
+                            run_id, request, target_dir, svc, active_runs[run_id]["logs"][log_start:], log))
+                        moved = moved or await _in_phase(ph, "retry", _service_rule_retry(  # Fix #600
                             _retry_after_install_failure, run_id, request, target_dir, svc_dir, svc,
-                            retry_state.setdefault(svc.id, {}), active_runs[run_id]["logs"][log_start:], stack_info, log)
+                            retry_state.setdefault(svc.id, {}), active_runs[run_id]["logs"][log_start:], stack_info, log))
                         if moved is not None:
                             enabled_services[idx] = moved
                             continue
@@ -2310,17 +2335,22 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     others = [shared_pod.member(_proc_key(i, s), recipes.safe_service_dir(target_dir, s.working_dir) or target_dir,
                                                 s.run_command)
                               for i, s in enumerate(enabled_services) if i != idx and s.role != "frontend"]
+                    ph.start("sidecar")
                     cmd = await _start_sidecars_if_needed(cmd, proc_key, svc_dir, target_dir, log, companions=False,
                                                           explicit_env=svc_extra_env, retry_run=retry_state.get(svc.id, {}),
                                                           pod=pod, others=others)
+                    ph.end("sidecar")
+                    ph.start("prepare")
                     await _django_makemigrations_step(svc.run_command, pre_sidecar_cmd, cmd, svc_dir, target_dir,
                                                       stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
                     await _schema_step(pod.owner or proc_key, svc.run_command, svc_dir, target_dir, stack_info.entrypoint, svc_extra_env,
                                        request.approved_risky, log, server_cmd=cmd)
                     await _ef_step(pod.owner or proc_key, svc.run_command, target_dir, svc_extra_env,
                                    request.approved_risky, log)
+                    ph.end("prepare")
 
                 launched_time[svc.id] = time.monotonic()
+                ph.start("launch")
                 proc = process_runner.start(
                     proc_key,
                     cmd,
@@ -2328,12 +2358,14 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     log_cb=lambda m, pfx=prefix: log(f"{pfx}{m}"),
                     extra_env=svc_extra_env
                 )
+                ph.end("launch")
                 return svc, proc, proc_key
 
             for idx, svc in enumerate(enabled_services):
                 spawned_procs.append(await _launch_service(idx, svc))
 
             log("--> Performing multi-service port health checks...")
+            ph.start("health")
             any_healthy = False
             all_healthy = True
             svc_health: list[tuple] = []
@@ -2350,29 +2382,29 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                     state = retry_state.setdefault(svc.id, {})
                     own = service_retry.own_lines(active_runs[run_id]["logs"][launched_at[svc.id]:],
                                                   f"[{svc.role.upper()} :{svc.port}] ", with_sidecars=idx == 0 or proc_key == pod.owner)
-                    moved = await _service_container_retry(run_id, request, target_dir, svc, own, log)
+                    moved = await _in_phase(ph, "retry", _service_container_retry(run_id, request, target_dir, svc, own, log))
                     if moved is None and not h:  # Fix #600
                         server_error = getattr(process_runner, "server_error", None)
                         failing = proc.poll() is None and server_error and server_error(proc_key)
                         if failing and str(svc.run_command or "").startswith("docker run "):  # Fix #609
                             error = active_runs[run_id].pop("app_error", None)  # Fix #781
-                            moved = await _service_rule_retry(_try_django_container_migrate, run_id, request, target_dir,
-                                                              svc_dir, svc, state, own, stack_info, log)
+                            moved = await _in_phase(ph, "retry", _service_rule_retry(
+                                _try_django_container_migrate, run_id, request, target_dir, svc_dir, svc, state, own, stack_info, log))
                             if moved is None:
                                 active_runs[run_id]["app_error"] = error or "http_500"
                                 break
                         elif failing:
-                            if not await _service_migrate(run_id, proc_key, request, target_dir, svc_dir, svc, state, own,
-                                                          stack_info.entrypoint, log):
+                            if not await _in_phase(ph, "retry", _service_migrate(
+                                    run_id, proc_key, request, target_dir, svc_dir, svc, state, own, stack_info.entrypoint, log)):
                                 break
                             h, live_port = await _health_with_port_discovery(
                                 svc.port, proc_key, _health_timeout(svc.framework), log)
                             continue
                         if moved is None and proc.poll() == 0 and not late_health.ended_with_exception(own):  # Fix #592
                             break
-                        moved = moved or await _service_rule_retry(
+                        moved = moved or await _in_phase(ph, "retry", _service_rule_retry(
                             _retry_after_crash if crashed else _retry_while_alive if proc.poll() is None else _retry_after_exit,
-                            run_id, request, target_dir, svc_dir, svc, state, own, stack_info, log)
+                            run_id, request, target_dir, svc_dir, svc, state, own, stack_info, log))
                     if moved is None:
                         budget = (launched_time[svc.id] + max(hc_timeout, _health_timeout(svc.framework))
                                   + late_health.LATE_HEALTH_S - time.monotonic())
@@ -2416,6 +2448,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 else:
                     all_healthy = False
                     log(f"[ERROR] {svc.name} ({svc.role.upper()}) failed to respond on port :{svc.port}.")
+            ph.end("health")
             active_runs[run_id]["services"] = [s.model_dump() for s in enabled_services]
             if active_runs[run_id].get("status") == StatusEnum.STOPPED:  # Fix #606: beklerken durduruldu; sonuc yazilmaz
                 return
@@ -2497,8 +2530,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         if (stack_info.install_command and "django" in str(single_svc_fw or stack_info.framework).lower()
                 and not str(single_svc_fw or stack_info.framework).endswith("_docker")
                 and await asyncio.to_thread(geodjango_direct.skip_host_attempt, svc_work_dir)
-                and await _try_container_retry(run_id, request, target_dir, svc_work_dir, stack_info, log,
-                                               _windows_container.GEO_SIGNATURE)):
+                and await _in_phase(ph, "retry", _try_container_retry(run_id, request, target_dir, svc_work_dir, stack_info, log,
+                                                                      _windows_container.GEO_SIGNATURE))):
             return  # Fix #911: GeoDjango + ana makinede GDAL yok; ana makine kurulumu denenmedi
 
         if stack_info.install_command:
@@ -2507,10 +2540,13 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             
             first_tok = stack_info.install_command.strip().split()[0].lower()
             if first_tok in ("pip", "python"):
+                ph.start("install")
                 await asyncio.to_thread(env_manager.create_venv, svc_work_dir, log, run_id)
+                ph.end("install")
                 if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
                     return
 
+            ph.start(_install_phase(stack_info.install_command))
             provision_tool_config_from_template(target_dir, log)  # Fix #266: wrangler yapilandirmasi sablondan (kurulumdan once)
             await _ensure_nuxt_content_sqlite(run_id, svc_work_dir, stack_info.install_command, log)
             if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
@@ -2518,6 +2554,7 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             log(f"$ {stack_info.install_command}")
             
             success = await asyncio.to_thread(env_manager.install_dependencies, svc_work_dir, stack_info.install_command, log, run_id)
+            ph.end(_install_phase(stack_info.install_command))
             if active_runs.get(run_id, {}).get("status") == StatusEnum.STOPPED:
                 return
             if not success:
@@ -2527,7 +2564,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 _env_hint = pick_install_hint(active_runs[run_id]["logs"][-40:])
                 if _env_hint:
                     log(f"[HINT] {_env_hint}")
-                if await _retry_after_install_failure(run_id, request, target_dir, svc_work_dir, stack_info, log):
+                if await _in_phase(ph, "retry", _retry_after_install_failure(
+                        run_id, request, target_dir, svc_work_dir, stack_info, log)):
                     return
                 active_runs[run_id]["status"] = StatusEnum.FAILED
                 ProjectMetaManager.record_run_result(
@@ -2596,12 +2634,17 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             cmd, svc_extra_env = named_env_retry.apply(cmd, {**svc_extra_env, **domains}, domains)
             log(f"[ENV] Uygulamanın kendi adresi bu koşunun adresine çevrildi (Fix #890, #900): {', '.join(domains)}")
         pre_sidecar_cmd = cmd
+        ph.start("sidecar")
         cmd = await _start_sidecars_if_needed(cmd, run_id, svc_work_dir, target_dir, log, explicit_env=svc_extra_env)
+        ph.end("sidecar")
+        ph.start("prepare")
         await _django_makemigrations_step(stack_info.run_command, pre_sidecar_cmd, cmd, svc_work_dir, target_dir,
                                           stack_info.entrypoint, svc_extra_env, request.approved_risky, log)
         await _schema_step(run_id, stack_info.run_command, svc_work_dir, target_dir, stack_info.entrypoint, svc_extra_env,
                            request.approved_risky, log, server_cmd=cmd)
         await _ef_step(run_id, stack_info.run_command, target_dir, svc_extra_env, request.approved_risky, log)
+        ph.end("prepare")
+        ph.start("launch")
         proc = process_runner.start(
             run_id,
             cmd,
@@ -2609,12 +2652,15 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             log_cb=log,
             extra_env=svc_extra_env
         )
+        ph.end("launch")
 
         # Uygulama gerçekten ayağa kalktı mı? Hedef porta HTTP isteği atarak test ediyoruz
         log("--> Performing port health check...")
         hc_timeout = _health_timeout(stack_info.framework)
         hc_timeout = _single_service_health_timeout(hc_timeout, single_svc_fw)
+        ph.start("health")
         healthy, live_port = await _health_with_port_discovery(request.port, run_id, hc_timeout, log)
+        ph.end("health")
         def _adopt_port(port: int) -> None:
             request.port = port
             active_runs[run_id]["port"] = active_runs[run_id]["open_port"] = port
@@ -2662,8 +2708,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
             _hint = pick_exit_hint(active_runs[run_id]["logs"][-40:], proc.returncode)
             if _hint:
                 log(f"[HINT] {_hint}")
-            if len(enabled_services) <= 1 and await _retry_after_exit(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
+            if len(enabled_services) <= 1 and await _in_phase(ph, "retry", _retry_after_exit(
+                    run_id, request, target_dir, svc_work_dir, stack_info, log)):
                 return  # yeniden denemenin sonucu o cagrida yazildi
             active_runs[run_id]["status"] = StatusEnum.FAILED
             ProjectMetaManager.record_run_result(
@@ -2672,13 +2718,13 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 repo_url=request.repo_url
             )
         elif (active_runs[run_id].get("app_error") == "http_500" and proc.poll() is None and len(enabled_services) <= 1
-              and await _try_django_migrate_retry(run_id, request, target_dir, svc_work_dir, stack_info, log)):
+              and await _in_phase(ph, "retry", _try_django_migrate_retry(run_id, request, target_dir, svc_work_dir, stack_info, log))):
             return  # Fix #290: Django SQLite semasi yok -> migrate + tek yeniden deneme sonucu o cagrida yazildi
         elif not active_runs[run_id].get("app_error"):
             # Fix #278: surec hayatta ama sunucu kurulmadi (Django: `django-main-thread` log hatasiyla oldu, otomatik
             # yeniden yukleyici surucuyu yasatir) -> #254 imzasi ayni; surec durdurulup tek yeniden deneme yapilir
-            if proc.poll() is None and await _retry_while_alive(
-                    run_id, request, target_dir, svc_work_dir, stack_info, log):
+            if proc.poll() is None and await _in_phase(ph, "retry", _retry_while_alive(
+                    run_id, request, target_dir, svc_work_dir, stack_info, log)):
                 return
             log(f"{late_health.SPAWNED_MARKER}: http://localhost:{request.port}")
 
@@ -2731,6 +2777,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
                 status="FAILED",
                 repo_url=request.repo_url
             )
+    finally:
+        ph.close_all()  # Fix #918: erken donus ya da istisnada acik kalan asamalar kapanir
 
 @router.post("/stop/{run_id}")
 def stop_run(run_id: str):

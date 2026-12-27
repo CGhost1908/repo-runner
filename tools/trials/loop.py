@@ -37,6 +37,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend.api.routes import CONTAINER_HEALTH_TIMEOUT_S  # noqa: E402
+from backend.services.phase_marks import is_phase_line, merge as merge_phase_marks  # noqa: E402
 from backend.services.late_health import promised_wait  # noqa: E402
 from backend.services.build_progress import EXTEND_MARKER, STEP_S as EXTEND_STEP_S  # noqa: E402
 from backend.services.companion_frontend import UI_HEALTH_S, UI_WAIT_MARKER  # noqa: E402
@@ -143,7 +144,7 @@ def wait_for_run(get_status, clock=time.monotonic, sleep=time.sleep, *, base: fl
                 if handover > cap:  # sinirdan uzakta biten kurulumda davranis ayni kalir
                     deadline, extended, cap = max(deadline, handover), True, handover
             statuses.append(s)
-        logs = st.get("logs") or []
+        logs = [x for x in (st.get("logs") or []) if not is_phase_line(x)]  # Fix #918: [PHASE] olcumdur, ilerleme degil
         n = len(logs)
         if n > last_len:
             now = clock() - t0
@@ -824,7 +825,7 @@ class Trial:
         rec["run_s"] = round(time.monotonic() - t0, 1)
         rec["statuses"] = statuses
         rec["final_framework"] = st.get("framework")
-        self._save_log(rec, logs)
+        self._save_log(rec, merge_phase_marks(logs, st.get("phase_marks")))  # Fix #918: yalniz dosyaya; siniflandirma ham gunluge bakar
         if st.get("is_healthy") and st.get("framework") != "generic_http" and not broken:
             return {**rec, "verdict": "success", "is_desktop": bool(st.get("is_desktop"))}
         stage = stage_of(statuses, timed_out, logs)
