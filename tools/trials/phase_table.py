@@ -800,6 +800,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#940", "d387126", ["letsrevel/revel-backend"]),    # docker: pip install . buyuk depoda kapsayicinin kendi diskinde kosar (#787 kurali genisletildi); revel-backend 3a9c62f 13+ dk; canli olcum yoneticide (leftovers.md:1842)
     ("#941", "8c42a25", []),    # phase_table.py --closing --kanit: kanit hucresindeki satir < guncel gecerli satir ise 'eski kanit' listesi; yalniz arac, sinif/oran ayni; belirli repo yok
     ("#943", "b805b7e", ["duyet/glossary-rs"]),    # README yayimlanmis imaj: kaynak derlemesi deponun kendi koduyla dustu ve baska yedek kalmadiysa, sahibi repo sahibi olan imaj son yedek, bir kez (yonetici 13:37, leftovers.md:1849); kayit published_image, report.py ayri satir; canli olcum yok
+    ("#944", "636bbfc", []),    # phase_table.py --closing --kanit: 'arac siniri (acik)' ayri kategori, sonucsuz/besli toplam disi; yalniz arac, sinif/oran ayni; belirli repo yok
 ]
 
 
