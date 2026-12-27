@@ -775,6 +775,11 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#917", "b6d5191", ["opennavo/OpenNavo"]),    # .env.example yerel adresleri pod portlarina cevrilir; disari adres ya da cagri yoksa komutlar ayni
     ("#918", "4f163ab", ["letsrevel/revel-backend", "manyfold3d/manyfold", "geoserver/geoserver-cloud"]),    # [PHASE] asama isaretleri; yalniz olcum, davranis ayni
     ("#919", "b8cd11f", ["serveroshq/panel"]),    # her kosunun gunlugu kendi log_path'inde (ayni repo+commit tekrarinda ezilmez); yalniz kanit korunumu, davranis ayni
+    # Madde 10eb: yonetici commit'leri #920/#921/#923/#925 (git log ile dogrulandi; repolar commit govdelerinden)
+    ("#920", "548b1fd", ["Crossmint/crossmint-sdk"]),    # npm aynasi 401'inde kilitli surumler korunur
+    ("#921", "ce2c28b", ["ChurtLabs/FlintTrade"]),    # Dockerfile COPY nedeni; kanit yetersiz notu
+    ("#923", "d875a8e", ["Crossmint/crossmint-sdk"]),    # donan pnpm indirmesi kesilip yinelenir, stop agaci kapatir
+    ("#925", "a67aa52", ["ChurtLabs/FlintTrade"]),    # README kaynak yolunda Rust isteyen depoya rustup kurulur
     ("#922", "c9500ce", ["ChurtLabs/FlintTrade"]),    # Dockerfile yolu deponun hatasiyla dusunce README kaynak yolu (tek deneme, 127.0.0.1); tetiklenen baska repo yok: shopasource make, vivliostyle/netpulse baslik ya da dizi yok
     ("#924", "fe1dda8", ["ChurtLabs/FlintTrade", "paoloviviani/Cerea"]),    # classify: exec-not-found+127 -> module_not_found; .env.example'da degersiz "X not set" -> missing_env_or_secret; yalniz etiket, davranis ayni
 ]
