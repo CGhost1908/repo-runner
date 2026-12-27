@@ -1061,6 +1061,16 @@ def map_outcome(raw: str) -> Optional[tuple[str, str]]:
     return None
 
 
+TOOL_LIMIT_PREFIX = "araç sınırı"  # Fix #944: bes sonuctan biri DEGIL; acik kalan arac sinirlari ayri sayilir
+
+
+def is_tool_limit(raw: str) -> bool:
+    """Fix #944: ham 'sonuc' hucresi 'araç sınırı' on ekiyle basliyorsa (sonrasi harf/rakam/'-' degil) acik arac siniri."""
+    v = raw.strip().lower()
+    pre = TOOL_LIMIT_PREFIX
+    return v.startswith(pre) and (len(v) == len(pre) or not (v[len(pre)].isalnum() or v[len(pre)] == "-"))
+
+
 def _cells(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
@@ -1121,11 +1131,16 @@ def evidence_line(cell: str) -> Optional[int]:
 def render_outcome5(rows: list[dict], kanit: dict[str, str], kanit_rec: Optional[dict[str, str]] = None) -> list[str]:
     """'## Beşli sonuç (Fix #939)' bolumu; yalniz rapor, hicbir sinif degismez."""
     mapped: dict[str, tuple[str, str]] = {}
-    unresolved, contra = [], []
+    unresolved, contra, tool_limit = [], [], []
     for r in rows:
         k = r["key"]
         if k not in kanit:
             unresolved.append(f"{r['repo']} (kanıtta yok)")
+            continue
+        if is_tool_limit(kanit[k]):  # Fix #944: sonuçsuz'a ve beşli toplama girmez
+            tool_limit.append(f"{r['repo']} (ham: '{kanit[k]}')")
+            if r["closing"] == "çözüldü":
+                contra.append(f"{r['repo']}: phase_table çözüldü, kanıt 'araç sınırı (açık)' (ham: '{kanit[k]}')")
             continue
         m = map_outcome(kanit[k])
         if m is None:
@@ -1145,7 +1160,10 @@ def render_outcome5(rows: list[dict], kanit: dict[str, str], kanit_rec: Optional
     out += [f"| **bağlanan toplam** | {len(mapped)} |", "",
             "- çalışır alt türleri: " + (", ".join(f"{t} {n}" for t, n in sorted(sub.items())) or "yok")
             + f" (alt türsüz: {cnt.get('çalışır', 0) - sum(sub.values())})", "",
-            f"### sonuçsuz ({len(unresolved)})", ""]
+            f"- Hâlâ açık (araç sınırı): {len(tool_limit)} (beş sonuçtan biri değildir, bağlanan toplama eklenmez)", "",
+            f"### araç sınırı (açık) ({len(tool_limit)})", ""]
+    out += [f"- {t}" for t in tool_limit] or ["- yok"]
+    out += ["", f"### sonuçsuz ({len(unresolved)})", ""]
     out += [f"- {u}" for u in unresolved] or ["- yok"]
     out += ["", f"### çelişki ({len(contra)}; yalnız rapor, sınıf değişmez)", ""]
     out += [f"- {c}" for c in contra] or ["- yok"]
