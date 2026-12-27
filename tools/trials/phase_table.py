@@ -751,6 +751,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#902", "9a989d3", ["reviactyl/panel", "lylo/pagecord"]),    # kok 3xx dis host/yayimlanmamis porta gidiyorsa kayda `redirect_external=host:port`; yalniz kanit, olcut ve oran ayni, report.py ayri sayim satiri
     # Madde 10dc: uygulamanin kodda sabit kendi-adres portu (Rails development.rb default_url_options) bossa ana makine portu o olur
     ("#901", "fa14d29", ["lylo/pagecord"]),    # kok 302 -> http://localhost:3000 iken kosu 8308; sabit port bossa kosu orada acilir, doluysa eski port + tek [PORT] satiri
+    # Madde 10dd: yonetici Fix'i #903 (6bdd96a, 06:02 notu)
+    ("#903", "6bdd96a", ["lylo/pagecord"]),    # dis yonlendirmede 127.0.0.1 yaninda localhost adresi de sorulur; pagecord 127.0.0.1'i ozel alan adi sanip localhost:3000'e yolluyordu
 ]
 
 
