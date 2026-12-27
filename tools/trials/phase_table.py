@@ -746,6 +746,8 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#896", "c01434b", ["h4harsimran/streambridge"]),    # klon yolunda noktali klasor yok: Express 5 sendFile gizli yolu 404 yapiyordu; denemeler ~/repo-runner-trials/trial-ws
     # Madde 10cz: #896'nin urun tarafi: yeni klonlar her zaman noktasiz koke, eski kok yalniz acilir
     ("#897", "8971df7", ["h4harsimran/streambridge"]),    # varsayilan kok ~/repo-runner-workspaces (REPO_RUNNER_WORKSPACE_DIR ile degisir); dolu eski kok tasinmaz, arama yolu
+    # Madde 10db: yonetici Fix'i #900 (e243102)
+    ("#900", "e243102", ["reviactyl/panel"]),    # kendi adresi yer tutucu (APP_URL=http://panel.example.com) ise kosunun adresine cevrilir; kok artik var olmayan siteye 302 vermez
 ]
 
 
