@@ -1223,18 +1223,25 @@ async def _try_node_missing_build_retry(run_id: str, request: RunRequest, target
 
 async def _try_dockerfile_lib_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                                     stack_info, log) -> bool:
-    """Fix #581: Dockerfile derlemesi eksik sistem kitapligiyla dustuyse gecici kopyayla bir kez yeniden derlenir."""
-    from backend.services import dockerfile_lib_retry
+    """Fix #581/#921: Dockerfile derlemesi eksik sistem kitapligi ya da kopyalanmamis depo dosyasiyla dustuyse gecici kopyayla
+    bir kez yeniden derlenir."""
+    from backend.services import dockerfile_lib_retry, dockerfile_missing_copy
     if svc_work_dir.resolve() != target_dir.resolve():
         return False
     svc = {"install_command": stack_info.install_command}
     run = active_runs[run_id]
     plan = await asyncio.to_thread(dockerfile_lib_retry.plan_retry, run, run.get("logs", []), svc, target_dir)
-    if plan is None:
-        return False
-    out, packages = plan
-    log(f"[RETRY] Dockerfile derlemesinde sistem kitaplığı eksik (Fix #581): {', '.join(packages)} geçici bir Dockerfile "
-        "kopyasında kurulup bir kez yeniden derleniyor (repo dosyasına yazılmaz).")
+    if plan is not None:
+        out, packages = plan
+        log(f"[RETRY] Dockerfile derlemesinde sistem kitaplığı eksik (Fix #581): {', '.join(packages)} geçici bir Dockerfile "
+            "kopyasında kurulup bir kez yeniden derleniyor (repo dosyasına yazılmaz).")
+    else:
+        plan = await asyncio.to_thread(dockerfile_missing_copy.plan_retry, run, run.get("logs", []), svc, target_dir)
+        if plan is None:
+            return False
+        out, folders = plan
+        log(f"[RETRY] Dockerfile derlemenin istediği depo dosyalarını kopyalamıyor (Fix #921): {', '.join(folders)} geçici bir "
+            "Dockerfile kopyasına eklenip bir kez yeniden derleniyor (repo dosyasına yazılmaz).")
     retry_req = request.model_copy(deep=True)
     retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
     retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({stack_info.framework})",
