@@ -1253,6 +1253,37 @@ async def _try_dockerfile_lib_retry(run_id: str, request: RunRequest, target_dir
     return True
 
 
+async def _try_readme_source_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
+                                   stack_info, log) -> bool:
+    """Fix #922: Dockerfile yolu deponun kendi hatasiyla dustuyse (derleme ya da `exec: X: not found`) README'nin kaynak
+    komut dizisi kapsayicida bir kez denenir; port yalniz 127.0.0.1'e baglanir, sure/bellek siniri ayni."""
+    from backend.services import readme_source_fallback as rule
+    if svc_work_dir.resolve() != target_dir.resolve():
+        return False
+    svc = {"install_command": stack_info.install_command, "run_command": stack_info.run_command, "port": request.port,
+           "framework": stack_info.framework}
+    run = active_runs[run_id]
+    notes: list[str] = []
+    plan = await asyncio.to_thread(rule.plan_retry, run, run.get("logs", []), svc, target_dir, None, notes)
+    for note in notes:
+        log(f"[FALLBACK] {note}")
+    if plan is None or run.get("status") == StatusEnum.STOPPED:
+        return False
+    out, heading = plan
+    if command_risk.gate([out["run_command"]], request.approved_risky):
+        run.pop(rule.RETRY_KEY, None)
+        return False
+    log(f"[FALLBACK] README kaynak yolu (#922): {heading}")
+    retry_req = request.model_copy(deep=True)
+    retry_req.local_path, retry_req.custom_run_command, retry_req.custom_install_command = str(target_dir), None, None
+    retry_req.services = [ServiceConfig(id="backend", role="backend", name=f"Service ({out['framework']})",
+                                        framework=out["framework"], working_dir=".", install_command=None,
+                                        run_command=out["run_command"], port=request.port)]
+    run["status"] = StatusEnum.CLONING
+    await _execute_pipeline(run_id, retry_req)
+    return True
+
+
 async def _try_ruby_ffi_retry(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path,
                              stack_info, log) -> bool:
     """Fix #255: `Could not open library 'libX.so'` (ruby ffi) imzasiyla dusen Ruby KONTEYNERINDE, tablodaki kutuphanenin
@@ -1513,6 +1544,7 @@ async def _retry_after_exit(run_id: str, request: RunRequest, target_dir: Path, 
         _try_node_heap_retry,  # Fix #857
         _try_dated_packages_retry,  # Fix #877
         _try_docker_pull_retry,  # Fix #409: imaj indirirken gecici ag hatasi
+        _try_readme_source_retry,  # Fix #922: Dockerfile yolu deponun hatasiyla dustu -> README kaynak yolu
     )
     for attempt in attempts:
         if await attempt(run_id, request, target_dir, svc_work_dir, stack_info, log):
@@ -1550,7 +1582,7 @@ async def _retry_while_alive(run_id: str, request: RunRequest, target_dir: Path,
 async def _retry_after_install_failure(run_id: str, request: RunRequest, target_dir: Path, svc_work_dir: Path, stack_info,
                                        log) -> bool:
     """Kurulum/derleme adimi dustu: ilk uyan yeniden deneme calisir -> True."""
-    for attempt in (_try_container_retry, _try_rust_build_retry, _try_dockerfile_lib_retry):
+    for attempt in (_try_container_retry, _try_rust_build_retry, _try_dockerfile_lib_retry, _try_readme_source_retry):
         if await attempt(run_id, request, target_dir, svc_work_dir, stack_info, log):
             return True
     return False
