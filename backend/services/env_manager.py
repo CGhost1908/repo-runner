@@ -1482,7 +1482,8 @@ class EnvManager:
             "sentence_transformers": ["sentence-transformers"],
             "faiss": ["faiss-cpu"],
             "fitz": ["PyMuPDF"],
-            "pydantic_settings": ["pydantic-settings"]
+            "pydantic_settings": ["pydantic-settings"],
+            "editdistance": ["editdistance"],  # Fix #906: elle dogrulanmis; shlokchorge/Fine-Tuning-QWEN2vl app.py:7
         }
         from backend.services import ui_framework_deps
         ui_packages = ui_framework_deps.required_packages(repo_dir)  # Fix #470
@@ -1490,6 +1491,11 @@ class EnvManager:
 
         detected_roots: set[str] = set(ui_packages)
         import ast
+        from backend.services import undeclared_same_name
+        try:
+            local_mods = undeclared_same_name.local_names(repo_dir)  # Fix #906: deponun kendi modulleri kurulmaz
+        except Exception:
+            local_mods = set()
 
         try:
             for py_file in iter_repo_files(repo_dir, (".py",), skip_dirs=REPO_SKIP_DIRS | {"env"}):
@@ -1503,11 +1509,11 @@ class EnvManager:
                     if isinstance(node, ast.Import):
                         for alias in node.names:
                             root_mod = alias.name.split(".")[0]
-                            if root_mod in COMMON_IMPORT_TO_PIP:
+                            if root_mod in COMMON_IMPORT_TO_PIP and root_mod not in local_mods:
                                 detected_roots.add(root_mod)
                     elif isinstance(node, ast.ImportFrom) and node.module:
                         root_mod = node.module.split(".")[0]
-                        if root_mod in COMMON_IMPORT_TO_PIP:
+                        if root_mod in COMMON_IMPORT_TO_PIP and root_mod not in local_mods:
                             detected_roots.add(root_mod)
         except Exception:
             return
@@ -1524,6 +1530,8 @@ class EnvManager:
                 for pkg in COMMON_IMPORT_TO_PIP[mod_name]:
                     if pkg not in missing_pip_pkgs:
                         missing_pip_pkgs.append(pkg)
+                        if log_cb:  # Fix #906: kullaniciya her eklenen paket icin bildirim
+                            log_cb(f"[DEPS] depo bu paketi bildirmemiş, eklendi: {pkg} (içe aktarım: {mod_name}) (#906)")
 
         if missing_pip_pkgs:
             if log_cb:
@@ -1531,35 +1539,27 @@ class EnvManager:
             heal_cmd = [str(python_bin), "-m", "pip", "install", "--progress-bar", "off"] + missing_pip_pkgs
             self._run_pip_cmd(heal_cmd, repo_dir, log_cb, run_id=run_id)
 
-        self._install_same_name_imports(repo_dir, python_bin, set(COMMON_IMPORT_TO_PIP), log_cb, run_id)  # Fix #905
+        self._suggest_undeclared_imports(repo_dir, python_bin, set(COMMON_IMPORT_TO_PIP), log_cb)  # Fix #906
 
-    def _install_same_name_imports(
+    def _suggest_undeclared_imports(
         self,
         repo_dir: Path,
         python_bin: Path,
         mapped: set[str],
-        log_cb: Optional[Callable[[str], None]],
-        run_id: str
+        log_cb: Optional[Callable[[str], None]]
     ) -> None:
-        """Fix #905: eslemede olmayan, bildirilmemis dogrudan ice aktarim ayni adli dagitim olarak tek ek pip cagrisiyla kurulur."""
+        """Fix #906: tabloda olmayan bildirilmemis ust duzey ice aktarimlar ASLA kurulmaz (typosquat / bagimlilik karisikligi
+        riski); yalniz kullaniciya oneri satiri yazilir. Hicbir pip cagrisi yapilmaz."""
+        if not log_cb:
+            return
         from backend.services import undeclared_same_name
         try:
             names, skipped = undeclared_same_name.candidates(repo_dir, mapped)
         except Exception:
             return
-        missing = [n for n in names if subprocess.run(
-            [str(python_bin), "-c", f"import {n}"], capture_output=True, text=True, check=False).returncode != 0]
-        if skipped and log_cb:
-            log_cb(f"[DEPS] bildirilmemiş içe aktarım sayısı en çok {undeclared_same_name.MAX_NAMES} ile sınırlı; atlanan: {', '.join(skipped)} (#905)")
-        if not missing:
-            return
-        for n in missing:
-            if log_cb:
-                log_cb(f"[DEPS] bildirilmemiş içe aktarım: {n} -> pip {n} (#905)")
-        rc = self._run_pip_cmd([str(python_bin), "-m", "pip", "install", "--progress-bar", "off", *missing],
-                               repo_dir, log_cb, run_id=run_id)
-        if rc != 0 and log_cb:
-            log_cb(f"[ERROR] bildirilmemiş içe aktarımlar kurulamadı ({', '.join(missing)}, kod {rc}); koşu sürüyor (#905)")
+        for n in names + skipped:
+            if subprocess.run([str(python_bin), "-c", f"import {n}"], capture_output=True, text=True, check=False).returncode != 0:
+                log_cb(f"[DEPS] öneri: '{n}' içe aktarılıyor ama depo bildirmemiş ve güvenli eşleme tablosunda yok; kurulmadı, gerekirse elle ekleyin (#906)")
 
     def _ensure_dotnet_global_json_rollforward(
         self,

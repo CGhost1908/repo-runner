@@ -1,4 +1,4 @@
-"""Fix #905: sabit eslemede olmayan, bildirilmemis dogrudan ice aktarimlar icin ayni adli dagitim adaylari.
+"""Fix #905/#906: sabit eslemede olmayan, bildirilmemis dogrudan ice aktarimlar (YALNIZ ONERI; asla kurulmaz).
 
 shlokchorge/Fine-Tuning-QWEN2vl: app.py:7 `import editdistance`, requirements'ta yok -> ModuleNotFoundError.
 Yalniz deponun kendi kaynaginda yazan adlar alinir; kok *.py dosyalari ve onlarin dogrudan ice aktardigi depo
@@ -80,7 +80,7 @@ def _declared(repo_dir: Path) -> set[str]:
     return names
 
 
-def _local_names(repo_dir: Path) -> set[str]:
+def local_names(repo_dir: Path) -> set[str]:
     local: set[str] = set()
     try:
         for p in repo_dir.rglob("*.py"):
@@ -112,7 +112,7 @@ def candidates(repo_dir: Path, mapped: set[str]) -> tuple[list[str], list[str]]:
                 sub = _parse(cand) if cand.is_file() else None
                 if sub is not None:
                     found |= _toplevel_imports(sub)
-    local = _local_names(repo_dir)
+    local = local_names(repo_dir)
     declared = _declared(repo_dir)
     stdlib = set(sys.stdlib_module_names)
     ok = sorted(

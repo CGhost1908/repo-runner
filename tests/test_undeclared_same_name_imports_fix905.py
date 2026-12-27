@@ -1,4 +1,4 @@
-"""Fix #905: sabit eslemede olmayan, bildirilmemis dogrudan ust duzey ice aktarim ayni adli dagitim olarak kurulur.
+"""Fix #905/#906: bildirilmemis ice aktarim YALNIZ elle dogrulanmis tablodan, tek ek turda kurulur; tablo disi ad asla pip'e verilmez.
 
 shlokchorge/Fine-Tuning-QWEN2vl: app.py:7 `import editdistance`, requirements'ta yok -> ModuleNotFoundError.
 Agsiz: pip ve `import X` denetimi sahte.
@@ -37,18 +37,33 @@ def _run(tmp_path, monkeypatch, files, installed=()):
     return cmds, logs
 
 
-def test_qwen2vl_pattern_installs_same_name(tmp_path, monkeypatch):
-    cmds, logs = _run(tmp_path, monkeypatch, {"app.py": "import editdistance\n", "requirements.txt": "torch\n"})
-    assert len(cmds) == 1 and cmds[0][-1] == "editdistance"
-    assert "[DEPS] bildirilmemiş içe aktarım: editdistance -> pip editdistance (#905)" in logs
+MSG = "depo bu paketi bildirmemiş, eklendi"
 
 
-def test_direct_local_import_one_hop(tmp_path, monkeypatch):
-    cmds, _ = _run(tmp_path, monkeypatch, {"app.py": "from helper import f\n", "helper.py": "import rapidfuzz\n"})
-    assert cmds[0][-1] == "rapidfuzz"
+def test_table_names_installed_in_one_round_with_log(tmp_path, monkeypatch):
+    cmds, logs = _run(tmp_path, monkeypatch, {"app.py": "import editdistance\nimport cv2\nfrom PIL import Image\n", "requirements.txt": "torch\n"})
+    assert len(cmds) == 1
+    assert {"editdistance", "opencv-python-headless", "Pillow"} <= set(cmds[0])
+    for pkg in ("editdistance", "opencv-python-headless", "Pillow"):
+        assert any(MSG in l and pkg in l for l in logs)
 
 
-def test_stdlib_local_optional_declared_not_installed(tmp_path, monkeypatch):
+def test_unknown_and_typosquat_names_never_given_to_pip(tmp_path, monkeypatch):
+    src = "import rapidfuzz\nimport reqeusts\nimport zzz_random_pkg\n"
+    cmds, logs = _run(tmp_path, monkeypatch, {"app.py": src, "helper.py": "import numpyy\n"})
+    flat = [a for c in cmds for a in c]
+    assert cmds == [] and not any(n in flat for n in ("rapidfuzz", "reqeusts", "zzz_random_pkg", "numpyy"))
+    assert not [l for l in logs if MSG in l]
+    sug = [l for l in logs if "öneri" in l]
+    assert any("reqeusts" in l for l in sug) and any("zzz_random_pkg" in l for l in sug)
+
+
+def test_unknown_next_to_table_name_only_table_installed(tmp_path, monkeypatch):
+    cmds, _ = _run(tmp_path, monkeypatch, {"app.py": "import editdistance\nimport evilpkg\n"})
+    assert len(cmds) == 1 and cmds[0][-1] == "editdistance" and "evilpkg" not in cmds[0]
+
+
+def test_skipped_cases(tmp_path, monkeypatch):
     files = {
         "app.py": "import os, json\nimport utils\nimport pkg\ntry:\n    import optionalx\nexcept ImportError:\n    optionalx = None\n"
                   "def f():\n    import lazyx\nimport declaredx\n",
@@ -57,12 +72,12 @@ def test_stdlib_local_optional_declared_not_installed(tmp_path, monkeypatch):
         "requirements.txt": "declaredx==1.0\n",
     }
     cmds, logs = _run(tmp_path, monkeypatch, files)
-    assert cmds == [] and not [l for l in logs if "#905" in l]
+    assert cmds == [] and not [l for l in logs if "öneri" in l or MSG in l]
 
 
-def test_declared_dash_underscore_normalised(tmp_path, monkeypatch):
-    cmds, _ = _run(tmp_path, monkeypatch, {"app.py": "import my_pkg\n", "requirements.txt": "My-Pkg>=1\n"})
-    assert cmds == []
+def test_table_name_that_is_local_module_skipped(tmp_path, monkeypatch):
+    cmds, logs = _run(tmp_path, monkeypatch, {"app.py": "import editdistance\n", "editdistance.py": "x = 1\n"})
+    assert cmds == [] and not [l for l in logs if MSG in l]
 
 
 def test_already_importable_not_installed(tmp_path, monkeypatch):
@@ -71,22 +86,8 @@ def test_already_importable_not_installed(tmp_path, monkeypatch):
 
 
 def test_known_mapping_keeps_behaviour(tmp_path, monkeypatch):
-    cmds, logs = _run(tmp_path, monkeypatch, {"app.py": "import cv2\nimport sklearn\n"})
-    assert len(cmds) == 1 and "opencv-python-headless" in cmds[0]
-    assert "sklearn" not in cmds[0] and not [l for l in logs if "#905" in l]
-
-
-def test_no_signal_no_extra_command(tmp_path, monkeypatch):
-    cmds, _ = _run(tmp_path, monkeypatch, {"app.py": "import yaml\nimport os\n"})
-    assert len(cmds) == 1 and cmds[0][-1] == "PyYAML"
-
-
-def test_cap_of_five_logged(tmp_path, monkeypatch):
-    src = "".join(f"import mod{c}\n" for c in "abcdefg")
-    cmds, logs = _run(tmp_path, monkeypatch, {"app.py": src})
-    assert cmds[0][-5:] == [f"mod{c}" for c in "abcde"] and len(cmds) == 1
-    assert sum("(#905)" in l and "->" in l for l in logs) == 5
-    assert any("en çok 5" in l and "modf" in l and "modg" in l for l in logs)
+    cmds, _ = _run(tmp_path, monkeypatch, {"app.py": "import yaml\nimport sklearn\n"})
+    assert len(cmds) == 1 and cmds[0][-1] == "PyYAML" and "sklearn" not in cmds[0]
 
 
 def test_invalid_name_rejected():

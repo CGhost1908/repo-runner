@@ -38,5 +38,4 @@ def test_install_step_installs_only_when_missing(tmp_path, monkeypatch, present)
     monkeypatch.setattr(em.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0 if present else 1))
     monkeypatch.setattr(mgr, "_run_pip_cmd", lambda cmd, *a, **k: cmds.append(cmd) or 0)
     mgr._install_undeclared_imports(tmp_path, Path("python"))
-    # Fix #905: bildirilmemis modul duzeyi `import torch` da ayni adli dagitim olarak ek tek cagriyla kurulur
-    assert [c[-1] for c in cmds] == ([] if present else ["gradio>=5.0,<6", "torch"])
+    assert [c[-1] for c in cmds] == ([] if present else ["gradio>=5.0,<6"])
