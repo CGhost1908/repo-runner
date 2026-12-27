@@ -813,6 +813,10 @@ class StackDetector(NodeInspectMixin, EnvScanMixin, AiScanMixin, LanguageAnalyze
                     run_cmd = web["run_command"]
                     svc = {**svc, "run_command": run_cmd}
                     services, notes = [go_svc, svc], notes + [go_svc["note"]]
+                if app_pkg:  # Fix #936: izlenen monorepo uygulamasi da #411/#916 kardes arka uc kuralindan gecer (#917 on adimlari arka uc servisiyle gelir)
+                    from backend.services.sibling_backend import sibling_backend_service
+                    if be_sub := sibling_backend_service(repo_dir, svc):
+                        services, notes = [be_sub, *services], notes + [be_sub["note"]]
                 return StackInfo(
                     framework="node",
                     is_standard=True,

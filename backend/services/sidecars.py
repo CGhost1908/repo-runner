@@ -129,6 +129,17 @@ def official_image(svc: dict, image_base: str) -> str:
     return image
 
 
+def local_build_only(svc: dict, image_base: str) -> bool:
+    """Fix #936: `build:` + a registry-less, non-official image name (`<app>-minio:dev`) that Fix #234/#490/#904a could not map to an
+    infra image (the Dockerfile stage that makes it is an app/tool stage such as distroless). It exists only after a local
+    `docker build`, so `docker run` can only fail with `pull access denied` (opennavo/OpenNavo minio). Building an arbitrary repo
+    stage inside the sidecar step is not safe (minutes of compiling, repo-defined RUN steps), so such a service is skipped, loudly.
+    An exact official name (`image: redis` + `build:`) or a registry path is still pulled as before."""
+    image = svc.get("image")
+    return ("build" in svc and isinstance(image, str) and "/" not in image and image_base not in INFRA_KEYWORDS
+            and bool(re.match(r"[a-z0-9][a-z0-9_.-]*(?::[\w.-]+)?$", image.lower())))
+
+
 # Fix #235: compose environment values such as `${POSTGRES_USER}` or `${DB_PASSWORD:-secret}` used to be dropped, so the
 # database started with the image's default (trust) auth and the app, which reads the same names from the repo's
 # .env(.example), failed with `role "aredl" does not exist` / `Access denied`. They are now resolved the way compose
@@ -579,6 +590,8 @@ def infra_services(repo_dir: Path) -> list[dict]:
         if entry["image"] == svc["image"] and (build := compose_details.build_plan(  # Fix #490; #234 already swapped the rest
                 repo_dir, _compose_dir(repo_dir), svc, lambda img: _is_infra_image(_image_base(img)))):
             entry["build"] = build
+        elif entry["image"] == svc["image"] and local_build_only(svc, image_base):  # Fix #936
+            entry["local_build_only"] = True
         if len(names) > 1:
             entry["aliases"] = names[1:]
         if files:
@@ -1343,6 +1356,11 @@ def _start_services(pod: str, started: list[tuple[dict, str]], log: Optional[Cal
     """Start the given (service, container name) pairs inside the pod and wait until their ports answer."""
     running = []
     for svc, name in started:
+        if svc.get("local_build_only"):  # Fix #936: no registry image exists; never `docker run` (pull) it
+            if log:
+                log(f"[SIDECAR] {svc['name']} ({svc['image']}): imaj yalnız depodaki `build:` ile yerelde üretiliyor ve kayıtta yok; "
+                    "güvenli olmayan/uzun derleme yapılmadı, servis atlandı (Fix #936).")
+            continue
         env_args = [a for e in svc["env"] for a in ("-e", e)]
         entry = ["--entrypoint", svc["entrypoint"]] if svc.get("entrypoint") else []
         image = _built_image(name, svc["build"], log) if svc.get("build") else svc["image"]
