@@ -777,7 +777,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#919", "b8cd11f", ["serveroshq/panel"]),    # her kosunun gunlugu kendi log_path'inde (ayni repo+commit tekrarinda ezilmez); yalniz kanit korunumu, davranis ayni
     # Madde 10eb: yonetici commit'leri #920/#921/#923/#925 (git log ile dogrulandi; repolar commit govdelerinden)
     ("#920", "548b1fd", ["Crossmint/crossmint-sdk"]),    # npm aynasi 401'inde kilitli surumler korunur
-    ("#921", "ce2c28b", ["ChurtLabs/FlintTrade"]),    # Dockerfile COPY nedeni; kanit yetersiz notu
+    ("#921", "899a52e", ["ChurtLabs/FlintTrade"]),    # kopyalanmamis depo dosyasi gecici Dockerfile kopyasina eklenir (gercek kod commit; ce2c28b belge commit idi)
     ("#923", "d875a8e", ["Crossmint/crossmint-sdk"]),    # donan pnpm indirmesi kesilip yinelenir, stop agaci kapatir
     ("#925", "a67aa52", ["ChurtLabs/FlintTrade"]),    # README kaynak yolunda Rust isteyen depoya rustup kurulur
     ("#922", "c9500ce", ["ChurtLabs/FlintTrade"]),    # Dockerfile yolu deponun hatasiyla dusunce README kaynak yolu (tek deneme, 127.0.0.1); tetiklenen baska repo yok: shopasource make, vivliostyle/netpulse baslik ya da dizi yok
