@@ -118,6 +118,12 @@ START_PATTERNS: list[tuple[str, re.Pattern[str]]] = [(c, re.compile(p, re.IGNORE
     ("needs_docker_socket", r"Socket not found: /var/run/docker\.sock"),
     # Fix #323: cok servisli kosuda arka uc cikti/dinlemedi, yalniz on yuz yanit verdi (urunun kendi satiri)
     ("backend_exited", r"Backend service exited or never listened"),
+    # Fix #924a: `exec: <ad>: not found` (ya da `<ad>: not found`) + cikis kodu 127. PATTERNS'taki `command not found` bu
+    # bicimi tutmaz. Etiket module_not_found (ust sinif arac_siniri): imajda/ortamda kurulu olmayan sey cogunlukla
+    # bir paket bagimliligidir (gunicorn gibi), ana makine arac zinciri degildir; missing_toolchain (ortam) olsaydi
+    # sinif kumeden cikip orani gevsetirdi. Iki imza birlikte aranir; yalniz biri yetmez. En sonda: onceki kurallar degismez.
+    ("module_not_found", r"(?:exec: |\b)[\w.+-]+: not found\b[\s\S]*(?:exit code:?|exit status|exited with code) ?127\b"
+                         r"|(?:exit code:?|exit status|exited with code) ?127\b[\s\S]*(?:exec: |\b)[\w.+-]+: not found\b"),
 ]]
 START_SUBCLASSES = frozenset(c for c, _ in START_PATTERNS) | {"start_unknown"}
 
@@ -172,8 +178,59 @@ def _listens_elsewhere_matches(pattern: re.Pattern[str], tail: str, all_lines: l
     return False
 
 
-def classify_log(lines: list[str], stage: Optional[str]) -> str:
-    """Gunluk satirlarindan sinif. Son satirlar once taranir: en son hata kok nedene en yakindir."""
+# Fix #924b: `Error: X not set`, `X is not set`, `missing required env(ironment) [variable] X` imzalari. Yalniz degisken
+# deponun .env.example dosyasinda degerle verilmemisse (ya da hic yoksa) insan girdisidir; degerli ise yerelde uretilir.
+# .env.example bilgisi gunlukte yoktur: `env_example` verilmezse (None) sinif DEGISMEZ, yalniz suggest_unset_env onerir.
+UNSET_ENV_SIGNATURE = re.compile(
+    r"Error:\s*(?-i:([A-Z][A-Z0-9_]{2,}))\s+not set\b|(?-i:\b([A-Z][A-Z0-9_]{2,}))\s+is not set\b"
+    r"|(?i:missing required env(?:ironment)?(?: variables?)?):?\s*[`'\"]?(?-i:([A-Z][A-Z0-9_]{2,}))")
+
+
+def unset_env_vars(lines: list[str]) -> list[str]:
+    """Gunlukteki 'ayarli degil' imzalarindan degisken adlari (sirali, tekrarsiz). Ad cikarilamayan imza adi eksik birakir."""
+    found: list[str] = []
+    for m in UNSET_ENV_SIGNATURE.finditer("\n".join(lines[-250:])):
+        name = next(g for g in m.groups() if g)
+        if name not in found:
+            found.append(name)
+    return found
+
+
+def env_example_has_value(env_example: str, name: str) -> bool:
+    """`NAME=deger` satiri (yorum degil) bos olmayan bir deger tasiyor mu."""
+    for ln in env_example.splitlines():
+        m = re.match(r"\s*(?:export\s+)?" + re.escape(name) + r"\s*=\s*(.*)$", ln)
+        if m:
+            value = re.sub(r"\s+#.*$", "", m.group(1)).strip().strip("'\"").strip()
+            return bool(value)
+    return False
+
+
+def read_env_example(workspace: Optional[str]) -> Optional[str]:
+    """Klonun .env.example metni; klon okunamiyorsa None, klon var ama dosya yoksa '' (degisken hic verilmemis)."""
+    if not workspace or not Path(workspace).is_dir():
+        return None
+    f = Path(workspace) / ".env.example"
+    try:
+        return f.read_text(encoding="utf-8", errors="replace") if f.is_file() else ""
+    except OSError:
+        return None
+
+
+def suggest_unset_env(lines: list[str], stage: Optional[str], env_example: Optional[str] = None) -> Optional[str]:
+    """Fix #924b: 'missing_env_or_secret' ONERISI (sinifi degistirmez). Imza yoksa ya da bir degisken .env.example'da
+    degerliyse None. env_example None ise imza yine de onerilir (kosul dogrulanamadi: kayit/klon okunamadi)."""
+    names = unset_env_vars(lines)
+    if not names:
+        return None
+    if env_example is not None and any(env_example_has_value(env_example, n) for n in names):
+        return None
+    return "missing_env_or_secret"
+
+
+def classify_log(lines: list[str], stage: Optional[str], env_example: Optional[str] = None) -> str:
+    """Gunluk satirlarindan sinif. Son satirlar once taranir: en son hata kok nedene en yakindir.
+    `env_example` (Fix #924b) verilirse 5xx/start gunlugundeki 'ayarli degil' imzasi sinifi missing_env_or_secret yapar."""
     text = "\n".join(lines[-250:])
     # Fix #347: `npm warn ERESOLVE overriding peer dependency` (+ its `Conflicting peer dependency` detail lines) is a
     # non-fatal warning; the install went on ("added 1020 packages", Cerea 97924d1.log:11-28). Only error lines count.
@@ -186,11 +243,15 @@ def classify_log(lines: list[str], stage: Optional[str]) -> str:
                 return name
             continue
         if pattern.search(fatal_text if name == "npm_peer_conflict" else text):
+            if name == "server_error_5xx" and env_example is not None and suggest_unset_env(lines, stage, env_example):
+                return "missing_env_or_secret"
             return name
     if stage == "start":
         for name, pattern in START_PATTERNS:
             if pattern.search(text):
                 return name
+        if env_example is not None and suggest_unset_env(lines, stage, env_example):
+            return "missing_env_or_secret"
     return GENERIC_BY_STAGE.get(stage or "", "unclassified")
 
 
