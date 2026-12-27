@@ -2972,6 +2972,8 @@ def _needs_linux(repo_dir: Path, plan: dict) -> bool:
         return False
     if _needs_system_libpq(text):  # Fix #527
         return True
+    if _rust_needs_libclang(repo_dir) and not _host_has_libclang():  # Fix #933
+        return True
     if 'name = "openssl-src"' not in text and _aws_lc_sys_builds_locally(text):  # Fix #335
         return False
     return any(f'name = "{c}"' in text for c in WINDOWS_TOOL_CRATES)
@@ -3066,6 +3068,30 @@ LIBCLANG_CRATES = ("bindgen", "clang-sys")
 RUST_LIBCLANG_PRELUDE = ("(apt-get update && apt-get install -y --no-install-recommends libclang-dev"
                          " || echo 'UYARI: libclang-dev kurulamadi, derlemeye devam ediliyor')")
 RUST_LIBCLANG_NOTE = "Fix #192: bindgen/clang-sys bağımlılığı; konteynerde libclang-dev kurulur"
+
+
+def _host_has_libclang() -> bool:
+    """Fix #933: ana makinede bindgen'in bulabilecegi libclang.dll/clang.dll var mi (LIBCLANG_PATH, PATH, standart LLVM konumu)."""
+    names = ("libclang.dll", "clang.dll")
+    dirs = []
+    env_path = (os.environ.get("LIBCLANG_PATH") or "").strip().strip('"')
+    if env_path:
+        p = Path(env_path)
+        if p.is_file() and p.name.lower() in names:
+            return True
+        dirs.append(p)
+    dirs += [Path(d) for d in (os.environ.get("PATH") or "").split(getattr(os, "pathsep", ";")) if d]
+    for var in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = os.environ.get(var)
+        if base:
+            dirs.append(Path(base) / "LLVM" / "bin")
+    for d in dirs:
+        try:
+            if any((d / n).is_file() for n in names):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def _rust_needs_libclang(repo_dir: Path) -> bool:
