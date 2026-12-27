@@ -3468,6 +3468,8 @@ def analyze_polyglot(repo_dir: Path, port: int, found_markers: list, env_vars: l
         from backend.services import build_volumes
         outputs = {"rust": build_volumes.cargo_target, "java_maven": build_volumes.maven, "java_gradle": build_volumes.gradle}
         cache = outputs[plan["framework"]](repo_dir) if plan["framework"] in outputs else ()  # Fix #762, #763
+        if plan["framework"] in ("ruby_rails", "ruby_rack"):
+            cache = build_volumes.ruby_gems(repo_dir, plan["image"])  # Fix #912
         run = _containerize(repo_dir, port, plan["image"], docker_install, docker_run, extra_env,
                             app_port=plan.get("health_port"), pre=docker_pre,
                             volumes=(*(plan.get("volumes") or ()), *cache),  # Fix #150

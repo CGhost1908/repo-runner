@@ -42,6 +42,14 @@ def cargo_target(repo_dir: Path) -> tuple:
     return (named(repo_dir, "target"),)
 
 
+def ruby_gems(repo_dir: Path, image: str) -> tuple:
+    """Fix #912 (manyfold3d/manyfold fa14d29): eksik kutuphane yuzunden yinelenen kapsayici 337 gem'i her seferinde (3 kez)
+    bastan kuruyordu. Resmi ruby imaji GEM_HOME'u surumsuz /usr/local/bundle'a koyar; imaj adda durur ki yerel uzantilar karismasin."""
+    if not image.startswith("ruby:"):
+        return ()
+    return (f"{named(repo_dir, f'gems {image}').split(':', 1)[0]}:/usr/local/bundle",)
+
+
 def without_app_volumes(cmd: list[str]) -> list[str]:
     """/app icine baglanan birimler olmadan ayni komut: konteynerde `git clone ... /app` bos klasor ister (Fix #530/#539)."""
     out, skip = [], False
@@ -77,7 +85,7 @@ def discard(keep: Collection[str]) -> None:
 
 
 # --- Fix #763/#764 ---------------------------------------------------------------------------------------------------------
-# Go (/go/pkg, /root/.cache), pip (site-packages), Bundler (/usr/local/bundle), Maven (/root/.m2) ve NuGet zaten kapsayicinin
+# Go (/go/pkg, /root/.cache), pip (site-packages), Maven (/root/.m2) ve NuGet zaten kapsayicinin
 # kendi diskine yazar; Composer vendor'i #150'de. Baglama noktasinda kalanlar asagida.
 MAX_VOLUMES = 40
 _NODE_TOOL = re.compile(r"\b(?:npm|pnpm|yarn|bun)\b")
