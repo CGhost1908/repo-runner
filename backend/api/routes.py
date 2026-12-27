@@ -27,7 +27,7 @@ from backend.services.url_guard import is_allowed_browser_url, normalize_browser
 from backend.services.recipes import RecipeStore, RecipeStoreError
 from backend.config import get_settings
 from backend.services.ai_planner import AIPlanner
-from backend.services import sidecars
+from backend.services import sidecars, own_address_port
 from backend.services.repo_manager import RepoManager
 from backend.services.detector import StackDetector
 from backend.services.env_manager import EnvManager
@@ -318,7 +318,7 @@ async def detect_project_stack(req: DetectRequest):
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    stack_info = detector.analyze(target_dir, port=req.port)
+    stack_info = detector.analyze(target_dir, port=_own_address_port(target_dir, req.port, run_id))
     meta = ProjectMetaManager.get_meta(target_dir)
     raw_services = getattr(stack_info, "services", []) or []
     raw_env_vars = getattr(stack_info, "env_vars", []) or []
@@ -2025,6 +2025,13 @@ async def _run_desktop_pipeline(
     return True
 
 
+def _own_address_port(target_dir: Path, port: int, run_id: str, log: Optional[Callable[[str], None]] = None) -> int:
+    """Fix #901: depo kendi adresini sabit bir yerel porta kuruyorsa (development.rb) o port bossa ana makine portu o olur."""
+    others = {r.get("port") for rid, r in active_runs.items()
+              if rid != run_id and r.get("status") not in (StatusEnum.STOPPED, StatusEnum.FAILED)}
+    return own_address_port.choose(target_dir, port, lambda p: process_runner.inspect_port(p)["in_use"], others, log)
+
+
 async def _execute_pipeline(run_id: str, request: RunRequest):
     """
     ANA ÇALIŞTIRMA BORU HATTI (4 Basit Adım):
@@ -2056,6 +2063,8 @@ async def _execute_pipeline(run_id: str, request: RunRequest):
         # 2. ADIM: TEKNOLOJİYİ TESPİT ET
         # ==========================================
         log("--> Step 2: Analyzing technology stack...")
+        request.port = await asyncio.to_thread(_own_address_port, target_dir, request.port, run_id, log)  # Fix #901
+        active_runs[run_id]["port"] = request.port
         stack_info = detector.analyze(target_dir, port=request.port)
         active_runs[run_id]["framework"] = stack_info.framework
         log(f"Detected framework: {stack_info.framework} (Standard Mode: {stack_info.is_standard})")
