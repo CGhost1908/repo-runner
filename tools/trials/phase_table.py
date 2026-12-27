@@ -776,6 +776,7 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#918", "4f163ab", ["letsrevel/revel-backend", "manyfold3d/manyfold", "geoserver/geoserver-cloud"]),    # [PHASE] asama isaretleri; yalniz olcum, davranis ayni
     ("#919", "b8cd11f", ["serveroshq/panel"]),    # her kosunun gunlugu kendi log_path'inde (ayni repo+commit tekrarinda ezilmez); yalniz kanit korunumu, davranis ayni
     ("#922", "c9500ce", ["ChurtLabs/FlintTrade"]),    # Dockerfile yolu deponun hatasiyla dusunce README kaynak yolu (tek deneme, 127.0.0.1); tetiklenen baska repo yok: shopasource make, vivliostyle/netpulse baslik ya da dizi yok
+    ("#924", "fe1dda8", ["ChurtLabs/FlintTrade", "paoloviviani/Cerea"]),    # classify: exec-not-found+127 -> module_not_found; .env.example'da degersiz "X not set" -> missing_env_or_secret; yalniz etiket, davranis ayni
 ]
 
 
