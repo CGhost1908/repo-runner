@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -242,6 +243,26 @@ def failing_redirects(st: dict, roots: dict[str, Optional[int]]) -> dict[int, in
     pages = {k.split("/", 1)[0] for k, code in roots.items() if "/" in k and code is not None and code < 500}
     return {int(p): code for p, code in roots.items()
             if "/" not in p and p not in backends | pages and code is not None and 300 <= code < 400}
+
+
+_SKIPPED_REDIRECT = re.compile(r"^\[HEALTH\] redirect \d+ -> (\S+) -> hedef dış/yayımlanmamış port, sorulmadı$")
+
+
+def redirect_external(proof: list[str]) -> Optional[str]:
+    """Fix #902: #893 satirlari arasinda hedefi dis host ya da yayimlanmamis port olanlarin `host:port` listesi (virgullu),
+    yoksa None. Yalniz kanit: basari olcutu degismez; kapanista supheli basariyi ayirmak icindir."""
+    found: list[str] = []
+    for line in proof:
+        if not (m := _SKIPPED_REDIRECT.match(line)):
+            continue
+        try:
+            u = urlsplit(m[1])
+            port = u.port or {"http": 80, "https": 443}.get(u.scheme)
+        except ValueError:
+            continue
+        if u.hostname and port and f"{u.hostname}:{port}" not in found:
+            found.append(f"{u.hostname}:{port}")
+    return ",".join(found) or None
 
 
 _FAILED_SERVICE = re.compile(r"\[ERROR\] (.+?) failed to respond on port :(\d+)")
@@ -789,6 +810,8 @@ class Trial:
                     broken.append(root_verdict.error_line(p, code))
                 if line:
                     proof.append(line)
+            if external := redirect_external(proof):  # Fix #902: yalniz kanit alani; karar (`broken`) degismez
+                rec["redirect_external"] = external
             # Fix #894: kok 404 ise uygulamanin kaynakta bildirdigi rota da sorulur; yalniz kanit, karar (`broken`) degismez
             alt, alt_lines = alt_route_evidence(rec.get("path"), rec["root_status"], published_ports(st, self.port))
             if alt:

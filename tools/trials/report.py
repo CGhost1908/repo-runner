@@ -166,6 +166,13 @@ def split_rows(last: dict[str, dict], human: set, closed: list[str]) -> list[lis
     ]
 
 
+def redirect_external_rows(last: dict[str, dict]) -> list[list]:
+    """Fix #902: kok 3xx'i dis/yayimlanmamis hedefe giden basarilar (`redirect_external`); yalniz ayri sayim satiri,
+    oranlara katilmaz. Alan eski kayitlarda yok; hic kayit yoksa satir da yok."""
+    n = sum(1 for r in last.values() if r.get("verdict") == "success" and r.get("redirect_external"))
+    return [["Başarı, kökü dış/yayımlanmamış hedefe yönleniyor (şüpheli; oranlara dahil, Fix #902)", n]] if n else []
+
+
 def render(recs: list[dict], closed: Optional[list[str]] = None) -> str:
     if closed is None:
         closed = closed_sources(recs, recs)
@@ -205,6 +212,7 @@ def render(recs: list[dict], closed: Optional[list[str]] = None) -> str:
             ["Başarı oranı (ilk deneme)", f"{pct(init_ok, init_tried)} ({init_ok}/{init_tried})"],
             ["Medyan çalıştırma süresi (sn)", run_times[len(run_times) // 2] if run_times else "-"],
             *split_rows(last, human, closed),
+            *redirect_external_rows(last),
         ]),
         "## Ekosisteme göre (son durum)",
         table(["Ekosistem", "Repo", "Kapsam dışı", "Belirsiz", "Çalıştırıldı", "Başarılı", "Oran"],
