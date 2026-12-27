@@ -731,6 +731,10 @@ RULES: list[tuple[str, str, list[str]]] = [
     ("#882", "76138dd", ["iqasport/referee_hub"]),    # node_modules yoksa kuran derlemeye bos birim baglanmaz; kesilen birim adina ozet eklenir (bin/obj cakismasi)
     ("#883", "6e808fa", ["go-eagle/eagle"]),    # MySQL baslangic betigi imajin actigi hesaplarla catismaz (IF NOT EXISTS, ortamin parolasi)
     ("#884", "715b5ee", ["nuxt-content/docus"]),    # --extends ile baglanan Nuxt katmaninin tsconfig'i once uretilir (#309 kurali katmanlara genisletildi)
+    # Madde 10cx: yonetici Fix'leri #890-#892 (d74b9b4 govdesi)
+    ("#890", "d74b9b4", ["code4romania/redirectioneaza"]),    # APEX_DOMAIN=localhost:8080 kosunun portuna cevrilir; olcum kullaniciya verilen localhost adresini de dener
+    ("#891", "d74b9b4", ["ItsPatrq/minimal-categorized"]),    # _config.yml baseurl yerelde uygulanmaz (--baseurl=), site kokte acilir
+    ("#892", "d74b9b4", ["damienbod/AngularWebpackVisualStudio"]),    # arayuz derlemesi node-sass surumunun destekledigi Node ile kosar
 ]
 
 
