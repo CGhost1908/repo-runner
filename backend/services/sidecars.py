@@ -280,7 +280,10 @@ def is_test_only_profile(svc: dict) -> bool:
 # the root scan found nothing, so the database the app's .env.example points at was never started. Rule (only when the
 # root has NO compose file): exactly ONE file whose name contains "dev" in a conventional deploy directory, and it defines
 # a postgres/mysql/redis service -> it is read like a root compose file. Several candidates -> behaviour stays unchanged.
-DEV_COMPOSE_DIRS = ("deploy", "docker", "deployment")
+# Fix #904a: `ops/` is just as conventional (opennavo/OpenNavo `ops/docker-compose.dev.yml`: postgres, redis, minio, all `build:`
+# from a repo folder); without it the dev infrastructure was never seen and the app got no database. `deploy/dev` is NOT added:
+# shipkeep's `deploy/dev/compose.yml` is opened by its own script (#660, tests/test_script_compose_fix660.py fails with it).
+DEV_COMPOSE_DIRS = ("deploy", "docker", "deployment", "ops")
 _DEV_DB_KEYWORDS = ("postgres", "mysql", "mariadb", "redis")
 
 
@@ -314,24 +317,48 @@ _VARIANT_COMPOSE = re.compile(r"^(?:docker-)?compose[.-]([\w-]+)\.ya?ml$")
 # sqlite) baska bir sey soyluyor, o dosyadaki mysql'e yonlendirmek `could not find driver (Connection: mysql, Host: mysql)` verdi.
 _VARIANT_SKIP = re.compile(r"(?:^|[-_.])(?:test|tests|ci|e2e|integration|prod|production|staging|override)(?:[-_.]|$)")
 _FROM_LINE = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)", re.IGNORECASE | re.MULTILINE)
+_FROM_STAGE = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", re.IGNORECASE | re.MULTILINE)
+
+
+def _compose_root(base: Path) -> Path:
+    """Fix #904a: the repo folder a nested compose file belongs to (`<root>/ops`, `<root>/deploy/dev` ...); `base` itself otherwise."""
+    posix = base.as_posix()
+    for d in sorted((*DEV_COMPOSE_DIRS, *_INFRA_DIRS), key=len, reverse=True):
+        if posix.endswith("/" + d):
+            return Path(posix[: -len(d) - 1])
+    return base
+
+
+def _stage_image(text: str, target: Optional[str]) -> Optional[str]:
+    """Final FROM image; with a multi-stage `target:` the image of THAT stage (`FROM postgres:18 AS postgres`)."""
+    stages = _FROM_STAGE.findall(text)
+    if not target:
+        return stages[-1][0] if stages else None
+    return next((img for img, alias in stages if alias.lower() == target.lower()), None)
 
 
 def service_image(svc: dict, base: Path) -> Optional[str]:
-    """The service's `image:`; for a `build:`-only service the final FROM of its Dockerfile when that is an infra image."""
-    if isinstance(svc.get("image"), str):
-        return svc["image"]
+    """The service's `image:`; for a `build:`-only service the final FROM of its Dockerfile when that is an infra image.
+
+    Fix #904a: with a multi-stage `build.target` the image of THAT stage decides (opennavo/OpenNavo `image: opennavo-postgres:dev`,
+    `target: postgres`, Dockerfile `FROM postgres:18 AS postgres`; the file's last stage is the app). The tag in `image:` is only the
+    name of what `build:` makes, the stage's base is what runs as the sidecar. Without `target:` nothing changes."""
+    named = svc.get("image") if isinstance(svc.get("image"), str) else None
     build = svc.get("build")
+    target = build.get("target") if isinstance(build, dict) else None
+    if named and not (isinstance(target, str) and target):
+        return named
     context = build.get("context", ".") if isinstance(build, dict) else build
     dockerfile = build.get("dockerfile", "Dockerfile") if isinstance(build, dict) else "Dockerfile"
-    if not isinstance(context, str) or not isinstance(dockerfile, str):
-        return None
+    if not isinstance(context, str) or not isinstance(dockerfile, str) or not (target is None or isinstance(target, str)):
+        return named
     try:
         path = (base / context / dockerfile).resolve()
-        path.relative_to(base.resolve())
-        found = _FROM_LINE.findall(path.read_text(encoding="utf-8", errors="ignore"))
+        path.relative_to(_compose_root(base).resolve())  # `../apps/server` from `ops/` is still inside the repo
+        found = _stage_image(path.read_text(encoding="utf-8", errors="ignore"), target or None)
     except (OSError, ValueError):
-        return None
-    return found[-1] if found and "$" not in found[-1] and _is_infra_image(_image_base(found[-1])) else None
+        return named
+    return found if found and "$" not in found and _is_infra_image(_image_base(found)) else named
 
 
 def _variant_compose(repo_dir: Path) -> Optional[Path]:
